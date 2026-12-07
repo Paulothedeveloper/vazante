@@ -29,8 +29,9 @@ static class Program
         repo = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(repo, "Vazante.sln"))) repo = Path.GetDirectoryName(repo)!;
         shots = Path.Combine(repo, "artifacts", "telas");
-        if (Directory.Exists(shots)) Directory.Delete(shots, true);
+        // Apaga os PNGs, nao a pasta: ela pode estar aberta num terminal ou no Explorer.
         Directory.CreateDirectory(shots);
+        foreach (var old in Directory.GetFiles(shots, "*.png")) File.Delete(old);
 
         // Travou: sai com erro em vez de ficar preso.
         new Thread(() => { Thread.Sleep(TimeSpan.FromMinutes(9)); Console.WriteLine("FALHA tempo esgotado"); Environment.Exit(1); }) { IsBackground = true }.Start();
@@ -700,6 +701,96 @@ static class Program
         await Until(() => !other.IsVisible, "fechar apos a operacao");
         Check("fecha quando a operacao termina", !other.IsVisible);
 
+        // Cache desmarcado continua desmarcado ao redesenhar (aviso, idioma, aba, voltar a tela).
+        Put(Path.Combine("caches", "temp", "x.tmp"), "1");
+        Put(Path.Combine("caches", "outro", "y.tmp"), "22");
+        await Go(shell, "cleanup");
+        await Click(shell, "cl.caches");
+        MainList(shell).SelectedItems.RemoveAt(0);
+        string Marked() => string.Join(",", MainList(shell).SelectedItems.Cast<Row>().Select(r => ((CachePreview)r.Tag!).Def.Id));
+        var kept = Marked();
+        shell.Current.Notice = new(() => "x");
+        shell.Current.Render();
+        await Idle();
+        await Click(shell, "dismiss");
+        await Click(shell, "lang.en");
+        await Idle();
+        await Click(shell, "cl.quarantine");
+        await Click(shell, "cl.caches");
+        await Go(shell, "overview");
+        await Go(shell, "cleanup");
+        await Click(shell, "lang.pt-BR");
+        await Idle();
+        Check("limpeza: cache desmarcado continua desmarcado", MainList(shell).SelectedItems.Count == 1 && Marked() == kept, $"{kept} -> {Marked()}");
+        Directory.Delete(Path.Combine(sandbox, "caches", "outro"), true);
+        File.Delete(Path.Combine(sandbox, "caches", "temp", "x.tmp"));
+
+        // Visao geral atualiza ao voltar.
+        var reads = 0;
+        var disks = data.Disks;
+        data.Disks = () => { reads++; return disks(); };
+        await Go(shell, "overview");
+        await Go(shell, "cleanup");
+        await Go(shell, "overview");
+        Check("visao geral atualiza ao voltar", reads == 2, reads.ToString());
+        data.Disks = disks;
+
+        // Escolher outra pasta e cancelar nao mostra o plano da anterior.
+        await Go(shell, "organize");
+        await ((OrganizeScreen)shell.Current).Choose(Path.Combine(sandbox, "bagunca"));
+        await Settle(shell);
+        Check("organizar: plano da primeira pasta", MainListOrNull(shell) is not null);
+        Put(Path.Combine("outra", "z.jpg"));
+        var rules = data.Rules;
+        using (var gate = new ManualResetEventSlim())
+        {
+            data.Rules = () => { gate.Wait(); return rules(); };
+            var choosing = ((OrganizeScreen)shell.Current).Choose(Path.Combine(sandbox, "outra"));
+            await Idle();
+            await Click(shell, "cancel");
+            await choosing;
+            await Settle(shell);
+            var move = Shell.Find((DependencyObject)shell.Content, "or.move");
+            Check("organizar: cancelar nao deixa o plano antigo", MainListOrNull(shell) is null && move is null);
+            gate.Set();
+        }
+        data.Rules = rules;
+
+        // Cancelado nao vira "Concluido", nos cinco idiomas.
+        foreach (var language in Loc.Languages)
+        {
+            Loc.Set(language);
+            var stopped = Screen.Summary(new OpResult("", 1, 10, [], Cancelled: true)).Text();
+            Check("resumo de cancelado " + language, stopped != Screen.Summary(new OpResult("", 1, 10, [])).Text() && stopped.StartsWith(Loc.T("stopped", "1", Loc.Bytes(10))[..8]), stopped);
+        }
+        Loc.Set("pt-BR");
+
+        // Gravacao interrompida mostra o que foi gravado e a pasta, nao "destino recusado".
+        var sample = new DeletedFile(1, "a.jpg", "", 1, 0, DateTime.UtcNow, null, [], Recoverability.Good);
+        var report = RecoveryScreen.Report(new RecoverResult(@"X:\destino", [new(sample, Recoverability.Good, @"X:\destino\a.jpg")], Error: "disco cheio"));
+        Check("recuperacao: parou no meio mostra gravados e pasta", report.Failed && report.Text().Contains(@"X:\destino") && report.Text().Contains(Loc.Reason("disco cheio")) && !report.Text().Contains(Loc.T("rc.refused", "")[..10]), report.Text());
+
+        // Desinstalar com o app aberto nao remove nada.
+        var removed = 0;
+        var (appLock, recoveryLock) = (@"Local\vz-teste-app-" + Guid.NewGuid().ToString("N"), @"Local\vz-teste-rec-" + Guid.NewGuid().ToString("N"));
+        using (OpLock.Acquire(appLock)) Check("desinstalar: recusa com o app aberto", !Installer.WhenClosed(appLock, recoveryLock, () => removed++) && removed == 0);
+        using (OpLock.Acquire(recoveryLock)) Check("desinstalar: recusa com a recuperacao aberta", !Installer.WhenClosed(appLock, recoveryLock, () => removed++) && removed == 0);
+        Check("desinstalar: segue com tudo fechado", Installer.WhenClosed(appLock, recoveryLock, () => removed++) && removed == 1);
+
+        // Antes de elevar: confirmacao, com aviso so se a pasta do exe aceita escrita sem admin. Nada e elevado aqui.
+        await Go(shell, "recovery");
+        foreach (var (folder, warns) in new[] { (sandbox, true), (Environment.SystemDirectory, false) })
+        {
+            var ask = ((RecoveryScreen)shell.Current).ConfirmElevation(folder);
+            await Idle();
+            await Idle();
+            var shown = Texts((DependencyObject)shell.Content).Any(t => t.Contains(Loc.T("rc.writable")));
+            Check("elevar: aviso de pasta gravavel = " + warns, shell.DialogOpen && shown == warns);
+            Measured(shell, "dialogo elevar " + warns);
+            await Click(shell, "keep");
+            Check("elevar: Manter nao eleva", !await ask);
+        }
+
         // Organizar e desfazer.
         await Go(shell, "organize");
         await ((OrganizeScreen)shell.Current).Choose(Path.Combine(sandbox, "bagunca"));
@@ -741,6 +832,7 @@ static class Program
         Check("lixeira: restaurar", File.Exists(original) && MainList(shell).Items.Count == 1);
         await Click(shell, "rb.empty_all");
         await Confirm();
+        Check("lixeira: progresso real", shell.Current.LastStep == 1, shell.Current.LastStep.ToString());
         Check("lixeira: esvaziar apaga so os listados", !File.Exists(Path.Combine(sandbox, @"lixeira\$RBBB.txt")) && File.Exists(Path.Combine(sandbox, @"lixeira\$RCCC.txt")));
 
         // Armazenamento, programas, recuperacao desligada, atividade.
@@ -790,6 +882,13 @@ static class Program
             ? Directory.GetFiles(Path.Combine(rec.Sandbox!, RecoverySession.FolderName), "*", SearchOption.AllDirectories).Length : 0;
         Check("recuperacao: grava em pasta nova no destino", written > 0 && shell.Current.Notice is { Failed: false }, $"{written} arquivos; {shell.Current.Notice?.Text()}");
         shell.Close();
+    }
+
+    static IEnumerable<string> Texts(DependencyObject node)
+    {
+        if (node is TextBlock t) yield return t.Text;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+            foreach (var text in Texts(VisualTreeHelper.GetChild(node, i))) yield return text;
     }
 
     static ListBox? MainListOrNull(Shell shell) => Shell.Find((DependencyObject)shell.Content, "list") as ListBox;

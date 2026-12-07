@@ -173,6 +173,9 @@ internal abstract class Screen(Shell shell)
         Redraw();
     }
 
+    /// <summary>Ultimo item informado pela operacao (a interface de teste confere que o progresso chega).</summary>
+    internal int LastStep { get; private set; }
+
     /// <summary>Operacao que muda o disco: uma por vez, cancelavel entre itens, com resumo no fim.</summary>
     protected async Task Operate<T>(int total, Func<IProgress<int>, CancellationToken, Task<T>> operation, Func<T, Notice> summary)
     {
@@ -184,6 +187,7 @@ internal abstract class Screen(Shell shell)
         }
         current = mine;
         Loading = true;
+        LastStep = 0;
         Notice = null;
         Error = null;
         progress = () => Loc.T("working", Loc.Number(0), Loc.Number(total));
@@ -192,6 +196,7 @@ internal abstract class Screen(Shell shell)
         {
             var report = new Progress<int>(n =>
             {
+                if (current == mine) LastStep = n;
                 if (current == mine && Loading) SetProgress(() => Loc.T("working", Loc.Number(n), Loc.Number(total)));
             });
             Notice = summary(await operation(report, mine.Token));
@@ -207,10 +212,11 @@ internal abstract class Screen(Shell shell)
         Redraw();
     }
 
-    protected static Notice Summary(OpResult r)
+    internal static Notice Summary(OpResult r)
     {
         IReadOnlyList<Row> Skipped() => r.Skipped.Select(s => new Row { Title = s.Path, Value = "", Extra = Loc.Reason(s.Reason) }).ToList();
         return r.Aborted ? new(() => Loc.T("aborted", Loc.Number(r.Done)), Skipped, true)
+            : r.Cancelled ? new(() => Loc.T("stopped", Loc.Number(r.Done), Loc.Bytes(r.Bytes)), Skipped)
             : r.Skipped.Count > 0 ? new(() => Loc.T("partial", Loc.Number(r.Done), Loc.Bytes(r.Bytes), Loc.Number(r.Skipped.Count)), Skipped)
             : new(() => Loc.T("done", Loc.Number(r.Done), Loc.Bytes(r.Bytes)));
     }

@@ -17,7 +17,9 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
 
     public override void Shown()
     {
-        if (data is null && !Loading) _ = Refresh();
+        if (Loading) return;
+        Notice = null; // o aviso aqui e so da leitura anterior
+        _ = Refresh();
     }
 
     Task Refresh() => Load(async ct =>

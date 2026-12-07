@@ -34,6 +34,8 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
     IReadOnlyList<CachePreview> caches = [];
     IReadOnlyList<Batch> batches = [];
     bool quarantine;
+    // Redesenhar (aviso dispensado, idioma, aba, reanalise) nao pode remarcar o que o usuario tirou.
+    readonly HashSet<string> unchecked_ = [];
 
     // Reanalisa a cada visita: a confirmacao mostra quantidade e tamanho, que nao podem ser de horas atras.
     public override void Shown()
@@ -114,7 +116,17 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
                 Extra = Loc.T("files", Loc.Number(p.Files.Count)),
                 Tag = p,
             }).ToList(), checks: true);
-            list?.SelectAll();
+            if (list is not null)
+            {
+                var shown = list;
+                foreach (var row in shown.Items.Cast<Row>())
+                    if (!unchecked_.Contains(((CachePreview)row.Tag!).Def.Id)) shown.SelectedItems.Add(row);
+                shown.SelectionChanged += (_, e) =>
+                {
+                    foreach (Row row in e.RemovedItems) unchecked_.Add(((CachePreview)row.Tag!).Def.Id);
+                    foreach (Row row in e.AddedItems) unchecked_.Remove(((CachePreview)row.Tag!).Def.Id);
+                };
+            }
             body = list ?? Ui.Empty(Loc.T("cl.empty"));
         }
         else
@@ -199,6 +211,7 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
     public Task Choose(string path)
     {
         folder = path;
+        (blocked, plan) = (null, []);
         history = false;
         Notice = null;
         return Refresh();
@@ -410,7 +423,7 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
         var key = restoring ? "rb.restore" : "rb.delete";
         if (!await Shell.Confirm(() => Loc.T(key + ".title"), () => Ui.Wrap(Loc.T(key + ".body", Loc.Number(confirmed.Count), Loc.Bytes(bytes))),
                 restoring ? "cl.restore" : "delete", danger: !restoring)) return;
-        await Operate(confirmed.Count, (_, ct) => restoring ? Data.Recycle.RestoreAsync(confirmed, ct) : Data.Recycle.DeleteAsync(confirmed, ct), Summary);
+        await Operate(confirmed.Count, (p, ct) => restoring ? Data.Recycle.RestoreAsync(confirmed, p, ct) : Data.Recycle.DeleteAsync(confirmed, p, ct), Summary);
         await Refresh();
     }
 }
@@ -502,16 +515,25 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
         stack.Children.Add(text);
         if (Shell.Mode == StartMode.Normal)
         {
-            var button = Ui.Button("rc.elevate", Loc.T("rc.elevate"), Elevate, "Primario", Data.Sandbox is null);
+            var button = Ui.Button("rc.elevate", Loc.T("rc.elevate"), () => { _ = Elevate(); }, "Primario", Data.Sandbox is null);
             button.HorizontalAlignment = HorizontalAlignment.Left;
             stack.Children.Add(button);
         }
         return stack;
     }
 
-    void Elevate()
+    /// <summary>Confirmacao antes do UAC. A instalacao e por usuario: avisa quando a pasta pode ser alterada sem admin.</summary>
+    internal Task<bool> ConfirmElevation(string appFolder)
+    {
+        var writable = Startup.IsWritable(appFolder);
+        return Shell.Confirm(() => Loc.T("rc.elevate.title"),
+            () => Ui.Wrap(Loc.T("rc.intro") + (writable ? "\n\n" + Loc.T("rc.writable") : "")), "rc.elevate");
+    }
+
+    async Task Elevate()
     {
         if (Data.Sandbox is not null || Startup.ElevationRequest(Environment.ProcessPath!, Shell.Args) is not { } request) return;
+        if (!await ConfirmElevation(AppContext.BaseDirectory)) return;
         try
         {
             using var process = Process.Start(request);
@@ -550,14 +572,18 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
         await Operate(chosen.Count, (p, ct) => open.RecoverAsync(chosen, destination, p, ct), Report);
     }
 
-    static Notice Report(RecoverResult r)
+    internal static Notice Report(RecoverResult r)
     {
-        if (r.Error is { } error) return new(() => Loc.T("rc.refused", Loc.Reason(error)), Failed: true);
+        // Sem pasta, o destino foi recusado. Com pasta, o que ja foi gravado tem de aparecer.
+        if (r.Folder is null && r.Error is { } refused) return new(() => Loc.T("rc.refused", Loc.Reason(refused)), Failed: true);
         var written = r.Files.Count(f => f.Path is not null);
         var partial = r.Files.Count(f => f.Path is not null && f.Outcome == Recoverability.Partial);
         var lost = r.Files.Count - written;
-        return new(() => (r.Cancelled ? Loc.T("cancelled") + " " : "") + Loc.T("rc.result", Loc.Number(written), Loc.Number(partial), Loc.Number(lost), r.Folder ?? "-"),
-            () => r.Files.Where(f => f.Outcome != Recoverability.Good).Select(f => new Row { Title = f.Source.Name, Extra = State(f.Outcome) }).ToList());
+        return new(() => (r.Cancelled ? Loc.T("cancelled") + " " : r.Error is { } error ? Loc.T("rc.stopped", Loc.Reason(error)) + " " : "")
+                + Loc.T("rc.result", Loc.Number(written), Loc.Number(partial), Loc.Number(lost), r.Folder ?? "-"),
+            () => r.Files.Where(f => f.Outcome != Recoverability.Good)
+                .Select(f => new Row { Title = f.Source.Name, Extra = f.Reason is { } reason ? Loc.Reason(reason) : State(f.Outcome) }).ToList(),
+            r.Error is not null);
     }
 
     public void Dispose() => session?.Dispose();

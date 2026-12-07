@@ -18,7 +18,16 @@ internal static class Program
             try
             {
                 if (args.Contains("--install")) Installer.Install();
-                else Installer.Uninstall();
+                else if (!Installer.Uninstall())
+                {
+                    if (!args.Contains("--silent"))
+                    {
+                        CreateApplication();
+                        Loc.Set(Settings.LoadLanguage(KnownLocations.Env()));
+                        new Notify(Loc.T("uninstall.open")).ShowDialog();
+                    }
+                    return 3;
+                }
                 return 0;
             }
             catch (Exception e)

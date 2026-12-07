@@ -1,0 +1,54 @@
+# Vazante
+
+Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR, inglês, espanhol, francês e alemão.
+
+## O que faz
+
+- Visão geral e Armazenamento: nível de cada unidade e onde está o espaço (somente leitura).
+- Limpeza: move caches conhecidos para uma quarentena na mesma unidade; restaurar ou excluir de vez depois.
+- Organizar: move arquivos soltos para subpastas por tipo, com desfazer.
+- Programas: abre o desinstalador oficial de cada um.
+- Lixeira: restaura ou apaga somente os itens listados.
+- Recuperação: procura arquivos apagados em unidades NTFS e copia para outra unidade.
+- Desempenho e Atividade: memória, processos e o que o Vazante já fez.
+
+## Limites
+
+- A quarentena fica na mesma unidade: o espaço só é liberado ao excluir o lote.
+- Recuperação exige administrador, só lê NTFS e grava somente em outra unidade. Arquivos comprimidos ou com espaço já reaproveitado não voltam; em SSD o TRIM costuma impedir a recuperação.
+- A janela elevada só faz Recuperação.
+- Cada operação pode ser cancelada entre itens; o que já foi feito permanece feito.
+
+## Compilar
+
+Requer Windows e o SDK do .NET 8. Na raiz do repositório:
+
+```
+dotnet build Vazante.sln -warnaserror
+```
+
+## Testar
+
+```
+tests\Vazante.Tests\bin\Debug\net8.0-windows\Vazante.Tests.exe
+tests\Vazante.UiTests\bin\Debug\net8.0-windows\Vazante.UiTests.exe
+```
+
+Os testes usam pastas temporárias e dados falsos. O teste de interface abre janelas, mede o layout e grava capturas em `artifacts\telas`.
+
+Para abrir o app sem tocar em nada real, defina `VAZANTE_SANDBOX` com uma pasta: caches, quarentena, diários, lixeira e organização ficam dentro dela, e desinstalar e elevar ficam desligados.
+
+## Instalar
+
+Requer o .NET 8 Desktop Runtime.
+
+```
+dotnet publish src\Vazante.App -c Release -o artifacts\publish
+artifacts\publish\Vazante.exe --install
+```
+
+A instalação é por usuário, sem administrador, em `%LOCALAPPDATA%\Programs\Vazante`, com atalho no menu Iniciar. Para remover, feche o app e a Recuperação e use "Aplicativos instalados" do Windows (ou `Vazante.exe --uninstall`). Dados do app e quarentena não são apagados.
+
+## Risco aceito: elevação a partir de pasta do usuário
+
+Como a instalação é por usuário, a pasta do programa pode ser alterada sem administrador. Um software malicioso já em execução na sua conta poderia trocar uma DLL e ganhar privilégio quando você aprovar o aviso do Windows para a Recuperação. Antes de elevar, o Vazante avisa quando está numa pasta assim. Quem não aceitar esse risco deve copiar o programa para uma pasta que só administradores alteram e abrir de lá.

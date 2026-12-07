@@ -2,7 +2,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Vazante.Core;
 
-public sealed record RecoveredFile(DeletedFile Source, Recoverability Outcome, string? Path);
+public sealed record RecoveredFile(DeletedFile Source, Recoverability Outcome, string? Path, string? Reason = null);
 
 /// <param name="Folder">Pasta nova criada para esta recuperacao.</param>
 /// <param name="Error">Erro de destino: a sessao continua em "Listado".</param>
@@ -75,7 +75,14 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
             foreach (var file in files)
             {
                 ct.ThrowIfCancellationRequested();
-                results.Add(Copy(file, target, ct));
+                // Erro de um arquivo nao derruba os outros; disco cheio e link plantado param tudo.
+                try { results.Add(Copy(file, target, ct)); }
+                catch (Exception e) when (e is IOException and not LinkException || e is UnauthorizedAccessException)
+                {
+                    var reason = Native.Reason(e);
+                    if (reason == "disco cheio") throw;
+                    results.Add(new(file, Recoverability.Lost, null, reason));
+                }
                 progress?.Report(results.Count);
             }
         }

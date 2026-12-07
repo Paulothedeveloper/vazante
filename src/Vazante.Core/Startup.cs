@@ -16,6 +16,17 @@ public static class Startup
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
+    /// <summary>Um usuario sem admin consegue criar arquivo nesta pasta? (testa criando um que se apaga ao fechar)</summary>
+    public static bool IsWritable(string folder)
+    {
+        try
+        {
+            using var probe = new FileStream(Path.Combine(folder, Path.GetRandomFileName()), FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     public static StartMode Decide(bool elevated, IReadOnlyList<string> args) =>
         elevated ? args.Contains(RecoveryArg) ? StartMode.Recovery : StartMode.ElevatedWarning
         : args.Contains(ElevatedArg) ? StartMode.ElevationFailed
