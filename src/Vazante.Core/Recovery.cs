@@ -60,9 +60,9 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         var cancelled = false;
         try
         {
-            // Quem escreve pode estar elevado e o destino e do usuario: caminho real resolvido uma vez, cada
-            // pasta presa aberta (nao pode ser trocada) e cada arquivo conferido pelo handle.
-            var real = Native.FinalPath(destination);
+            // Quem escreve pode estar elevado e o destino e do usuario: cada pasta e presa aberta (nao pode ser
+            // trocada) e cada pasta e arquivo tem de estar exatamente no caminho pedido, conferido pelo handle.
+            var real = Path.GetFullPath(destination);
             using var pinnedDestination = Native.PinDirectory(real);
             // As regras valem para a mesma pasta, ja presa, em que se vai escrever.
             if (Refuse(real) is { } refused) return new RecoverResult(null, results, Error: refused);
