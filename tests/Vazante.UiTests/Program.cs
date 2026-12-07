@@ -787,6 +787,7 @@ static class Program
             if (language == "pt-BR") Shot(shell, "dialogo-pasta");
             shell.Answer(false);
             Check("seletor cancelado devolve nada", await pick is null);
+            Check("lote mostra a pasta comum", BatchRows.CommonFolder([@"C:\x\npm\a.bin", @"C:\x\npm\sub\b.bin"]) == @"C:\x\npm" && BatchRows.CommonFolder([]) is null);
             var chosen = shell.PickFolder();
             await Idle();
             await Idle();
