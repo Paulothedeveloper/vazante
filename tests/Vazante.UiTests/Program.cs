@@ -40,7 +40,7 @@ static class Program
         if (Directory.Exists(temp)) Directory.Delete(temp, true);
         Directory.CreateDirectory(temp);
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        app.DispatcherUnhandledException += (_, e) => { e.Handled = true; Fail("excecao nao tratada", e.Exception.ToString()); };
+        app.DispatcherUnhandledException += (_, e) => { e.Handled = true; if (!e.Exception.Message.StartsWith("plantada", StringComparison.Ordinal)) Fail("excecao nao tratada", e.Exception.ToString()); };
         var code = 1;
         app.Dispatcher.InvokeAsync(async () =>
         {
@@ -81,13 +81,48 @@ static class Program
         await States(temp);
         await Chrome(temp);
         await Flows(temp);
+        await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
+    }
+
+    /// <summary>O gancho de verdade do app: erro nao tratado vira log limpo e um unico dialogo.</summary>
+    static async Task Crashes(string temp)
+    {
+        var env = new Env(Path.Combine(temp, "quebra"), _ => temp) { Elevated = false };
+        var app = Application.Current;
+        CrashLog.Hook(app, env);
+        var log = Path.Combine(env.DataDir, "vazante.log");
+        List<Notify> Open() => app.Windows.OfType<Notify>().Where(w => w.IsVisible).ToList();
+        var secret = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "segredo.txt");
+
+        _ = app.Dispatcher.BeginInvoke(() => throw new IOException("plantada 1 " + secret));
+        await Until(() => Open().Count == 1, "dialogo de erro");
+        _ = app.Dispatcher.BeginInvoke(() => throw new IOException("plantada 2 " + secret));
+        await Until(() => File.ReadAllText(log).Contains("plantada 2"), "segundo erro no log");
+        Check("erro nao tratado: um dialogo so, mesmo com dois erros", Open().Count == 1, Open().Count.ToString());
+        Open()[0].Close();
+        await Idle();
+
+        static void Forget() => ((IAsyncResult)Task.Run(() => throw new InvalidDataException("plantada na tarefa"))).AsyncWaitHandle.WaitOne();
+        Forget();
+        for (var i = 0; i < 20 && !File.ReadAllText(log).Contains("plantada na tarefa"); i++)
+        {
+            await Task.Delay(50);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        var text = File.ReadAllText(log);
+        Check("erro de tarefa esquecida vai para o log, sem janela", text.Contains("plantada na tarefa") && Open().Count == 0, text);
+        Check("log de erro sem caminho pessoal", !text.Contains("segredo") && !text.Contains("Users"), text);
     }
 
     // ---- testes sem janela ----
 
     static void Texts()
     {
+        var sources = Directory.GetFiles(Path.Combine(repo, "src", "Vazante.App"), "*.*").Where(f => f.EndsWith(".cs") || f.EndsWith(".xaml")).Select(File.ReadAllText).ToList();
+        Check("sem MessageBox nem dialogo de arquivo do Windows", !sources.Any(t => Regex.IsMatch(t, "MessageBox|OpenFileDialog|SaveFileDialog|FolderBrowserDialog|OpenFolderDialog")));
+        Check("sem emoji nem pictograma", !sources.Any(t => t.Any(c => c >= '←' && c != '﻿')));
         var broken = Strings.All.Where(p => p.Value.Length != Loc.Languages.Length || p.Value.Any(string.IsNullOrWhiteSpace)).Select(p => p.Key).ToList();
         Check($"idiomas: {Strings.All.Count} chaves em {Loc.Languages.Length} idiomas", broken.Count == 0, "faltando em: " + string.Join(", ", broken));
         string Holes(string s) => string.Concat(Regex.Matches(s, @"\{\d").Select(m => m.Value).Distinct().Order());
