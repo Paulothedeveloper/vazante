@@ -34,8 +34,15 @@ internal static class Loc
             Missing.Add(key);
             return "??" + key;
         }
-        return args.Length == 0 ? texts[index] : string.Format(Culture, texts[index], args);
+        return args.Length == 0 ? texts[index] : string.Format(Culture, Plural(texts[index], args), args);
     }
+
+    // {0|arquivo|arquivos} escolhe pela quantidade do argumento 0. Em frances, zero tambem e singular.
+    static string Plural(string text, object[] args) => System.Text.RegularExpressions.Regex.Replace(text, @"\{(\d)\|([^|}]*)\|([^}]*)\}", m =>
+    {
+        var count = Convert.ToString(args[m.Groups[1].Value[0] - '0'], Culture);
+        return m.Groups[count == "1" || (count == "0" && Language == "fr") ? 2 : 3].Value;
+    });
 
     /// <summary>Codigo de motivo do motor. Desconhecido: frase generica (o detalhe vai para o registro).</summary>
     public static string Reason(string code) =>

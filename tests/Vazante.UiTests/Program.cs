@@ -90,6 +90,7 @@ static class Program
         await Weight(temp);
         await FirstRun(temp);
         await Setup(temp);
+        Rules(temp);
         await Motion(temp);
         await Stale(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
@@ -467,6 +468,64 @@ static class Program
         shell.Close();
     }
 
+    /// <summary>Instalador, plural, progresso e throttling: o que se prova sem tela.</summary>
+    static void Rules(string temp)
+    {
+        var current = new Version(1, 1, 0, 0);
+        Check("downgrade: so a versao mais nova bloqueia", Installer.Newer("1.2.0.0", current) == "1.2.0"
+            && Installer.Newer("1.1.0.0", current) is null && Installer.Newer("1.0.0.0", current) is null && Installer.Newer(null, current) is null);
+
+        var env = new Env(Path.Combine(temp, "esquecer"), _ => temp) { Elevated = false };
+        Directory.CreateDirectory(env.JournalDir);
+        string Batch(string id, params string[] steps)
+        {
+            var lines = steps.Select(step => step.Split(':')).Select(p => System.Text.Json.JsonSerializer.Serialize(
+                new Entry(id, 1, p[0], p[1], Path.Combine(temp, id + ".de"), Path.Combine(temp, id + ".para"), 1, 1, 1, 0),
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) + "\n");
+            var path = Path.Combine(env.JournalDir, id + ".jsonl");
+            File.WriteAllText(path, string.Concat(lines));
+            return path;
+        }
+        var held = Batch("guardado", "feito:quarentena");
+        var organized = Batch("organizado", "feito:organizar");
+        var interrupted = Batch("interrompido", "intencao:quarentena");
+        var restored = Batch("restaurado", "feito:quarentena", "feito:voltar");
+        var deleted = Batch("excluido", "feito:quarentena", "feito:excluir");
+        var suspect = Path.Combine(env.JournalDir, "suspeito.jsonl");
+        File.WriteAllText(suspect, "lixo\n");
+        var settings = new[] { "idioma.txt", "dicas.txt", "atividade.jsonl", "vazante.log" }.Select(n => Path.Combine(env.DataDir, n)).ToList();
+        settings.ForEach(f => File.WriteAllText(f, "x"));
+        Installer.ForgetData(env);
+        Check("remover dados: preferencias, historico e registro saem", !settings.Any(File.Exists));
+        Check("remover dados: diario que ainda desfaz fica", new[] { held, organized, interrupted, suspect }.All(File.Exists));
+        Check("remover dados: diario encerrado sai", !File.Exists(restored) && !File.Exists(deleted));
+
+        foreach (var (language, one, many) in new[] { ("pt-BR", "1 item,", "2 itens,"), ("en", "1 item,", "2 items,"), ("es", "1 elemento,", "2 elementos,"), ("fr", "1 élément,", "2 éléments,"), ("de", "1 Element,", "2 Elemente,") })
+        {
+            Loc.Set(language);
+            Check("plural " + language, Loc.T("done", "1", "x").Contains(one) && Loc.T("done", "2", "x").Contains(many), Loc.T("done", "1", "x"));
+            var unresolved = Strings.All.Keys.Where(k => System.Text.RegularExpressions.Regex.IsMatch(Loc.T(k, "1", "1", "1", "1"), @"[{}|]")).ToList();
+            Check("plural sem marca sobrando " + language, unresolved.Count == 0, string.Join(", ", unresolved));
+        }
+        Loc.Set("pt-BR");
+
+        var seen = new List<int>();
+        long now = 0;
+        var paced = new Paced<int>(new Sync<int>(seen.Add), n => n == 100, () => now);
+        for (var n = 1; n <= 100; n++, now += 10) paced.Report(n);
+        Check("progresso: no maximo um a cada 90 ms e sempre o ultimo", seen.Count == 12 && seen[^1] == 100, string.Join(",", seen));
+        Check("sai do EcoQoS", Vazante.App.Program.NoThrottling());
+        var empty = new Grid();
+        empty.Measure(new(100, 100));
+        empty.Arrange(new(0, 0, 100, 100));
+        Check("medidor reprova tela sem elemento", Measure.Check(empty).Contains("nada medido"));
+    }
+
+    sealed class Sync<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
+
     static async Task FirstRun(string temp)
     {
         Loc.Set("en");
@@ -501,7 +560,7 @@ static class Program
             {
                 Loc.Set(language);
                 var outcome = new Queue<int>([1, 2, 0]);
-                var window = new SetupWindow(uninstall, () => outcome.Dequeue() switch { 1 => throw new IOException("x"), 2 => false, _ => true }, () => { }) { Log = env };
+                var window = new SetupWindow(uninstall, _ => outcome.Dequeue() switch { 1 => throw new IOException("x"), 2 => false, _ => true }, () => { }) { Log = env };
                 window.Show();
                 async Task Look(string state)
                 {
@@ -526,7 +585,28 @@ static class Program
                 await done;
                 Check("concluido", window.ExitCode == 0);
                 window.Close();
+
+                bool? asked = null;
+                window = new SetupWindow(uninstall, data => { asked = data; return true; }, () => { }) { Log = env };
+                window.Show();
+                await Idle();
+                if (uninstall)
+                {
+                    var box = (CheckBox)Shell.Find((DependencyObject)window.Content, "setup.data")!;
+                    Check("remover meus dados comeca desmarcado " + language, box.IsChecked == false);
+                }
+                await window.Run();
+                Check("sem marcar, nada de dados " + language, asked == false);
+                window.Close();
             }
+        Loc.Set("de");
+        var blocked = new SetupWindow(false, _ => true, () => { }, "9.0.0");
+        blocked.Show();
+        await Idle();
+        Check("versao mais nova instalada bloqueia instalar", Shell.Find((DependencyObject)blocked.Content, "setup.go") is null);
+        var findings = Measure.Check((FrameworkElement)blocked.Content);
+        Check("instalador bloqueado sem corte", findings.Count == 0, string.Join(" | ", findings.Take(5)));
+        blocked.Close();
         Loc.Set("pt-BR");
     }
 

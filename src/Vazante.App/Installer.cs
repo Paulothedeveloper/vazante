@@ -7,8 +7,8 @@ using static System.Environment;
 namespace Vazante.App;
 
 /// <summary>
-/// Instalacao por usuario, sem admin. Os destinos sao fixos: nada vem de argumento. Os dados do app e a
-/// quarentena nunca sao tocados.
+/// Instalacao por usuario, sem admin. Os destinos sao fixos: nada vem de argumento. A quarentena nunca e
+/// tocada; dados do app so saem se a pessoa marcar, e nunca o diario de um lote que ainda desfaz.
 /// </summary>
 internal static class Installer
 {
@@ -17,7 +17,24 @@ internal static class Installer
     static string Target => Path.Combine(GetFolderPath(SpecialFolder.LocalApplicationData), "Programs", "Vazante");
     static string Shortcut => Path.Combine(GetFolderPath(SpecialFolder.Programs), "Vazante.lnk");
 
-    public static void Install()
+    /// <summary>Versao ja instalada quando e mais nova que esta; senao null.</summary>
+    public static string? NewerInstalled()
+    {
+        var exe = Path.Combine(Target, "Vazante.exe");
+        return File.Exists(exe) ? Newer(FileVersionInfo.GetVersionInfo(exe).FileVersion, typeof(Installer).Assembly.GetName().Version!) : null;
+    }
+
+    internal static string? Newer(string? installed, Version current) =>
+        System.Version.TryParse(installed, out var found) && found > current ? found.ToString(3) : null;
+
+    /// <summary>False se o app ou a Recuperacao estao abertos (copiar por cima deixaria versoes misturadas).</summary>
+    public static bool Install()
+    {
+        if (NewerInstalled() is { } newer) throw new InvalidOperationException("downgrade recusado: instalada " + newer);
+        return WhenClosed(OpLock.App, OpLock.Recovery, Copy);
+    }
+
+    static void Copy()
     {
         var source = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         Directory.CreateDirectory(Target);
@@ -47,7 +64,44 @@ internal static class Installer
     }
 
     /// <summary>False se o app ou a Recuperacao estao abertos: o exe em uso ficaria orfao. Nada e removido.</summary>
-    public static bool Uninstall() => WhenClosed(OpLock.App, OpLock.Recovery, Remove);
+    public static bool Uninstall(bool data = false) => WhenClosed(OpLock.App, OpLock.Recovery, () =>
+    {
+        if (data) ForgetData(KnownLocations.Env());
+        Remove();
+    });
+
+    /// <summary>
+    /// Preferencias, historico, registro e os diarios que nao desfazem mais nada. Lote em quarentena,
+    /// organizado, interrompido ou suspeito fica, junto com os arquivos dele.
+    /// </summary>
+    internal static void ForgetData(Env env)
+    {
+        // Elevada nao apaga em pasta do usuario: um link ali viraria exclusao com privilegio.
+        if (env.Elevated || !Directory.Exists(env.DataDir)) return;
+        void Delete(string path)
+        {
+            try { File.Delete(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        foreach (var name in new[] { "idioma.txt", "dicas.txt", "atividade.jsonl", "vazante.log" })
+            Delete(Path.Combine(env.DataDir, name));
+        if (!Directory.Exists(env.JournalDir)) return;
+        string[] journals;
+        try { journals = Directory.GetFiles(env.JournalDir, "*.jsonl"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; } // a remocao segue
+        var batches = new Batches(env);
+        foreach (var file in journals)
+        {
+            try
+            {
+                var batch = batches.Load(Path.GetFileNameWithoutExtension(file));
+                if (batch.State is BatchState.Restored or BatchState.Deleted or BatchState.Undone or BatchState.Empty
+                    && !batch.Items.Any(i => File.Exists(i.Move.Destino) || Directory.Exists(i.Move.Destino)))
+                    Delete(file);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+        }
+    }
 
     internal static bool WhenClosed(string app, string recovery, Action remove)
     {

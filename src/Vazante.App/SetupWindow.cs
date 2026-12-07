@@ -14,12 +14,13 @@ namespace Vazante.App;
 internal sealed class SetupWindow : Window
 {
     readonly bool uninstall;
-    readonly Func<bool> run;
+    readonly Func<bool, bool> run;
     readonly Action open;
     readonly string? newer;
     readonly bool animate = SystemParameters.ClientAreaAnimation;
     readonly ContentControl host = new() { Focusable = false };
     string state = "ask";
+    bool removeData; // desmarcado por padrao
 
     /// <summary>0 concluido ou desistiu antes de comecar; 1 falhou; 3 app aberto (nada removido).</summary>
     public int ExitCode { get; private set; }
@@ -31,14 +32,11 @@ internal sealed class SetupWindow : Window
     public static SetupWindow Real(bool uninstall)
     {
         var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Vazante", "Vazante.exe");
-        // Nunca voltar de versao calado.
-        var installed = !uninstall && File.Exists(exe) && System.Version.TryParse(FileVersionInfo.GetVersionInfo(exe).FileVersion, out var found)
-            && found > typeof(SetupWindow).Assembly.GetName().Version ? found.ToString(3) : null;
-        return new(uninstall, uninstall ? Installer.Uninstall : () => { Installer.Install(); return true; },
-            () => Process.Start(exe)?.Dispose(), installed);
+        return new(uninstall, data => uninstall ? Installer.Uninstall(data) : Installer.Install(),
+            () => Process.Start(exe)?.Dispose(), uninstall ? null : Installer.NewerInstalled());
     }
 
-    public SetupWindow(bool uninstall, Func<bool> run, Action open, string? newer = null)
+    public SetupWindow(bool uninstall, Func<bool, bool> run, Action open, string? newer = null)
     {
         (this.uninstall, this.run, this.open, this.newer) = (uninstall, run, open, newer);
         Title = "Vazante";
@@ -73,7 +71,7 @@ internal sealed class SetupWindow : Window
             "ask" => newer is null ? Loc.T($"setup.{kind}.body", Version) : Loc.T("setup.in.newer", Version, newer),
             "done" => Loc.T($"setup.{kind}.donebody"),
             "error" => Loc.T("setup.errorbody"),
-            "open" => Loc.T("uninstall.open"),
+            "open" => Loc.T(uninstall ? "uninstall.open" : "install.open"),
             _ => Loc.T("setup.wait"),
         }, Ui.Body, "Texto2");
         body.Margin = new(0, 8, 0, 0);
@@ -82,7 +80,8 @@ internal sealed class SetupWindow : Window
         if (next == "ask")
         {
             actions.Children.Add(Ui.Button("setup.cancel", Loc.T(uninstall ? "keep" : "cancel"), Close));
-            actions.Children.Add(Ui.Button("setup.go", Loc.T($"setup.{kind}.go"), () => { _ = Run(); }, "Primario"));
+            // Versao mais nova instalada: so da para fechar.
+            if (newer is null) actions.Children.Add(Ui.Button("setup.go", Loc.T($"setup.{kind}.go"), () => { _ = Run(); }, "Primario"));
         }
         else if (next is "error" or "open")
         {
@@ -99,6 +98,14 @@ internal sealed class SetupWindow : Window
         top.Children.Add(mark);
         top.Children.Add(title);
         top.Children.Add(body);
+        if (next == "ask" && uninstall)
+        {
+            var data = new CheckBox { Content = Ui.Wrap(Loc.T("setup.un.data")), IsChecked = removeData, Margin = new(0, 24, 0, 0) };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(data, "setup.data");
+            System.Windows.Automation.AutomationProperties.SetName(data, Loc.T("setup.un.data"));
+            data.Click += (_, _) => removeData = data.IsChecked == true;
+            top.Children.Add(data);
+        }
         if (next == "busy")
         {
             var bar = new ProgressBar { IsIndeterminate = animate, Margin = new(0, 24, 0, 0) };
@@ -142,7 +149,8 @@ internal sealed class SetupWindow : Window
         Show("busy");
         try
         {
-            if (!await OffScreen(run))
+            var data = removeData;
+            if (!await OffScreen(() => run(data)))
             {
                 ExitCode = 3;
                 Show("open");

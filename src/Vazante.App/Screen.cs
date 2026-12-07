@@ -286,7 +286,7 @@ internal abstract class Screen(Shell shell)
                 if (current == mine) LastStep = n;
                 if (current == mine && Loading) SetProgress(() => Loc.T("working", Loc.Number(n), Loc.Number(total)));
             });
-            Notice = summary(await operation(report, mine.Token));
+            Notice = summary(await operation(new Paced<int>(report, n => n >= total), mine.Token));
         }
         catch (BusyException) { Notice = new(() => Loc.T("busy"), Failed: true); }
         catch (Exception e)
@@ -306,5 +306,19 @@ internal abstract class Screen(Shell shell)
             : r.Cancelled ? new(() => Loc.T("stopped", Loc.Number(r.Done), Loc.Bytes(r.Bytes)), Skipped)
             : r.Skipped.Count > 0 ? new(() => Loc.T("partial", Loc.Number(r.Done), Loc.Bytes(r.Bytes), Loc.Number(r.Skipped.Count)), Skipped)
             : new(() => Loc.T("done", Loc.Number(r.Done), Loc.Bytes(r.Bytes)));
+    }
+}
+
+/// <summary>Repassa no maximo a cada 90 ms (e sempre o ultimo): um aviso por item entope a fila da tela.</summary>
+internal sealed class Paced<T>(IProgress<T> inner, Func<T, bool> final, Func<long>? clock = null) : IProgress<T>
+{
+    long next = long.MinValue;
+
+    public void Report(T value)
+    {
+        var now = clock?.Invoke() ?? Environment.TickCount64;
+        if (now < next && !final(value)) return;
+        next = now + 90;
+        inner.Report(value);
     }
 }

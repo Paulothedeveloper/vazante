@@ -19,10 +19,13 @@ static class Measure
     {
         var findings = new List<string>();
         var leaves = new List<Leaf>();
+        var before = Elements;
         var window = new Rect(root.RenderSize);
         // Com dialogo aberto, o que esta atras fica desligado e coberto: mede-se a camada de cima.
         Walk(root);
         Overlaps(leaves, findings);
+        // Zero elementos e tela vazia ou medidor cego, nunca aprovacao.
+        if (Elements == before) findings.Add("nada medido");
         return findings;
 
         void Walk(DependencyObject node)
