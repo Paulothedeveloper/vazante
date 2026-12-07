@@ -103,6 +103,24 @@ static class OtherTests
             Assert.True(File.Exists(a.Data));
         });
 
+        test("elevado: lixeira recusa restaurar e apagar", s =>
+        {
+            var a = Recycled(s, "a.txt");
+            var bin = new RecycleBin(s.Env with { Elevated = true }, [s.Dir("bin")]);
+            var items = bin.ListAsync().Result;
+            Assert.Throws<InvalidOperationException>(() => bin.DeleteAsync(items).Wait());
+            Assert.Throws<InvalidOperationException>(() => bin.RestoreAsync(items).Wait());
+            Assert.True(File.Exists(a.Data) && !File.Exists(a.Original));
+        });
+
+        test("elevado: nao inicia desinstalador", s =>
+        {
+            var started = false;
+            var uninstaller = new Uninstaller(s.Env with { Elevated = true }, _ => { started = true; return Task.CompletedTask; });
+            Assert.Throws<InvalidOperationException>(() => uninstaller.RunAsync(Program("msiexec /x")).Wait());
+            Assert.True(!started);
+        });
+
         test("C7: separar executavel e argumentos", s =>
         {
             var system = Environment.SystemDirectory;

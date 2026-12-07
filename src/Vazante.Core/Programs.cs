@@ -75,6 +75,8 @@ public sealed class Uninstaller(Env env, Func<ProcessStartInfo, Task> start)
     /// <summary>A trava cobre so o disparo. Cancelar <paramref name="stopWaiting"/> para de esperar, sem matar nada.</summary>
     public async Task<UninstallResult> RunAsync(InstalledProgram program, CancellationToken stopWaiting = default)
     {
+        // O comando vem de chave que o usuario grava: elevado, ele herdaria o privilegio.
+        env.RefuseElevated();
         if (string.IsNullOrWhiteSpace(program.UninstallString) || Programs.Split(program.UninstallString, File.Exists) is not { } command)
             return new(UninstallOutcome.NoUninstaller);
         Task exit;

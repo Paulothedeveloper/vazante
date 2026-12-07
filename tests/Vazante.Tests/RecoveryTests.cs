@@ -60,6 +60,75 @@ static class RecoveryTests
             }
         });
 
+        test("bitmap grande e lido em paginas", _ =>
+        {
+            var files = new NtfsParser(new AlignedStream(new MemoryStream(NtfsImage.Build())), bitmapPage: 8).ScanDeleted().ToDictionary(f => f.Name);
+            Assert.Equal(Recoverability.Lost, files["alto-ocupado.bin"].State);
+            Assert.Equal(Recoverability.Good, files["alto-livre.bin"].State);
+            Assert.Equal(Recoverability.Partial, files["meio.bin"].State);
+        });
+
+        test("bitmap ilegivel: falha fechada, so residente e recuperado", s =>
+        {
+            var noRecord = NtfsImage.Build();
+            Array.Clear(noRecord, 4 * NtfsImage.Cluster + 6 * NtfsImage.Record, NtfsImage.Record);
+            foreach (var open in new Func<Stream>[] { () => new MemoryStream(noRecord), () => new BadCluster(NtfsImage.Build(), 10) })
+            {
+                using var session = new RecoverySession(s.Env, open, OtherVolume, []);
+                var files = session.ScanAsync().Result;
+                Assert.True(files.Where(f => f.Resident is null).All(f => f.State == Recoverability.Lost));
+                var result = session.RecoverAsync(files, s.Dir("destino")).Result;
+                Assert.True(result.Files.Where(f => f.Path is not null).All(f => f.Source.Resident is not null));
+                Assert.True(result.Files.Any(f => f.Path is not null));
+            }
+        });
+
+        test("escrita recusa junction que desvia o caminho", s =>
+        {
+            var target = s.Dir("alvo");
+            var link = s.Junction(Path.Combine(s.Dir("destino"), "atalho"), target);
+            Assert.Throws<LinkException>(() => Native.CreateNewVerified(Path.Combine(link, "x.bin")).Dispose());
+            Assert.Throws<LinkException>(() => Native.PinDirectory(link).Dispose());
+            Assert.Equal(0, Directory.GetFileSystemEntries(target).Length);
+
+            var real = s.Dir("presa");
+            using (Native.PinDirectory(real))
+                Assert.Throws<IOException>(() => Directory.Move(real, real + "-trocada"));
+            Directory.Move(real, real + "-trocada");
+        });
+
+        test("junction plantado no meio da recuperacao interrompe sem escrever no alvo", s =>
+        {
+            var (session, _) = Open(s);
+            using var disposing = session;
+            var files = session.ScanAsync().Result;
+            var ordered = new[] { files.Single(f => f.Name == "CON.txt"), files.Single(f => f.Name == "nota.txt") };
+            var destination = s.Dir("destino");
+            var target = s.Dir("alvo");
+            var result = session.RecoverAsync(ordered, destination, new Now(n =>
+            {
+                var folder = Directory.GetDirectories(Path.Combine(destination, RecoverySession.FolderName)).Single();
+                Assert.Throws<IOException>(() => Directory.Move(folder, folder + "-trocada"));
+                s.Junction(Path.Combine(folder, "fotos"), target);
+            })).Result;
+            Assert.Equal("link", result.Error);
+            Assert.Equal(1, result.Files.Count);
+            Assert.Equal(0, Directory.GetFileSystemEntries(target).Length);
+        });
+
+        test("elevado: nao grava diario nem atividade", s =>
+        {
+            var env = s.Env with { Elevated = true };
+            var file = s.File(@"cache\a");
+            var moved = new Batches(env).QuarantineAsync([s.Entry(file)]).Result;
+            Assert.True(moved.Aborted && File.Exists(file));
+            env.Activity.Add(new(DateTime.UtcNow, "a", "b", 1, 0, 1, null));
+            var image = NtfsImage.Build();
+            using (var session = new RecoverySession(env, () => new MemoryStream(image), OtherVolume, []))
+                Assert.Equal<string?>(null, session.RecoverAsync(session.ScanAsync().Result, s.Dir("destino")).Result.Error);
+            Assert.True(!Directory.Exists(s.Data));
+        });
+
         test("C6: recupera em pasta nova de outro volume, com conteudo certo", s =>
         {
             var (session, image) = Open(s);

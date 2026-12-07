@@ -27,7 +27,7 @@ static class NtfsImage
         Put(0, Mft(1, 1, Name(5, 5, "$MFT", 3), NonResident([(4, 4), (100, 4)], 32 * Record)));
         Put(5, Mft(5, 3, Name(5, 5, ".", 3)));
         Put(6, Mft(6, 1, Name(5, 5, "$Bitmap", 3), NonResident([(10, 1)], Clusters / 8)));
-        foreach (var used in new[] { 0, 4, 5, 6, 7, 10, 50, 51, 61, 100, 101, 102, 103 })
+        foreach (var used in new[] { 0, 4, 5, 6, 7, 10, 50, 51, 61, 100, 101, 102, 103, 200 })
             image[10 * Cluster + used / 8] |= (byte)(1 << (used % 8));
 
         Put(16, Mft(3, 3, Name(5, 5, "fotos", 3)));
@@ -54,6 +54,9 @@ static class NtfsImage
         Put(25, torn);
         Put(26, Mft(2, 0, Name(16, 9, "..", 3), Resident(0x80, "z"u8.ToArray()))); // pasta reaproveitada + nome hostil
         Put(27, Mft(2, 0, Name(5, 5, "CON.txt", 3), Resident(0x80, "w"u8.ToArray())));
+        // Clusters altos: so aparecem certos se as paginas seguintes do $Bitmap forem lidas.
+        Put(28, Mft(2, 0, Name(5, 5, "alto-ocupado.bin", 3), NonResident([(200, 1)], Cluster)));
+        Put(29, Mft(2, 0, Name(5, 5, "alto-livre.bin", 3), NonResident([(210, 1)], Cluster)));
         return image;
     }
 

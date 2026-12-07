@@ -71,6 +71,7 @@ public sealed class RecycleBin(Env env, IReadOnlyList<string> roots)
 
     Task<OpResult> Run(string action, IReadOnlyList<RecycleItem> items, CancellationToken ct, Func<RecycleItem, string?> act) => Task.Run(() =>
     {
+        env.RefuseElevated();
         using var opLock = OpLock.Acquire(env.LockName);
         var done = 0;
         long bytes = 0;
