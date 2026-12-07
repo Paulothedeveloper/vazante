@@ -4,7 +4,8 @@ Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR,
 
 ## O que faz
 
-- Visão geral e Armazenamento: nível de cada unidade e onde está o espaço (somente leitura).
+- Visão geral: mapa de blocos da unidade por categoria (análise em segundo plano, pode cancelar) e o que dá para liberar.
+- Armazenamento: pastas e maiores arquivos de uma unidade ou pasta (somente leitura).
 - Limpeza: move caches conhecidos para uma quarentena na mesma unidade; restaurar ou excluir de vez depois.
 - Organizar: move arquivos soltos para subpastas por tipo, com desfazer.
 - Programas: abre o desinstalador oficial de cada um.
@@ -47,7 +48,7 @@ dotnet publish src\Vazante.App -c Release -o artifacts\publish
 artifacts\publish\Vazante.exe --install
 ```
 
-A instalação é por usuário, sem administrador, em `%LOCALAPPDATA%\Programs\Vazante`, com atalho no menu Iniciar. Para remover, feche o app e a Recuperação e use "Aplicativos instalados" do Windows (ou `Vazante.exe --uninstall`). Dados do app e quarentena não são apagados.
+Abre a janela de instalação; para instalar sem janela, acrescente `--silent` (vale também para `--uninstall`). A instalação é por usuário, sem administrador, em `%LOCALAPPDATA%\Programs\Vazante`, com atalho no menu Iniciar. Para remover, feche o app e a Recuperação e use "Aplicativos instalados" do Windows (ou `Vazante.exe --uninstall`). Dados do app e quarentena não são apagados.
 
 ## Risco aceito: elevação a partir de pasta do usuário
 
