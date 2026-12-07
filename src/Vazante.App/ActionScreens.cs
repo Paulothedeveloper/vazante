@@ -80,7 +80,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
     void Switch(bool value)
     {
         quarantine = value;
-        Shell.Dispatcher.BeginInvoke(Render);
+        Shell.Dispatcher.BeginInvoke(Swap);
     }
 
     List<CachePreview> Chosen => list?.Selected<CachePreview>().ToList() ?? [];
@@ -211,6 +211,7 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
     public Task Choose(string path)
     {
         folder = path;
+        Forget();
         (blocked, plan) = (null, []);
         history = false;
         Notice = null;
@@ -243,7 +244,7 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
     void Switch(bool value)
     {
         history = value;
-        Shell.Dispatcher.BeginInvoke(Render);
+        Shell.Dispatcher.BeginInvoke(Swap);
     }
 
     protected override UIElement Body()
@@ -259,7 +260,7 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
         if (folder is null) return Ui.Empty(Loc.T("or.empty"));
         if (blocked is not null) return Ui.Empty(Loc.T("or.blocked", Loc.Reason(blocked)));
         if (plan.Count == 0) return Ui.Empty(Loc.T("or.nothing", folder));
-        var where = Ui.Line(folder, 12, "Texto2");
+        var where = Ui.Line(folder, Ui.Small, "Texto2");
         where.Margin = new(0, 0, 0, 8);
         list = Ui.List(Loc.T("or.plan"), plan.Select(m => new Row
         {

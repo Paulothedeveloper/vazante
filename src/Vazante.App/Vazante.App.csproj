@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Vazante</AssemblyName>
     <RootNamespace>Vazante.App</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>Vazante</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="Exists('vazante.ico')">vazante.ico</ApplicationIcon>
@@ -16,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Vazante.Core\Vazante.Core.csproj" />
     <Resource Include="Fonts\*.ttf" />
+    <SplashScreen Include="splash.png" Condition="Exists('splash.png')" />
     <Resource Include="Fonts\OFL.txt" />
     <Resource Include="vazante.ico" Condition="Exists('vazante.ico')" />
     <InternalsVisibleTo Include="Vazante.UiTests" />

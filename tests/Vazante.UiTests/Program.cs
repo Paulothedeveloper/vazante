@@ -26,6 +26,11 @@ static class Program
             Icon.Write(target);
             return 0;
         }
+        if (args is ["--brand", var kit])
+        {
+            Icon.Brand(kit);
+            return 0;
+        }
         repo = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(repo, "Vazante.sln"))) repo = Path.GetDirectoryName(repo)!;
         shots = Path.Combine(repo, "artifacts", "telas");
@@ -82,6 +87,9 @@ static class Program
         await States(temp);
         await Chrome(temp);
         await Flows(temp);
+        await Weight(temp);
+        await FirstRun(temp);
+        await Setup(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
     }
@@ -124,6 +132,14 @@ static class Program
         var sources = Directory.GetFiles(Path.Combine(repo, "src", "Vazante.App"), "*.*").Where(f => f.EndsWith(".cs") || f.EndsWith(".xaml")).Select(File.ReadAllText).ToList();
         Check("sem MessageBox nem dialogo de arquivo do Windows", !sources.Any(t => Regex.IsMatch(t, "MessageBox|OpenFileDialog|SaveFileDialog|FolderBrowserDialog|OpenFolderDialog")));
         Check("sem emoji nem pictograma", !sources.Any(t => t.Any(c => c >= '←' && c != '﻿')));
+        Check("sem travessao no codigo da interface", !sources.Any(t => t.Contains('\u2014') || t.Contains('\u2013')));
+        var dashes = Strings.All.Where(p => p.Value.Any(v => v.Contains('\u2014') || v.Contains('\u2013'))).Select(p => p.Key).ToList();
+        Check("sem travessao nos 5 idiomas", dashes.Count == 0, string.Join(", ", dashes));
+        foreach (var type in new[] { typeof(ToolTip), typeof(ContextMenu) })
+        {
+            var size = ((Style)Application.Current.Resources[type]).Setters.OfType<Setter>().FirstOrDefault(s => s.Property.Name == "FontSize")?.Value;
+            Check("fonte minima 15 em " + type.Name, size is double d && d >= 15, size?.ToString() ?? "sem FontSize");
+        }
         var broken = Strings.All.Where(p => p.Value.Length != Loc.Languages.Length || p.Value.Any(string.IsNullOrWhiteSpace)).Select(p => p.Key).ToList();
         Check($"idiomas: {Strings.All.Count} chaves em {Loc.Languages.Length} idiomas", broken.Count == 0, "faltando em: " + string.Join(", ", broken));
         string Holes(string s) => string.Concat(Regex.Matches(s, @"\{\d").Select(m => m.Value).Distinct().Order());
@@ -164,14 +180,14 @@ static class Program
 
     static void Font()
     {
-        var family = (FontFamily)Application.Current.Resources["Plex"];
+        var family = (FontFamily)Application.Current.Resources["Fonte"];
         var files = new List<string>();
-        foreach (var weight in new[] { FontWeights.Normal, FontWeights.Medium, FontWeights.SemiBold, FontWeights.Bold })
+        foreach (var weight in new[] { FontWeights.Normal, FontWeights.SemiBold, FontWeights.Bold, FontWeights.ExtraBold })
         {
             if (new Typeface(family, FontStyles.Normal, weight, FontStretches.Normal).TryGetGlyphTypeface(out var glyphs)) files.Add(glyphs.FontUri.ToString());
         }
-        // Plex esta instalada neste PC: so vale se o glifo vier de dentro do assembly.
-        Check("IBM Plex embutida (4 pesos)", files.Distinct().Count() == 4 && files.All(f => f.StartsWith("pack:", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", files));
+        // So vale se o glifo vier de dentro do assembly (nao de uma fonte instalada).
+        Check("Schibsted Grotesk embutida (4 pesos)", files.Distinct().Count() == 4 && files.All(f => f.StartsWith("pack:", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", files));
         Check("licenca OFL embutida", Application.GetResourceStream(new Uri("pack://application:,,,/Vazante;component/fonts/ofl.txt")) is not null);
     }
 
@@ -223,7 +239,7 @@ static class Program
 
     static async Task Settle(Shell shell)
     {
-        await Until(() => !shell.Current.Loading, "carregar " + shell.Current.Id);
+        await Until(() => !shell.Current.Loading && !shell.Current.Pending, "carregar " + shell.Current.Id);
         shell.UpdateLayout();
         await Idle();
     }
@@ -281,14 +297,15 @@ static class Program
         Put(new TextBlock { Text = "texto muito comprido sem dica nenhuma aqui", Width = 60, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brushes.White }, 0, 0);
         Put(new Button { Width = 20, Height = 20, MinWidth = 0, MinHeight = 0 }, 0, 40);
         Put(new TextBlock { Text = "fora da janela", Foreground = Brushes.White }, 280, 80);
-        Put(new TextBlock { Text = "um por cima", Foreground = Brushes.White, FontSize = 9 }, 0, 120);
+        Put(new TextBlock { Text = "um por cima", Foreground = Brushes.White, FontSize = 14 }, 0, 120);
         Put(new TextBlock { Text = "do outro", Foreground = Brushes.DimGray }, 4, 120);
+        Put(new TextBlock { Text = "um \u2014 dois", Foreground = Brushes.White, FontSize = 17 }, 0, 150);
         var window = new Window { Content = canvas, SizeToContent = SizeToContent.WidthAndHeight };
         window.Show();
         await Idle();
         var found = string.Join("\n", Measure.Check(canvas));
         window.Close();
-        foreach (var kind in new[] { "truncado sem dica", "alvo menor que 32", "sem nome de automacao", "fora da janela", "sobreposto", "texto menor que 12", "contraste" })
+        foreach (var kind in new[] { "truncado sem dica", "alvo menor que 32", "sem nome de automacao", "fora da janela", "sobreposto", "texto menor que 15", "travessao", "contraste" })
             Check("medidor reprova: " + kind, found.Contains(kind), found);
     }
 
@@ -352,6 +369,103 @@ static class Program
         return data;
     }
 
+    /// <summary>Mapa da Visao geral e painel "Da para liberar" levam a tela certa.</summary>
+    static async Task Weight(string temp)
+    {
+        Loc.Set("pt-BR");
+        var data = Fakes.Make(Path.Combine(temp, "peso"), "normal");
+        var shell = await Open(data);
+        await Resize(shell, 1280, 800);
+        Check("mapa por categoria depois da analise", Shell.Find((DependencyObject)shell.Content, "map.videos") is not null && Shell.Find((DependencyObject)shell.Content, "map.free") is not null);
+        await Click(shell, "free.recycle");
+        Check("linha da Lixeira leva a Lixeira", shell.Current.Id == "recycle", shell.Current.Id);
+        await Go(shell, "overview");
+        await Click(shell, "ov.review");
+        Check("revisar limpeza leva a Limpeza", shell.Current.Id == "cleanup", shell.Current.Id);
+        await Go(shell, "overview");
+        await Click(shell, "map.videos");
+        await Settle(shell);
+        Check("bloco leva a Armazenamento", shell.Current.Id == "storage", shell.Current.Id);
+
+        // Analise em andamento: ocupado e livre na hora, progresso e cancelar.
+        var gate = new TaskCompletionSource<ScanResult>();
+        data.Scan = (_, _, ct) => gate.Task.WaitAsync(ct);
+        await Go(shell, "overview");
+        await Click(shell, "disk.D:\\");
+        await Idle();
+        Check("antes da analise: ocupado, livre e cancelar", Shell.Find((DependencyObject)shell.Content, "map.used") is not null
+            && Shell.Find((DependencyObject)shell.Content, "ov.cancel") is not null);
+        Measured(shell, "visao geral analisando");
+        Shot(shell, "overview-analisando");
+        await Click(shell, "ov.cancel");
+        await Until(() => !shell.Current.Pending, "cancelar analise");
+        Check("analise cancelada volta a oferecer analisar", Shell.Find((DependencyObject)shell.Content, "ov.scan") is not null);
+        shell.Close();
+    }
+
+    static async Task FirstRun(string temp)
+    {
+        Loc.Set("en");
+        var data = Fakes.Make(Path.Combine(temp, "primeira"), "normal");
+        data.Onboarding = true;
+        var shell = new Shell(data) { Animate = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0 };
+        shell.Show();
+        var start = shell.StartAsync();
+        await Until(() => Shell.Find((DependencyObject)shell.Content, "first.es") is not null, "tela de idioma");
+        await Resize(shell, 1024, 640);
+        Measured(shell, "primeira abertura");
+        Shot(shell, "primeira-abertura");
+        await Click(shell, "first.es");
+        await start;
+        await Settle(shell);
+        Check("primeira abertura grava o idioma", Loc.Language == "es" && Settings.HasLanguage(data.Env), Loc.Language);
+        Check("dica na primeira visita", Shell.Find((DependencyObject)shell.Content, "hint.ok") is not null);
+        Measured(shell, "dica");
+        Shot(shell, "dica-1024x640");
+        await Click(shell, "hint.ok");
+        Check("dica some e fica gravada", Shell.Find((DependencyObject)shell.Content, "hint.ok") is null && Settings.HintSeen(data.Env, "overview"));
+        shell.Close();
+        Loc.Set("pt-BR");
+    }
+
+    /// <summary>Janelas de instalar e desinstalar com acoes falsas: nada toca o perfil real.</summary>
+    static async Task Setup(string temp)
+    {
+        var env = new Env(Path.Combine(temp, "setup"), _ => temp) { Elevated = false };
+        foreach (var language in Loc.Languages)
+            foreach (var uninstall in new[] { false, true })
+            {
+                Loc.Set(language);
+                var outcome = new Queue<int>([1, 2, 0]);
+                var window = new SetupWindow(uninstall, () => outcome.Dequeue() switch { 1 => throw new IOException("x"), 2 => false, _ => true }, () => { }) { Log = env };
+                window.Show();
+                async Task Look(string state)
+                {
+                    await Idle();
+                    window.UpdateLayout();
+                    await Task.Delay(220); // a entrada animada da janela termina antes do print
+                    var found = Measure.Check((FrameworkElement)window.Content);
+                    Check($"instalador {state} {language} {(uninstall ? "remover" : "instalar")}", found.Count == 0, string.Join(" | ", found.Take(5)));
+                    if (language is "pt-BR" or "de") Measure.Png((FrameworkElement)window.Content, Path.Combine(shots, $"setup-{(uninstall ? "un" : "in")}-{state}-{language}.png"));
+                }
+                await Look("pergunta");
+                await window.Run();
+                Check("falha vira tela amigavel", window.ExitCode == 1);
+                await Look("erro");
+                await window.Run();
+                Check("app aberto nao remove", window.ExitCode == 3);
+                await Look("aberto");
+                var done = window.Run();
+                await Idle();
+                await Idle();
+                await Look("fim");
+                await done;
+                Check("concluido", window.ExitCode == 0);
+                window.Close();
+            }
+        Loc.Set("pt-BR");
+    }
+
     static async Task Scan(Shell shell, Data data, string size)
     {
         var root = Path.Combine(data.Sandbox!, "analise");
@@ -395,7 +509,7 @@ static class Program
         void Walk(DependencyObject node)
         {
             if (node is UIElement { Visibility: not Visibility.Visible }) return;
-            if (node is FrameworkElement f and (TextBlock or ButtonBase or ListBox or Tide or TideMap or TextBox))
+            if (node is FrameworkElement f and (TextBlock or ButtonBase or ListBox or Treemap or TextBox))
             {
                 var r = Measure.Bounds(f, root);
                 // Linhas recicladas fora da area visivel nao aparecem na tela: nao entram na comparacao.

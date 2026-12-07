@@ -17,17 +17,17 @@ internal static class Program
             if (!string.IsNullOrWhiteSpace(sandbox)) return 2;
             try
             {
-                if (args.Contains("--install")) Installer.Install();
-                else if (!Installer.Uninstall())
+                if (!args.Contains("--silent"))
                 {
-                    if (!args.Contains("--silent"))
-                    {
-                        CreateApplication();
-                        Loc.Set(Settings.LoadLanguage(KnownLocations.Env()));
-                        new Notify(Loc.T("uninstall.open")).ShowDialog();
-                    }
-                    return 3;
+                    var setupApp = CreateApplication();
+                    Loc.Set(Settings.LoadLanguage(KnownLocations.Env()));
+                    CrashLog.Hook(setupApp, KnownLocations.Env());
+                    var window = SetupWindow.Real(args.Contains("--uninstall"));
+                    setupApp.Run(window);
+                    return window.ExitCode;
                 }
+                if (args.Contains("--install")) Installer.Install();
+                else if (!Installer.Uninstall()) return 3;
                 return 0;
             }
             catch (Exception e)
@@ -37,6 +37,8 @@ internal static class Program
             }
         }
 
+        // Marca na tela enquanto a janela e montada; some com fade quando ela pinta.
+        new SplashScreen("splash.png").Show(autoClose: true);
         var data = string.IsNullOrWhiteSpace(sandbox) ? Data.Real() : Data.Sandboxed(sandbox);
         var mode = Startup.Decide(data.Env.Elevated, args);
         var app = CreateApplication();
@@ -89,6 +91,27 @@ internal static class Settings
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return System.Globalization.CultureInfo.CurrentUICulture.Name is { Length: >= 2 } system ? system : "en";
+    }
+
+    public static bool HasLanguage(Env env) => File.Exists(File_(env));
+
+    static string Hints(Env env) => Path.Combine(env.DataDir, "dicas.txt");
+
+    public static bool HintSeen(Env env, string area)
+    {
+        try { return File.Exists(Hints(env)) && File.ReadAllLines(Hints(env)).Contains(area); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+    }
+
+    public static void SeeHint(Env env, string area)
+    {
+        if (env.Elevated) return;
+        try
+        {
+            Directory.CreateDirectory(env.DataDir);
+            File.AppendAllText(Hints(env), area + "\n");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     public static void SaveLanguage(Env env, string language)

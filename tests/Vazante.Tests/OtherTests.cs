@@ -214,6 +214,53 @@ static class OtherTests
             Assert.True(SystemInfo.ScanAsync(root, ct: cancel.Token).Result.Cancelled);
         });
 
+        test("categorias: caminho antes da extensao, soma igual ao total varrido", s =>
+        {
+            void Put(string path, int bytes) => s.File(@"disco\" + path, new string('x', bytes));
+            Put(@"Windows\System32\a.mp4", 1);
+            Put(@"pagefile.sys", 2);
+            Put(@"Program Files\App\b.png", 4);
+            Put(@"Users\u\AppData\Local\Programs\App\c.zip", 8);
+            Put(@"Program Files (x86)\Steam\steamapps\common\d.mp4", 16);
+            Put(@"Games\e.bin", 32);
+            Put(@"Users\u\f.mp4", 64);
+            Put(@"Users\u\g.jpg", 128);
+            Put(@"Users\u\h.pdf", 256);
+            Put(@"Users\u\i.mp3", 512);
+            Put(@"Users\u\j.7z", 1024);
+            Put(@"Users\u\Windows\fundo\mais\k.qualquer", 2048);
+            var root = Path.Combine(s.Vol, "disco");
+            var scan = SystemInfo.ScanAsync(root, depth: 1).Result;
+            Assert.True(scan.Categories.SequenceEqual([3L, 12, 48, 64, 128, 256, 512, 1024, 2048]));
+            Assert.Equal(scan.Root.Bytes, scan.Categories.Sum());
+            Assert.Equal(Meter.Total(Meter.Files(root)), scan.Categories.Sum());
+            Assert.Equal(0, scan.Unreadable);
+        });
+
+        test("varredura: pasta sem permissao e contada como nao lida", s =>
+        {
+            s.File(@"d\visivel\a.txt", "12345");
+            s.File(@"d\fechada\b.txt", "123");
+            var closed = new DirectoryInfo(Path.Combine(s.Vol, "d", "fechada"));
+            var rule = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+                System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+            var security = closed.GetAccessControl();
+            security.AddAccessRule(rule);
+            closed.SetAccessControl(security);
+            try
+            {
+                var scan = SystemInfo.ScanAsync(Path.Combine(s.Vol, "d")).Result;
+                Assert.Equal(1, scan.Unreadable);
+                Assert.Equal(5L, scan.Root.Bytes);
+                Assert.Equal(5L, scan.Categories.Sum());
+            }
+            finally
+            {
+                security.RemoveAccessRule(rule);
+                closed.SetAccessControl(security);
+            }
+        });
+
         test("atividade: mais recente primeiro, linha quebrada ignorada", s =>
         {
             var log = s.Env.Activity;
