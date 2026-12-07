@@ -495,6 +495,16 @@ static class Program
             Check("seletor cancelado devolve nada", await pick is null);
             shell.Close();
 
+            // Dialogo de erro nao tratado (e de "ja esta aberto"): janela propria.
+            var notify = new Notify(Loc.T("other.instance"));
+            notify.Show();
+            await Idle();
+            notify.UpdateLayout();
+            var problems = Measure.Check((FrameworkElement)notify.Content);
+            Check("janela de aviso " + language, problems.Count == 0, string.Join(" | ", problems));
+            if (language == "pt-BR") Measure.Png((FrameworkElement)notify.Content, Path.Combine(shots, "aviso.png"));
+            notify.Close();
+
             foreach (var mode in new[] { StartMode.ElevationFailed, StartMode.ElevatedWarning })
             {
                 var blocked = await Open(data, mode);
