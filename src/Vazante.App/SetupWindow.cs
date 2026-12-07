@@ -3,7 +3,6 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Threading;
 using Vazante.Core;
 
 namespace Vazante.App;
@@ -56,6 +55,7 @@ internal sealed class SetupWindow : Window
         Content = new Border { BorderBrush = Ui.Brush("Musgo"), BorderThickness = new(2), Padding = new(32), Child = host };
         MouseLeftButtonDown += (_, _) => DragMove();
         KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape && state != "busy") Close(); };
+        Closing += (_, e) => e.Cancel = state == "busy"; // fechar no meio deixaria a instalacao pela metade
         Show("ask");
     }
 
@@ -122,15 +122,27 @@ internal sealed class SetupWindow : Window
         Ui.Enter(top, animate);
     }
 
+    // Fora da thread da tela, para a barra continuar andando; STA porque o atalho usa COM.
+    static Task<bool> OffScreen(Func<bool> work)
+    {
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try { done.SetResult(work()); }
+            catch (Exception e) { done.SetException(e); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return done.Task;
+    }
+
     internal async Task Run()
     {
         if (state == "busy") return;
         Show("busy");
-        // Deixa a tela de progresso pintar antes de comecar (o atalho usa COM e precisa desta thread).
-        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         try
         {
-            if (!run())
+            if (!await OffScreen(run))
             {
                 ExitCode = 3;
                 Show("open");

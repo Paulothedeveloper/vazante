@@ -354,10 +354,11 @@ internal sealed class Shell : Window
     Task<bool> Open(Func<UIElement> build, string focus)
     {
         if (dialog is not null) return Task.FromResult(false);
+        var content = build(); // antes de marcar o dialogo: se falhar, o app nao fica travado
         var answer = dialog = new TaskCompletionSource<bool>();
         var before = Keyboard.FocusedElement as FrameworkElement;
         dialogBuilder = build;
-        ShowOverlay(build());
+        ShowOverlay(content);
         Focus(focus);
         var id = before is null ? "" : AutomationProperties.GetAutomationId(before);
         if (id.Length > 0) _ = answer.Task.ContinueWith(_ => Focus(id), TaskScheduler.FromCurrentSynchronizationContext());
