@@ -1,0 +1,202 @@
+using System.Diagnostics;
+using System.Text;
+using Vazante.Core;
+
+/// <summary>Lixeira, desinstalador, inicializacao, varredura e leituras.</summary>
+static class OtherTests
+{
+    /// <summary>Cria um par $I/$R como o Windows grava (versao 2, ou 1 nas antigas).</summary>
+    static (string Original, string Data) Recycled(Sandbox s, string name, string content = "123", bool directory = false, int version = 2)
+    {
+        var bin = s.Dir("bin");
+        var original = Path.Combine(s.Vol, "origem", name);
+        var data = Path.Combine(bin, "$R" + name);
+        if (directory) File.WriteAllText(Path.Combine(Directory.CreateDirectory(data).FullName, "dentro"), content);
+        else File.WriteAllText(data, content);
+        using var w = new BinaryWriter(File.Create(Path.Combine(bin, "$I" + name)));
+        w.Write((long)version);
+        w.Write((long)content.Length);
+        w.Write(DateTime.UtcNow.ToFileTimeUtc());
+        var path = Encoding.Unicode.GetBytes(original + "\0");
+        if (version == 2) w.Write(path.Length / 2);
+        else Array.Resize(ref path, 520);
+        w.Write(path);
+        return (original, data);
+    }
+
+    static RecycleBin Bin(Sandbox s) => new(s.Env, [s.Dir("bin")]);
+
+    static RecycleItem Item(IReadOnlyList<RecycleItem> items, string name) => items.Single(i => Path.GetFileName(i.OriginalPath) == name);
+
+    static InstalledProgram Program(string? command) => new("Programa de teste", "1", null, null, null, command, "chave");
+
+    public static void Register(Action<string, Action<Sandbox>> test)
+    {
+        test("C1: lixeira apaga so os itens confirmados", s =>
+        {
+            var a = Recycled(s, "a.txt");
+            var b = Recycled(s, "b.txt");
+            var old = Recycled(s, "v1.txt", version: 1);
+            var bin = Bin(s);
+            var items = bin.ListAsync().Result;
+            Assert.Equal(3, items.Count);
+            Assert.Equal(old.Original, Item(items, "v1.txt").OriginalPath);
+            var later = Recycled(s, "chegou-depois.txt");
+            File.SetAttributes(a.Data, FileAttributes.ReadOnly);
+            var result = bin.DeleteAsync([Item(items, "a.txt")]).Result;
+            Assert.Equal(1, result.Done);
+            Assert.True(!File.Exists(a.Data) && File.Exists(b.Data) && File.Exists(old.Data) && File.Exists(later.Data));
+            Assert.Equal(3, bin.ListAsync().Result.Count);
+        });
+
+        test("C1: pasta na lixeira apagada sem seguir junction interno", s =>
+        {
+            var target = s.File(@"fora\precioso");
+            var folder = Recycled(s, "pasta", directory: true);
+            s.Junction(Path.Combine(folder.Data, "atalho"), Path.Combine(s.Vol, "fora"));
+            var bin = Bin(s);
+            Assert.Equal(1, bin.DeleteAsync(bin.ListAsync().Result).Result.Done);
+            Assert.True(!Directory.Exists(folder.Data) && File.Exists(target));
+        });
+
+        test("C1: item trocado, forjado ou travado fica", s =>
+        {
+            var a = Recycled(s, "a.txt");
+            var b = Recycled(s, "b.txt");
+            var bin = Bin(s);
+            var items = bin.ListAsync().Result;
+            File.Move(a.Data, a.Data + ".x");
+            File.WriteAllText(a.Data, "outro");
+            Assert.Equal("alterado", bin.DeleteAsync([Item(items, "a.txt")]).Result.Skipped.Single().Reason);
+
+            var outside = s.File("precioso");
+            var forged = Item(items, "b.txt") with { DataPath = outside, Id = Native.Identify(outside)!.Value };
+            Assert.Equal("fora da lixeira", bin.DeleteAsync([forged]).Result.Skipped.Single().Reason);
+            Assert.True(File.Exists(outside));
+
+            using (new FileStream(b.Data, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Equal("em uso", bin.DeleteAsync([Item(items, "b.txt")]).Result.Skipped.Single().Reason);
+            Assert.True(File.Exists(a.Data) && File.Exists(b.Data));
+        });
+
+        test("lixeira: restaurar devolve e nunca sobrescreve", s =>
+        {
+            var a = Recycled(s, "a.txt", "da lixeira");
+            var b = Recycled(s, "b.txt");
+            s.File(@"origem\b.txt", "atual");
+            var bin = Bin(s);
+            var result = bin.RestoreAsync(bin.ListAsync().Result).Result;
+            Assert.Equal(1, result.Done);
+            Assert.Equal("conflito", result.Skipped.Single().Reason);
+            Assert.Equal("da lixeira", File.ReadAllText(a.Original));
+            Assert.Equal("atual", File.ReadAllText(b.Original));
+            Assert.Equal(1, bin.ListAsync().Result.Count);
+        });
+
+        test("lixeira ocupada por outra operacao", s =>
+        {
+            var a = Recycled(s, "a.txt");
+            var bin = Bin(s);
+            var items = bin.ListAsync().Result;
+            using (OpLock.Acquire(s.Env.LockName))
+                Assert.Throws<BusyException>(() => bin.DeleteAsync(items).Wait());
+            Assert.True(File.Exists(a.Data));
+        });
+
+        test("C7: separar executavel e argumentos", s =>
+        {
+            var system = Environment.SystemDirectory;
+            (string, string)? Split(string c, params string[] existing) => Programs.Split(c, existing.Contains);
+            Assert.Equal<(string, string)?>((@"C:\Apps\My App\un.exe", "/S /x"), Split("\"C:\\Apps\\My App\\un.exe\" /S /x"));
+            Assert.Equal<(string, string)?>((@"C:\Apps\My App\un.exe", "/S"), Split(@"C:\Apps\My App\un.exe /S"));
+            Assert.Equal<(string, string)?>((@"C:\a.exe b\un.exe", "/S"), Split(@"C:\a.exe b\un.exe /S", @"C:\a.exe b\un.exe"));
+            Assert.Equal<(string, string)?>((Path.Combine(system, "MsiExec.exe"), "/X{ABC}"), Split("MsiExec.exe /X{ABC}"));
+            Assert.Equal<(string, string)?>((Path.Combine(system, "rundll32.exe"), "x.dll,Un"), Split("rundll32 x.dll,Un"));
+            var shell = Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe");
+            Assert.Equal<(string, string)?>((shell, "-c x"), Split("powershell -c x", shell));
+            Environment.SetEnvironmentVariable("VAZ_TESTE", @"C:\Apps");
+            Assert.Equal<(string, string)?>((@"C:\Apps\un.exe", ""), Split(@"%VAZ_TESTE%\un.exe"));
+            Assert.Equal<(string, string)?>(null, Split("\"sem fim"));
+            Assert.Equal<(string, string)?>(null, Split(@"relativo\un.exe /S"));
+        });
+
+        test("C7: trava livre durante a espera e 'parar de esperar'", s =>
+        {
+            var running = new TaskCompletionSource();
+            ProcessStartInfo? started = null;
+            var uninstaller = new Uninstaller(s.Env, info => { started = info; return running.Task; });
+            using var stop = new CancellationTokenSource();
+            var waiting = uninstaller.RunAsync(Program("\"C:\\x\\un.exe\" /S"), stop.Token);
+            using (var free = OpLock.TryAcquire(s.Env.LockName)) Assert.True(free is not null);
+            Assert.Equal("/S", started!.Arguments);
+            Assert.Equal("", started.Verb);
+            stop.Cancel();
+            Assert.Equal(UninstallOutcome.StoppedWaiting, waiting.Result.Outcome);
+            Assert.True(!running.Task.IsCompleted);
+
+            Assert.Equal(UninstallOutcome.Finished, new Uninstaller(s.Env, _ => Task.CompletedTask).RunAsync(Program("msiexec /x")).Result.Outcome);
+            Assert.Equal(UninstallOutcome.NoUninstaller, uninstaller.RunAsync(Program(null)).Result.Outcome);
+            Assert.Equal(UninstallOutcome.Failed, new Uninstaller(s.Env, _ => throw new System.ComponentModel.Win32Exception(1223)).RunAsync(Program("msiexec /x")).Result.Outcome);
+            using (OpLock.Acquire(s.Env.LockName))
+                Assert.Throws<BusyException>(() => new Uninstaller(s.Env, _ => throw new Exception("nao devia iniciar")).RunAsync(Program("msiexec /x")).Wait());
+        });
+
+        test("C8: elevado sem --recuperacao so avisa; nunca relanca em laco", s =>
+        {
+            Assert.Equal(StartMode.Normal, Startup.Decide(false, []));
+            Assert.Equal(StartMode.Normal, Startup.Decide(false, ["--recuperacao"]));
+            Assert.Equal(StartMode.ElevationFailed, Startup.Decide(false, ["--recuperacao", "--ja-elevado"]));
+            Assert.Equal(StartMode.Recovery, Startup.Decide(true, ["--recuperacao", "--ja-elevado"]));
+            Assert.Equal(StartMode.ElevatedWarning, Startup.Decide(true, []));
+            var request = Startup.ElevationRequest("app.exe", [])!; // so monta o pedido, nao inicia
+            Assert.Equal("runas", request.Verb);
+            Assert.Equal("--recuperacao --ja-elevado", request.Arguments);
+            Assert.True(Startup.ElevationRequest("app.exe", ["--ja-elevado"]) is null);
+        });
+
+        test("C8: mutex inacessivel conta como outra instancia", s =>
+        {
+            // Outro objeto com o mesmo nome impede abrir o mutex.
+            using var other = new Semaphore(1, 1, s.Env.LockName);
+            Assert.True(OpLock.TryAcquire(s.Env.LockName) is null);
+        });
+
+        test("varredura: totais, arvore limitada, maiores e cancelamento", s =>
+        {
+            s.File(@"d\a", new string('x', 10));
+            s.File(@"d\um\b", new string('x', 20));
+            s.File(@"d\um\dois\tres\c", new string('x', 30));
+            File.SetAttributes(s.File(@"d\outro\h", "12345"), FileAttributes.Hidden);
+            var root = Path.Combine(s.Vol, "d");
+            var scan = SystemInfo.ScanAsync(root, top: 2, depth: 2).Result;
+            Assert.Equal(65L, scan.Root.Bytes);
+            Assert.Equal(4L, scan.Root.Files);
+            Assert.Equal("um", scan.Root.Children[0].Name);
+            Assert.Equal(50L, scan.Root.Children[0].Bytes);
+            Assert.Equal(0, scan.Root.Children[0].Children[0].Children.Count);
+            Assert.Equal(30L, scan.Root.Children[0].Children[0].Bytes);
+            Assert.True(scan.Largest.Select(f => f.Size).SequenceEqual([30L, 20L]));
+            Assert.Equal(scan.Root.Bytes, Meter.Total(Meter.Files(root)));
+            using var cancel = new CancellationTokenSource();
+            cancel.Cancel();
+            Assert.True(SystemInfo.ScanAsync(root, ct: cancel.Token).Result.Cancelled);
+        });
+
+        test("atividade: mais recente primeiro, linha quebrada ignorada", s =>
+        {
+            var log = s.Env.Activity;
+            log.Add(new(DateTime.UtcNow, "a", "primeira", 1, 0, 1, null));
+            File.AppendAllText(Path.Combine(s.Data, "atividade.jsonl"), "{quebrada\n");
+            log.Add(new(DateTime.UtcNow, "a", "segunda", 1, 0, 1, null));
+            Assert.True(log.Read().Select(r => r.Action).SequenceEqual(["segunda", "primeira"]));
+        });
+
+        test("leituras de sistema: discos, memoria e processos", _ =>
+        {
+            Assert.True(SystemInfo.Disks().Count > 0);
+            var memory = SystemInfo.Memory();
+            Assert.True(memory.Total > memory.Available && memory.Available > 0);
+            Assert.True(SystemInfo.Processes().Any(p => p.Id == Environment.ProcessId));
+        });
+    }
+}
