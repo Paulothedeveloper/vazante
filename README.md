@@ -1,5 +1,7 @@
 # Vazante
 
+[English](README.en.md) | [Privacidade](PRIVACY.md) | [Mudanças](CHANGELOG.md) | [Licença](LICENSE)
+
 Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR, inglês, espanhol, francês e alemão.
 
 ## O que faz
@@ -48,8 +50,12 @@ dotnet publish src\Vazante.App -c Release -o artifacts\publish
 artifacts\publish\Vazante.exe --install
 ```
 
-Abre a janela de instalação; para instalar sem janela, acrescente `--silent` (vale também para `--uninstall`). A instalação é por usuário, sem administrador, em `%LOCALAPPDATA%\Programs\Vazante`, com atalho no menu Iniciar. Para remover, feche o app e a Recuperação e use "Aplicativos instalados" do Windows (ou `Vazante.exe --uninstall`). Dados do app e quarentena não são apagados.
+Abre a janela de instalação; para instalar sem janela, acrescente `--silent` (vale também para `--uninstall`). A instalação é por usuário, sem administrador, em `%LOCALAPPDATA%\Programs\Vazante`, com atalho no menu Iniciar. Instalar por cima de uma versão mais nova é recusado, e com o app aberto nada é alterado (código 3). Para remover, feche o app e a Recuperação e use "Aplicativos instalados" do Windows (ou `Vazante.exe --uninstall`). A quarentena nunca é apagada; os dados do app só saem se você marcar a opção na janela de desinstalar (ver [PRIVACY.md](PRIVACY.md)).
 
 ## Risco aceito: elevação a partir de pasta do usuário
 
 Como a instalação é por usuário, a pasta do programa pode ser alterada sem administrador. Um software malicioso já em execução na sua conta poderia trocar uma DLL e ganhar privilégio quando você aprovar o aviso do Windows para a Recuperação. Antes de elevar, o Vazante avisa quando está numa pasta assim. Quem não aceitar esse risco deve copiar o programa para uma pasta que só administradores alteram e abrir de lá.
+
+## Contato
+
+contato@paulocodex.com. Todos os direitos reservados.

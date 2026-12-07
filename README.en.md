@@ -1,0 +1,54 @@
+# Vazante
+
+[Português](README.md) | [Privacy](PRIVACY.md) | [Changelog](CHANGELOG.md) | [License](LICENSE)
+
+Windows utility (WPF, .NET 8) to see and free disk space, in Brazilian Portuguese, English, Spanish, French and German.
+
+## What it does
+
+- Overview: block map of a drive by category (background scan, cancellable) and what can be freed.
+- Storage: folders and largest files of a drive or folder (read only).
+- Cleanup: moves known caches to a quarantine on the same drive; restore or permanently delete later.
+- Organize: moves loose files into subfolders by type, with undo. Subfolder names are in Portuguese.
+- Programs: opens each program's official uninstaller.
+- Recycle Bin: restores or deletes only the listed items.
+- Recovery: finds deleted files on NTFS drives and copies them to another drive.
+- Performance and Activity: memory, processes and what Vazante has done.
+
+## Limits
+
+- The quarantine is on the same drive: space is only freed when you delete the batch.
+- Recovery needs administrator rights, reads NTFS only and writes only to another drive. Compressed or overwritten files do not come back; on SSDs, TRIM usually prevents recovery.
+- The elevated window only does Recovery.
+- Each operation can be cancelled between items; what was done stays done.
+
+## Build and test
+
+Requires Windows and the .NET 8 SDK. From the repository root:
+
+```
+dotnet build Vazante.sln -warnaserror
+tests\Vazante.Tests\bin\Debug\net8.0-windows\Vazante.Tests.exe
+tests\Vazante.UiTests\bin\Debug\net8.0-windows\Vazante.UiTests.exe
+```
+
+Tests use temporary folders and fake data. To open the app without touching anything real, set `VAZANTE_SANDBOX` to a folder.
+
+## Install
+
+Requires the .NET 8 Desktop Runtime.
+
+```
+dotnet publish src\Vazante.App -c Release -o artifacts\publish
+artifacts\publish\Vazante.exe --install
+```
+
+Per user, no administrator, in `%LOCALAPPDATA%\Programs\Vazante`, with a Start menu shortcut. Add `--silent` to skip the window (also for `--uninstall`). Installing over a newer version is refused, and nothing changes while the app is open (exit code 3). The quarantine is never deleted; app data is removed only if you tick the option when uninstalling.
+
+## Accepted risk: elevation from a user folder
+
+Because the install is per user, the program folder can be changed without administrator rights. Malware already running in your account could swap a DLL and gain privilege when you approve the Windows prompt for Recovery. Vazante warns before elevating from such a folder. If that is not acceptable, copy the program to a folder only administrators can change and run it from there.
+
+## Contact
+
+contato@paulocodex.com. All rights reserved.

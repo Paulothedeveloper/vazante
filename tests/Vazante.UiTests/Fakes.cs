@@ -25,7 +25,13 @@ static class Fakes
                new("E:\\", "Mídia", "NTFS", DriveType.Fixed, 3726 * GB, 418 * GB)];
         data.Roots = () => data.Disks().Select(d => d.Root).ToList();
         // Gigante: um bloco enorme e oito minusculos, o pior caso do mapa.
-        data.Scan = (root, _, _) => Task.FromResult(new ScanResult(new DirNode("raiz", root, null), [], false,
+        DirNode Counted(string root)
+        {
+            var node = new DirNode("raiz", root, null);
+            typeof(DirNode).GetProperty(nameof(DirNode.Files))!.SetValue(node, huge ? 98_765_432L : 48_213L);
+            return node;
+        }
+        data.Scan = (root, _, _) => Task.FromResult(new ScanResult(Counted(root), [], false,
             (huge ? new[] { 1, 1, 1, 900_000, 1, 1, 1, 1, 1 } : [38, 64, 212, 242, 31, 9, 6, 22, 57]).Select(gb => gb * (huge ? MB : GB)).ToList(), huge ? 1234 : 0));
 
         data.Caches = _ => Task.FromResult<IReadOnlyList<CachePreview>>(Many<CachePreview>(

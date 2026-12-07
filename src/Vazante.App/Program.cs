@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using Vazante.Core;
@@ -26,9 +27,10 @@ internal static class Program
                     setupApp.Run(window);
                     return window.ExitCode;
                 }
-                if (args.Contains("--install")) Installer.Install();
-                else if (!Installer.Uninstall()) return 3;
-                return 0;
+                // Mudo: nunca apaga dados. 3 = app aberto, nada mudou; 1 = falha ou downgrade (detalhe no registro).
+                var ok = args.Contains("--install") ? Installer.Install() : Installer.Uninstall();
+                if (!ok) CrashLog.Write(KnownLocations.Env(), new InvalidOperationException("Vazante aberto: nada foi alterado"));
+                return ok ? 0 : 3;
             }
             catch (Exception e)
             {
@@ -37,6 +39,7 @@ internal static class Program
             }
         }
 
+        NoThrottling();
         // Marca na tela enquanto a janela e montada; some com fade quando ela pinta.
         new SplashScreen("splash.png").Show(autoClose: true);
         var data = string.IsNullOrWhiteSpace(sandbox) ? Data.Real() : Data.Sandboxed(sandbox);
@@ -70,6 +73,22 @@ internal static class Program
         wait.Unregister(null);
         return 0;
     }
+
+    // Windows 11 poe processo sem foco em EcoQoS e a varredura em segundo plano rasteja. Falha em Windows antigo e ignorada.
+    internal static bool NoThrottling()
+    {
+        var state = new PowerThrottling(1, 1, 0); // versao 1, controla EXECUTION_SPEED, desligado
+        return SetProcessInformation(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, ref state, 12);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    record struct PowerThrottling(uint Version, uint ControlMask, uint StateMask);
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetProcessInformation(IntPtr process, int infoClass, ref PowerThrottling info, int size);
 
     public static Application CreateApplication()
     {
