@@ -106,12 +106,13 @@ internal sealed class Shell : Window
         PreviewKeyDown += OnKey;
         Closing += async (_, e) =>
         {
-            if (!Busy || closing) return;
+            if (!Busy) return;
+            // So fecha quando o item atual terminar (EndOperation): sair antes mataria o processo no meio do movimento.
             e.Cancel = true;
-            if (!await Confirm(() => Loc.T("close.title"), () => Ui.Wrap(Loc.T("close.body")), "close.go")) return;
+            if (closing || !await Confirm(() => Loc.T("close.title"), () => Ui.Wrap(Loc.T("close.body")), "close.go")) return;
             closing = true;
-            Operation?.Cancel();
-            Close();
+            if (Busy) Operation!.Cancel();
+            else Close();
         };
         StateChanged += (_, _) => FitMaximized();
         StateChanged += (_, _) => captions["win.max"].Content = Icon_(WindowState == WindowState.Maximized ? "M3,1 H9 V7 M1,3 H7 V9 H1 Z" : "M1,1 H9 V9 H1 Z");
@@ -263,7 +264,11 @@ internal sealed class Shell : Window
         return Operation = new();
     }
 
-    public void EndOperation() => Operation = null;
+    public void EndOperation()
+    {
+        Operation = null;
+        if (closing) Dispatcher.BeginInvoke(Close);
+    }
 
     void OnKey(object sender, KeyEventArgs e)
     {

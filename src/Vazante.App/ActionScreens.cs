@@ -33,11 +33,12 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
 
     IReadOnlyList<CachePreview> caches = [];
     IReadOnlyList<Batch> batches = [];
-    bool loaded, quarantine;
+    bool quarantine;
 
+    // Reanalisa a cada visita: a confirmacao mostra quantidade e tamanho, que nao podem ser de horas atras.
     public override void Shown()
     {
-        if (!loaded && !Loading) _ = Refresh();
+        if (!Loading) _ = Refresh();
     }
 
     Task Refresh() => Load(async ct =>
@@ -47,7 +48,6 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         return (found, all);
     }, r =>
     {
-        loaded = true;
         caches = r.found.Where(p => p.Files.Count > 0).OrderByDescending(p => p.Bytes).ToList();
         batches = r.all.Where(b => b.Kind == BatchKind.Quarantine && b.State is not (BatchState.Restored or BatchState.Deleted or BatchState.Empty)).ToList();
     });
