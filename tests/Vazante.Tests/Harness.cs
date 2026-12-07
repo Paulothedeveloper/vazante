@@ -38,7 +38,7 @@ sealed class Sandbox : IDisposable
     public Sandbox()
     {
         Directory.CreateDirectory(Vol);
-        Env = new Env(Data, _ => Vol) { LockName = @"Local\" + Path.GetFileName(Root) };
+        Env = new Env(Data, _ => Vol) { LockName = @"Local\" + Path.GetFileName(Root), Elevated = false };
     }
 
     public string Dir(string relative)
@@ -115,6 +115,27 @@ sealed class FailingStream(Stream inner, int failOnWrite) : Stream
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
     protected override void Dispose(bool disposing) => inner.Dispose();
+}
+
+/// <summary>Setor defeituoso: ler o cluster indicado falha.</summary>
+sealed class BadCluster(byte[] data, long cluster) : MemoryStream(data, writable: false)
+{
+    public override int Read(Span<byte> buffer)
+    {
+        Check(buffer.Length);
+        return base.Read(buffer);
+    }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        Check(count);
+        return base.Read(buffer, offset, count);
+    }
+
+    void Check(int count)
+    {
+        if (Position < (cluster + 1) * 4096 && Position + count > cluster * 4096) throw new IOException("setor defeituoso");
+    }
 }
 
 /// <summary>Recusa leitura desalinhada, como um volume bruto.</summary>

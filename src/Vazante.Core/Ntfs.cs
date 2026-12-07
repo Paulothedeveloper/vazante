@@ -70,7 +70,9 @@ public sealed class NtfsParser
     readonly Stream volume;
     readonly int recordSize;
     readonly long totalClusters, mftLcn;
-    byte[]? bitmap;
+    readonly int bitmapPage;
+    readonly Dictionary<long, byte[]?> pages = [];
+    DataAttribute? bitmap;
 
     public int ClusterSize { get; }
 
@@ -89,9 +91,11 @@ public sealed class NtfsParser
         public bool IsDirectory => (Flags & 2) != 0;
     }
 
-    public NtfsParser(Stream volume)
+    /// <param name="bitmapPage">Bytes do $Bitmap lidos por vez (no maximo 256 paginas em memoria).</param>
+    public NtfsParser(Stream volume, int bitmapPage = 64 << 10)
     {
         this.volume = volume;
+        this.bitmapPage = bitmapPage;
         var boot = new byte[512];
         volume.Position = 0;
         if (volume.ReadAtLeast(boot, boot.Length, throwOnEndOfStream: false) < boot.Length || Encoding.ASCII.GetString(boot, 3, 8) != "NTFS    ")
@@ -118,8 +122,31 @@ public sealed class NtfsParser
     static DateTime? Time(long fileTime) =>
         fileTime > 0 && fileTime < DateTime.MaxValue.ToFileTimeUtc() ? DateTime.FromFileTimeUtc(fileTime) : null;
 
-    /// <summary>Cluster marcado como ocupado no $Bitmap (reaproveitado por outro arquivo).</summary>
-    public bool IsAllocated(long lcn) => bitmap is not null && lcn / 8 < bitmap.Length && (bitmap[lcn / 8] & (1 << (int)(lcn % 8))) != 0;
+    /// <summary>
+    /// Cluster marcado como ocupado no $Bitmap (reaproveitado por outro arquivo). Null = nao deu para ler o
+    /// bitmap: quem chama nao pode tratar como livre.
+    /// </summary>
+    public bool? IsAllocated(long lcn)
+    {
+        if (bitmap is null || lcn < 0) return null;
+        var offset = lcn / 8;
+        var page = bitmap.Resident;
+        long start = 0;
+        if (page is null)
+        {
+            if (offset >= bitmap.Size) return null;
+            start = offset / bitmapPage * bitmapPage;
+            if (!pages.TryGetValue(start, out page))
+            {
+                var buffer = new byte[Math.Min(bitmapPage, bitmap.Size - start)];
+                page = ReadRuns(bitmap.Runs, start, buffer, buffer.Length) ? buffer : null;
+                if (pages.Count >= 256) pages.Clear();
+                pages[start] = page;
+            }
+        }
+        if (page is null || offset - start >= page.Length) return null;
+        return (page[offset - start] & (1 << (int)(lcn % 8))) != 0;
+    }
 
     public bool ReadCluster(long lcn, byte[] buffer)
     {
@@ -132,11 +159,12 @@ public sealed class NtfsParser
         catch (Exception e) when (e is IOException or ArgumentException) { return false; }
     }
 
-    /// <summary>Le um trecho logico descrito por runs; o que nao puder ser lido fica zerado.</summary>
-    void ReadRuns(IReadOnlyList<Run> runs, long offset, byte[] buffer, int count)
+    /// <summary>Le um trecho logico descrito por runs; o que nao puder ser lido fica zerado e devolve false.</summary>
+    bool ReadRuns(IReadOnlyList<Run> runs, long offset, byte[] buffer, int count)
     {
         Array.Clear(buffer, 0, count);
         long start = 0;
+        var got = 0;
         foreach (var run in runs)
         {
             var length = run.Clusters * ClusterSize;
@@ -147,13 +175,14 @@ public sealed class NtfsParser
                 try
                 {
                     volume.Position = run.Lcn * ClusterSize + (from - start);
-                    volume.ReadAtLeast(buffer.AsSpan((int)(from - offset), (int)(to - from)), (int)(to - from), throwOnEndOfStream: false);
+                    got += volume.ReadAtLeast(buffer.AsSpan((int)(from - offset), (int)(to - from)), (int)(to - from), throwOnEndOfStream: false);
                 }
                 catch (Exception e) when (e is IOException or ArgumentException) { } // posicao absurda de imagem hostil
             }
             start += length;
             if (start >= offset + count) break;
         }
+        return got == count;
     }
 
     List<Run> DecodeRuns(byte[] r, int pos, int end)
@@ -259,18 +288,8 @@ public sealed class NtfsParser
         // Teto contra imagem hostil: 16 milhoes de registros ja sao 16 GB de $MFT.
         var records = Math.Clamp(Math.Min(mftData.Size, mft.Sum(r => r.Clusters) * ClusterSize) / recordSize, 0, 1 << 24);
 
-        bitmap = null;
-        if (ReadRecord(mft, 6)?.Data is { } map)
-        {
-            // ponytail: bitmap inteiro em memoria (64 MB para 2 TB); paginar se passar do limite.
-            var size = Math.Min(map.Size, (totalClusters + 7) / 8);
-            if (map.Resident is not null) bitmap = map.Resident;
-            else if (size <= 256 << 20)
-            {
-                bitmap = new byte[size];
-                ReadRuns(map.Runs, 0, bitmap, (int)size);
-            }
-        }
+        pages.Clear();
+        bitmap = ReadRecord(mft, 6)?.Data is { StartVcn: 0 } map && (map.Flags & 0x4001) == 0 ? map : null;
 
         var directories = new Dictionary<long, MftRecord>();
         var deleted = new List<(long Number, MftRecord Record)>();
@@ -326,11 +345,15 @@ public sealed class NtfsParser
             var take = Math.Min(run.Clusters, needed - covered);
             if (run.Lcn >= 0)
                 for (long i = 0; i < take; i++)
-                    if (IsAllocated(run.Lcn + i)) reused++;
+                {
+                    // Sem bitmap nao ha como saber de quem e o conteudo: recusa.
+                    if (IsAllocated(run.Lcn + i) is not { } used) return Recoverability.Lost;
+                    if (used) reused++;
+                }
             covered += take;
             if (covered >= needed) break;
         }
         if (covered == 0 || reused == needed) return Recoverability.Lost;
-        return reused > 0 || covered < needed || data.StartVcn != 0 || bitmap is null ? Recoverability.Partial : Recoverability.Good;
+        return reused > 0 || covered < needed || data.StartVcn != 0 ? Recoverability.Partial : Recoverability.Good;
     }
 }

@@ -7,6 +7,9 @@ namespace Vazante.Core;
 /// <summary>Identidade de um arquivo no disco: serial do volume + fileId.</summary>
 public readonly record struct FileId(uint Volume, ulong Index);
 
+/// <summary>Um link apareceu onde deveria haver pasta ou arquivo comum.</summary>
+public sealed class LinkException() : IOException("link no caminho de destino");
+
 public static class Native
 {
     const uint ReadAttributes = 0x80, GenericRead = 0x80000000, BackupSemantics = 0x02000000, OpenReparse = 0x00200000;
@@ -51,11 +54,62 @@ public static class Native
     public static string FinalPath(string path)
     {
         using var h = OpenMeta(path, 0);
+        return (h.IsInvalid ? null : FinalPathOf(h)) ?? Path.GetFullPath(path);
+    }
+
+    static string? FinalPathOf(SafeFileHandle h)
+    {
         var sb = new StringBuilder(32768);
-        if (h.IsInvalid || GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0) == 0) return Path.GetFullPath(path);
+        if (GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0) == 0) return null;
         var s = sb.ToString();
         if (s.StartsWith(@"\\?\UNC\")) return @"\\" + s[8..];
         return s.StartsWith(@"\\?\") ? s[4..] : s;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle h, int infoClass, ref byte info, uint size);
+
+    static IOException LastError(string call)
+    {
+        var error = Marshal.GetLastWin32Error();
+        return new IOException($"{call} {error}", unchecked((int)0x80070000) | error);
+    }
+
+    /// <summary>
+    /// Abre a pasta sem FILE_SHARE_DELETE: enquanto o handle viver ela nao pode ser renomeada nem trocada por
+    /// um junction. Recusa se ja for link.
+    /// </summary>
+    public static SafeFileHandle PinDirectory(string path)
+    {
+        const uint listDirectory = 1;
+        var h = CreateFileW(Long(path), listDirectory | ReadAttributes, FileShare.ReadWrite, IntPtr.Zero, FileMode.Open, BackupSemantics | OpenReparse, IntPtr.Zero);
+        if (h.IsInvalid) throw LastError("CreateFile");
+        const FileAttributes kind = FileAttributes.ReparsePoint | FileAttributes.Directory;
+        if (GetFileInformationByHandle(h, out var info) && ((FileAttributes)info.Attributes & kind) == FileAttributes.Directory) return h;
+        h.Dispose();
+        throw new LinkException();
+    }
+
+    /// <summary>
+    /// CreateNew e depois confere, pelo proprio handle, onde o arquivo foi parar. Se algum link desviou o
+    /// caminho, o arquivo (ainda vazio) e apagado pelo handle e nada e escrito.
+    /// </summary>
+    public static FileStream CreateNewVerified(string path)
+    {
+        const uint genericWrite = 0x40000000, delete = 0x00010000, normal = 0x80;
+        var h = CreateFileW(Long(path), genericWrite | delete | ReadAttributes, FileShare.None, IntPtr.Zero, FileMode.CreateNew, normal | OpenReparse, IntPtr.Zero);
+        if (h.IsInvalid) throw LastError("CreateFile");
+        if (Path.GetFullPath(path).Equals(FinalPathOf(h), StringComparison.OrdinalIgnoreCase)) return new FileStream(h, FileAccess.Write);
+        DeleteOnClose(h);
+        h.Dispose();
+        throw new LinkException();
+    }
+
+    /// <summary>Apaga o arquivo aberto sem voltar a resolver o caminho.</summary>
+    public static void DeleteOnClose(SafeFileHandle h)
+    {
+        byte yes = 1;
+        SetFileInformationByHandle(h, 4 /* FileDispositionInfo */, ref yes, 1);
     }
 
     /// <summary>Rename atomico. Sem COPY_ALLOWED e sem REPLACE: nunca copia entre volumes nem sobrescreve.</summary>

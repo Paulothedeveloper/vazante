@@ -1,3 +1,5 @@
+using Microsoft.Win32.SafeHandles;
+
 namespace Vazante.Core;
 
 public sealed record RecoveredFile(DeletedFile Source, Recoverability Outcome, string? Path);
@@ -53,26 +55,32 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
     {
         if (parser is null) throw new InvalidOperationException("faca a varredura antes");
         var results = new List<RecoveredFile>();
-        if (Refuse(destination) is { } refused) return new RecoverResult(null, results, Error: refused);
+        if (!Directory.Exists(destination)) return new RecoverResult(null, results, Error: "nao encontrado");
         string? folder = null, error = null;
         var cancelled = false;
         try
         {
-            var holder = Path.Combine(destination, FolderName);
-            Directory.CreateDirectory(holder);
-            // Vazante-Recuperados pode ja existir como junction apontando de volta para a origem.
-            if (PathUtil.HasLink(holder, destination) || env.Identify(holder)?.Volume == sourceSerial)
-                return new RecoverResult(null, results, Error: "link");
-            folder = PathUtil.Unique(Path.Combine(holder, DateTime.Now.ToString("yyyyMMdd-HHmmss")));
-            Directory.CreateDirectory(folder);
+            // Quem escreve pode estar elevado e o destino e do usuario: caminho real resolvido uma vez, cada
+            // pasta presa aberta (nao pode ser trocada) e cada arquivo conferido pelo handle.
+            var real = Native.FinalPath(destination);
+            using var pinnedDestination = Native.PinDirectory(real);
+            // As regras valem para a mesma pasta, ja presa, em que se vai escrever.
+            if (Refuse(real) is { } refused) return new RecoverResult(null, results, Error: refused);
+            var holder = Path.Combine(real, FolderName);
+            using var pinnedHolder = CreatePinned(holder);
+            if (env.Identify(holder)?.Volume == sourceSerial) return new RecoverResult(null, results, Error: "link");
+            var target = PathUtil.Unique(Path.Combine(holder, DateTime.Now.ToString("yyyyMMdd-HHmmss")));
+            using var pinnedTarget = CreatePinned(target);
+            folder = target;
             foreach (var file in files)
             {
                 ct.ThrowIfCancellationRequested();
-                results.Add(Copy(file, folder, ct));
+                results.Add(Copy(file, target, ct));
                 progress?.Report(results.Count);
             }
         }
         catch (OperationCanceledException) { cancelled = true; }
+        catch (LinkException) { error = "link"; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { error = Native.Reason(e); }
 
         if (env.Identify(Existing(env.DataDir))?.Volume != sourceSerial)
@@ -82,6 +90,12 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         }
         return new RecoverResult(folder, results, cancelled, error);
     });
+
+    static SafeFileHandle CreatePinned(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        return Native.PinDirectory(dir);
+    }
 
     static string Existing(string path)
     {
@@ -104,16 +118,27 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
     RecoveredFile Copy(DeletedFile file, string folder, CancellationToken ct)
     {
         if (file.State == Recoverability.Lost || file.Size > MaxSize) return new(file, Recoverability.Lost, null);
-        var dir = file.Folder.Split('\\', StringSplitOptions.RemoveEmptyEntries).Aggregate(folder, (d, part) => Path.Combine(d, SafeName(part)));
-        Directory.CreateDirectory(dir);
-        var path = PathUtil.Unique(Path.Combine(dir, SafeName(file.Name)));
-        var outcome = file.State;
-        var complete = false;
-        var created = false;
+        var pins = new List<SafeFileHandle>();
         try
         {
-            using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
-            created = true;
+            var dir = folder;
+            foreach (var part in file.Folder.Split('\\', StringSplitOptions.RemoveEmptyEntries))
+            {
+                dir = Path.Combine(dir, SafeName(part));
+                pins.Add(CreatePinned(dir));
+            }
+            return Write(file, PathUtil.Unique(Path.Combine(dir, SafeName(file.Name))), ct);
+        }
+        finally { pins.ForEach(p => p.Dispose()); }
+    }
+
+    RecoveredFile Write(DeletedFile file, string path, CancellationToken ct)
+    {
+        var outcome = file.State;
+        var complete = false;
+        using var output = Native.CreateNewVerified(path);
+        try
+        {
             if (file.Resident is not null) output.Write(file.Resident);
             else
             {
@@ -129,7 +154,8 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
                         if (run.Lcn >= 0 && written < file.Initialized)
                         {
                             // Reaproveitado = conteudo de outro arquivo: fica zerado.
-                            if (parser.IsAllocated(run.Lcn + i) || !parser.ReadCluster(run.Lcn + i, buffer))
+                            // Sem saber se esta livre (null) tambem fica zerado.
+                            if (parser.IsAllocated(run.Lcn + i) != false || !parser.ReadCluster(run.Lcn + i, buffer))
                             {
                                 Array.Clear(buffer);
                                 outcome = Recoverability.Partial;
@@ -153,11 +179,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         }
         finally
         {
-            if (created && !complete)
-            {
-                try { File.Delete(path); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            }
+            if (!complete) Native.DeleteOnClose(output.SafeFileHandle);
         }
         return new(file, outcome, path);
     }

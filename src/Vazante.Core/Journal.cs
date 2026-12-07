@@ -50,6 +50,8 @@ public static class Journal
 
         public Writer(Env env, string lote)
         {
+            // Sem diario nao ha movimento: o lote aborta antes de tocar em qualquer arquivo.
+            if (env.Elevated) throw new JournalException(new UnauthorizedAccessException("instancia elevada nao grava"));
             try
             {
                 Directory.CreateDirectory(env.JournalDir);

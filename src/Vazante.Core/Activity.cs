@@ -4,13 +4,14 @@ namespace Vazante.Core;
 
 public sealed record ActivityRecord(DateTime Utc, string Area, string Action, int Done, int Skipped, long Bytes, string? BatchId);
 
-public sealed class ActivityLog(string dataDir)
+public sealed class ActivityLog(string dataDir, bool elevated)
 {
     string FilePath => Path.Combine(dataDir, "atividade.jsonl");
 
     /// <summary>Historico e informativo: falhar aqui nao interrompe nada (quem protege os arquivos e o diario).</summary>
     public void Add(ActivityRecord record)
     {
+        if (elevated) return;
         try
         {
             Directory.CreateDirectory(dataDir);

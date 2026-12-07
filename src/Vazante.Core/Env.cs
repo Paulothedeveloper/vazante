@@ -14,6 +14,18 @@ public sealed record Env(string DataDir, Func<string, string> VolumeRootOf)
     public Func<string, FileId?> Identify { get; init; } = Native.Identify;
     public Func<string, Stream> OpenAppend { get; init; } = p => new FileStream(p, FileMode.Append, FileAccess.Write, FileShare.Read, 1);
 
+    /// <summary>
+    /// Instancia elevada nao grava diario nem atividade: a pasta e gravavel pelo usuario e um link ali
+    /// viraria escrita com privilegio.
+    /// </summary>
+    public bool Elevated { get; init; } = Startup.IsElevated();
+
     public string JournalDir => Path.Combine(DataDir, "diarios");
-    public ActivityLog Activity => new(DataDir);
+    public ActivityLog Activity => new(DataDir, Elevated);
+
+    /// <summary>Instancia elevada so faz Recuperacao.</summary>
+    internal void RefuseElevated()
+    {
+        if (Elevated) throw new InvalidOperationException("instancia elevada so faz recuperacao");
+    }
 }
