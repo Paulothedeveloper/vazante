@@ -97,6 +97,22 @@ static class RecoveryTests
             Directory.Move(real, real + "-trocada");
         });
 
+        test("junction num nivel acima: pin e destino recusados", s =>
+        {
+            var target = s.Dir("alvo");
+            var inside = s.Dir(Path.Combine("alvo", "sub"));
+            var link = s.Junction(Path.Combine(s.Dir("destino"), "atalho"), target);
+            // "sub" em si e uma pasta comum; so o caminho passa pelo junction.
+            var through = Path.Combine(link, "sub");
+            Assert.Throws<LinkException>(() => Native.PinDirectory(through).Dispose());
+            using (Native.PinDirectory(inside.ToUpperInvariant())) { }
+
+            var (session, _) = Open(s);
+            using var disposing = session;
+            Assert.Equal("link", session.RecoverAsync(session.ScanAsync().Result, through).Result.Error);
+            Assert.Equal(0, Directory.GetFileSystemEntries(inside).Length);
+        });
+
         test("junction plantado no meio da recuperacao interrompe sem escrever no alvo", s =>
         {
             var (session, _) = Open(s);

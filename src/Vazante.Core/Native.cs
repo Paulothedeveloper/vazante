@@ -77,7 +77,7 @@ public static class Native
 
     /// <summary>
     /// Abre a pasta sem FILE_SHARE_DELETE: enquanto o handle viver ela nao pode ser renomeada nem trocada por
-    /// um junction. Recusa se ja for link.
+    /// um junction. Recusa se for link ou se o handle foi parar em outro caminho (link num nivel acima).
     /// </summary>
     public static SafeFileHandle PinDirectory(string path)
     {
@@ -85,7 +85,7 @@ public static class Native
         var h = CreateFileW(Long(path), listDirectory | ReadAttributes, FileShare.ReadWrite, IntPtr.Zero, FileMode.Open, BackupSemantics | OpenReparse, IntPtr.Zero);
         if (h.IsInvalid) throw LastError("CreateFile");
         const FileAttributes kind = FileAttributes.ReparsePoint | FileAttributes.Directory;
-        if (GetFileInformationByHandle(h, out var info) && ((FileAttributes)info.Attributes & kind) == FileAttributes.Directory) return h;
+        if (GetFileInformationByHandle(h, out var info) && ((FileAttributes)info.Attributes & kind) == FileAttributes.Directory && LandedOn(h, path)) return h;
         h.Dispose();
         throw new LinkException();
     }
@@ -99,11 +99,14 @@ public static class Native
         const uint genericWrite = 0x40000000, delete = 0x00010000, normal = 0x80;
         var h = CreateFileW(Long(path), genericWrite | delete | ReadAttributes, FileShare.None, IntPtr.Zero, FileMode.CreateNew, normal | OpenReparse, IntPtr.Zero);
         if (h.IsInvalid) throw LastError("CreateFile");
-        if (Path.GetFullPath(path).Equals(FinalPathOf(h), StringComparison.OrdinalIgnoreCase)) return new FileStream(h, FileAccess.Write);
+        if (LandedOn(h, path)) return new FileStream(h, FileAccess.Write);
         DeleteOnClose(h);
         h.Dispose();
         throw new LinkException();
     }
+
+    static bool LandedOn(SafeFileHandle h, string path) =>
+        FinalPathOf(h) is { } real && PathUtil.Normalize(real).Equals(PathUtil.Normalize(path), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Apaga o arquivo aberto sem voltar a resolver o caminho.</summary>
     public static void DeleteOnClose(SafeFileHandle h)
