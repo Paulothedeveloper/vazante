@@ -779,17 +779,21 @@ static class Program
 
         // Antes de elevar: confirmacao, com aviso so se a pasta do exe aceita escrita sem admin. Nada e elevado aqui.
         await Go(shell, "recovery");
-        foreach (var (folder, warns) in new[] { (sandbox, true), (Environment.SystemDirectory, false) })
+        // Pasta que nao existe faz o papel de nao gravavel (System32 seria gravavel num terminal de admin).
+        foreach (var language in Loc.Languages)
+        foreach (var (folder, warns) in new[] { (sandbox, true), (Path.Combine(sandbox, "nao-existe"), false) })
         {
+            Loc.Set(language);
             var ask = ((RecoveryScreen)shell.Current).ConfirmElevation(folder);
             await Idle();
             await Idle();
             var shown = Texts((DependencyObject)shell.Content).Any(t => t.Contains(Loc.T("rc.writable")));
-            Check("elevar: aviso de pasta gravavel = " + warns, shell.DialogOpen && shown == warns);
-            Measured(shell, "dialogo elevar " + warns);
+            Check($"elevar: aviso de pasta gravavel = {warns} ({language})", shell.DialogOpen && shown == warns);
+            Measured(shell, $"dialogo elevar {warns} {language}");
             await Click(shell, "keep");
-            Check("elevar: Manter nao eleva", !await ask);
+            Check("elevar: Manter nao eleva " + language, !await ask);
         }
+        Loc.Set("pt-BR");
 
         // Organizar e desfazer.
         await Go(shell, "organize");
