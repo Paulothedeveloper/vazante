@@ -1,0 +1,81 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using Vazante.Core;
+
+namespace Vazante.App;
+
+/// <summary>De onde a interface le e onde ela age. Unico ponto que decide raizes reais ou de teste.</summary>
+internal sealed class Data
+{
+    public const string SandboxVar = "VAZANTE_SANDBOX";
+
+    public required Env Env { get; init; }
+    public string? Sandbox { get; init; }
+    public string MutexSuffix { get; init; } = "";
+
+    public Func<IReadOnlyList<Disk>> Disks { get; set; } = SystemInfo.Disks;
+    public Func<MemoryInfo> Memory { get; set; } = SystemInfo.Memory;
+    public Func<IReadOnlyList<ProcessInfo>> Processes { get; set; } = SystemInfo.Processes;
+    public Func<Task<IReadOnlyList<InstalledProgram>>> Programs { get; set; } = Core.Programs.ListAsync;
+    public required Func<CancellationToken, Task<IReadOnlyList<CachePreview>>> Caches { get; set; }
+    public required Func<IReadOnlyList<Batch>> Batches { get; set; }
+    public required Func<CancellationToken, Task<IReadOnlyList<RecycleItem>>> Recycled { get; set; }
+    public required RecycleBin Recycle { get; init; }
+    public required Func<OrganizeRules> Rules { get; set; }
+    public Func<IReadOnlyList<ActivityRecord>> Activity { get; set; } = () => [];
+    public Func<char, RecoverySession> OpenRecovery { get; set; } = _ => throw new InvalidOperationException("fora do modo de teste");
+    /// <summary>Raizes que o seletor de pasta mostra (e das quais nao sai).</summary>
+    public required Func<IReadOnlyList<string>> Roots { get; set; }
+
+    public static Data Real()
+    {
+        var env = KnownLocations.Env();
+        var recycle = new RecycleBin(env, KnownLocations.RecycleRoots());
+        var data = new Data
+        {
+            Env = env,
+            Caches = ct => Core.Caches.AnalyzeAsync(KnownLocations.Caches(), ct),
+            Batches = () => new Batches(env).List(KnownLocations.VolumeRoots()),
+            Recycle = recycle,
+            Recycled = recycle.ListAsync,
+            Rules = KnownLocations.OrganizeRules,
+            Roots = KnownLocations.VolumeRoots,
+        };
+        data.Activity = () => env.Activity.Read();
+        data.OpenRecovery = letter => RecoverySession.ForVolume(env, letter, KnownLocations.OrganizeRules().Zones);
+        return data;
+    }
+
+    /// <summary>Todas as raizes destrutivas ficam dentro de <paramref name="folder"/>; o motor recusa o resto.</summary>
+    public static Data Sandboxed(string folder)
+    {
+        var root = PathUtil.Normalize(folder);
+        Directory.CreateDirectory(root);
+        root = Native.FinalPath(root);
+        var suffix = "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToUpperInvariant())))[..8];
+        var env = new Env(Path.Combine(root, "dados"), p => PathUtil.IsInside(p, root) ? root : throw new InvalidOperationException("fora do modo de teste"))
+        {
+            LockName = OpLock.Operation + suffix,
+        };
+        var caches = Path.Combine(root, "caches");
+        var bin = Path.Combine(root, "lixeira");
+        var recycle = new RecycleBin(env, [bin]);
+        var data = new Data
+        {
+            Env = env,
+            Sandbox = root,
+            MutexSuffix = suffix,
+            Caches = ct => Core.Caches.AnalyzeAsync(
+                Directory.Exists(caches) ? Directory.GetDirectories(caches).Select(d => new CacheDef(Path.GetFileName(d), Path.GetFileName(d), d)) : [], ct),
+            Batches = () => new Batches(env).List([root]),
+            Recycle = recycle,
+            // O destino da restauracao vem do $I: fora da pasta de teste nem aparece.
+            Recycled = async ct => (await recycle.ListAsync(ct)).Where(i => PathUtil.IsInside(i.OriginalPath, root)).ToList(),
+            Rules = () => new([], [env.DataDir, bin]),
+            Roots = () => [root],
+        };
+        data.Activity = () => env.Activity.Read();
+        return data;
+    }
+}

@@ -1,0 +1,729 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Vazante.App;
+using Vazante.Core;
+
+static class Program
+{
+    static string repo = "", shots = "";
+    static readonly List<string> Failures = [];
+    static int passed, measured;
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        var app = Vazante.App.Program.CreateApplication();
+        if (args is ["--icon", var target])
+        {
+            Icon.Write(target);
+            return 0;
+        }
+        repo = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(repo, "Vazante.sln"))) repo = Path.GetDirectoryName(repo)!;
+        shots = Path.Combine(repo, "artifacts", "telas");
+        if (Directory.Exists(shots)) Directory.Delete(shots, true);
+        Directory.CreateDirectory(shots);
+
+        // Travou: sai com erro em vez de ficar preso.
+        new Thread(() => { Thread.Sleep(TimeSpan.FromMinutes(9)); Console.WriteLine("FALHA tempo esgotado"); Environment.Exit(1); }) { IsBackground = true }.Start();
+
+        // Dentro do repositorio: os PNGs mostram o caminho da pasta de teste, que nao pode ter nome de usuario.
+        var temp = Path.Combine(repo, "artifacts", "sandbox");
+        if (Directory.Exists(temp)) Directory.Delete(temp, true);
+        Directory.CreateDirectory(temp);
+        app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        app.DispatcherUnhandledException += (_, e) => { e.Handled = true; Fail("excecao nao tratada", e.Exception.ToString()); };
+        var code = 1;
+        app.Dispatcher.InvokeAsync(async () =>
+        {
+            try { await Run(temp); }
+            catch (Exception e) { Fail("harness", e.ToString()); }
+            code = Failures.Count == 0 ? 0 : 1;
+            app.Shutdown();
+        });
+        app.Run();
+
+        try { Directory.Delete(temp, true); }
+        catch (IOException) { }
+        Console.WriteLine($"{passed} verificacoes ok, {Failures.Count} falhas; {measured} medicoes de tela, {Measure.Elements} elementos medidos");
+        return code;
+    }
+
+    static void Fail(string name, string detail)
+    {
+        Failures.Add(name);
+        Console.WriteLine($"FALHA {name}: {detail}");
+    }
+
+    static void Check(string name, bool ok, string detail = "")
+    {
+        if (ok) passed++;
+        else Fail(name, detail);
+    }
+
+    static async Task Run(string temp)
+    {
+        Texts();
+        Logs(temp);
+        Font();
+        SandboxGuard(temp);
+        Loc.Set("pt-BR");
+        await MeasurerSelfTest();
+        await Layout(temp);
+        await States(temp);
+        await Chrome(temp);
+        await Flows(temp);
+        Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
+    }
+
+    // ---- testes sem janela ----
+
+    static void Texts()
+    {
+        var broken = Strings.All.Where(p => p.Value.Length != Loc.Languages.Length || p.Value.Any(string.IsNullOrWhiteSpace)).Select(p => p.Key).ToList();
+        Check($"idiomas: {Strings.All.Count} chaves em {Loc.Languages.Length} idiomas", broken.Count == 0, "faltando em: " + string.Join(", ", broken));
+        string Holes(string s) => string.Concat(Regex.Matches(s, @"\{\d").Select(m => m.Value).Distinct().Order());
+        var holes = Strings.All.Where(p => p.Value.Select(Holes).Distinct().Count() > 1).Select(p => p.Key).ToList();
+        Check("idiomas: mesmos {n} em todos", holes.Count == 0, string.Join(", ", holes));
+        var used = Directory.GetFiles(Path.Combine(repo, "src", "Vazante.App"), "*.cs")
+            .SelectMany(f => Regex.Matches(File.ReadAllText(f), @"Loc\.T\(""([^""]+)""\s*[,)]").Select(m => m.Groups[1].Value)).Distinct().ToList();
+        var missing = used.Where(k => !Strings.All.ContainsKey(k)).ToList();
+        Check($"idiomas: {used.Count} chaves usadas no codigo existem", missing.Count == 0, string.Join(", ", missing));
+        var reasons = Directory.GetFiles(Path.Combine(repo, "src", "Vazante.Core"), "*.cs")
+            .SelectMany(f => Regex.Matches(File.ReadAllText(f), @"(?:reason(?: =|\s*\?\?)?|return|\?|:|=>) \(?""([a-z][a-z ]+)""").Select(m => m.Groups[1].Value))
+            .Where(r => r is not ("erro " or "intencao" or "feito" or "pulado" or "pendente" or "pasta" or "quarentena" or "organizar" or "voltar" or "excluir" or "desfazer" or "restaurar"))
+            .Distinct().ToList();
+        var untranslated = reasons.Where(r => !Strings.All.ContainsKey("r." + r)).ToList();
+        Check($"idiomas: {reasons.Count} motivos do motor traduzidos", reasons.Count > 10 && untranslated.Count == 0, string.Join(", ", untranslated));
+        Loc.Set("de-DE");
+        var de = Loc.Bytes(1536);
+        Loc.Set("en");
+        var en = Loc.Bytes(1536);
+        Check("numeros pela cultura", de == "1,5 KB" && en == "1.5 KB", de + " / " + en);
+    }
+
+    static void Logs(string temp)
+    {
+        var user = Environment.UserName;
+        var dirty = $"em {Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}\\Meus Arquivos\\a.txt' e \\\\servidor\\pasta\\x e D:\\Outra Coisa\\y.cs:line 3 de {user}";
+        var clean = CrashLog.Scrub(dirty);
+        Check("log sem caminho pessoal", !clean.Contains(':' + "\\") && !clean.Contains("Meus Arquivos") && !clean.Contains("Outra Coisa") && !clean.Contains("servidor") && (user.Length <= 2 || !clean.Contains(user, StringComparison.OrdinalIgnoreCase)), clean);
+        var env = new Env(Path.Combine(temp, "log"), _ => temp) { Elevated = false };
+        CrashLog.Write(env, new IOException(dirty));
+        var written = File.ReadAllText(Path.Combine(env.DataDir, "vazante.log"));
+        Check("log gravado limpo", written.Contains("IOException") && !written.Contains("Meus Arquivos"), written);
+        var elevated = new Env(Path.Combine(temp, "log-elevado"), _ => temp) { Elevated = true };
+        CrashLog.Write(elevated, new IOException("x"));
+        Settings.SaveLanguage(elevated, "fr");
+        Check("elevada nao grava log nem preferencia", !Directory.Exists(elevated.DataDir));
+    }
+
+    static void Font()
+    {
+        var family = (FontFamily)Application.Current.Resources["Plex"];
+        var files = new List<string>();
+        foreach (var weight in new[] { FontWeights.Normal, FontWeights.Medium, FontWeights.SemiBold, FontWeights.Bold })
+        {
+            if (new Typeface(family, FontStyles.Normal, weight, FontStretches.Normal).TryGetGlyphTypeface(out var glyphs)) files.Add(glyphs.FontUri.ToString());
+        }
+        // Plex esta instalada neste PC: so vale se o glifo vier de dentro do assembly.
+        Check("IBM Plex embutida (4 pesos)", files.Distinct().Count() == 4 && files.All(f => f.StartsWith("pack:", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", files));
+        Check("licenca OFL embutida", Application.GetResourceStream(new Uri("pack://application:,,,/Vazante;component/fonts/ofl.txt")) is not null);
+    }
+
+    static void SandboxGuard(string temp)
+    {
+        var data = Data.Sandboxed(Path.Combine(temp, "guarda"));
+        var outside = Path.Combine(temp, "fora");
+        Directory.CreateDirectory(outside);
+        var file = Path.Combine(outside, "a.txt");
+        File.WriteAllText(file, "x");
+        var refused = false;
+        try { new Batches(data.Env).QuarantineAsync([new(file, 1, DateTime.UtcNow)]).GetAwaiter().GetResult(); }
+        catch (InvalidOperationException) { refused = true; }
+        Check("modo de teste: quarentena de arquivo de fora recusada", refused && File.Exists(file));
+        var organized = false;
+        try { new Batches(data.Env).OrganizeAsync(outside, [new(file, "Documentos", 1)], data.Rules()).GetAwaiter().GetResult(); organized = !File.Exists(file); }
+        catch (InvalidOperationException) { }
+        Check("modo de teste: organizar de fora recusado", !organized && File.Exists(file));
+        Check("modo de teste: travas proprias", data.Env.LockName != OpLock.Operation && data.MutexSuffix.Length > 0);
+    }
+
+    // ---- janela ----
+
+    static async Task Idle()
+    {
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+    }
+
+    static async Task Until(Func<bool> condition, string what)
+    {
+        for (var i = 0; i < 600; i++)
+        {
+            await Idle();
+            if (condition()) return;
+            await Task.Delay(20);
+        }
+        throw new TimeoutException("esperando: " + what);
+    }
+
+    static async Task<Shell> Open(Data data, StartMode mode = StartMode.Normal)
+    {
+        var shell = new Shell(data, mode) { Animate = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0 };
+        shell.Show();
+        shell.Activate();
+        await shell.StartAsync();
+        await Settle(shell);
+        return shell;
+    }
+
+    static async Task Settle(Shell shell)
+    {
+        await Until(() => !shell.Current.Loading, "carregar " + shell.Current.Id);
+        shell.UpdateLayout();
+        await Idle();
+    }
+
+    static async Task Resize(Shell shell, int width, int height)
+    {
+        shell.Width = width;
+        shell.Height = height;
+        await Idle();
+        shell.UpdateLayout();
+        await Idle();
+        var root = (FrameworkElement)shell.Content;
+        Check($"janela chegou a {width}x{height}", Math.Abs(root.ActualWidth - width) < 2 && Math.Abs(root.ActualHeight - height) < 2, $"{root.ActualWidth}x{root.ActualHeight}");
+    }
+
+    static async Task Go(Shell shell, string area)
+    {
+        shell.Go(area);
+        await Settle(shell);
+    }
+
+    static void Measured(Shell shell, string label)
+    {
+        measured++;
+        var found = Measure.Check((FrameworkElement)shell.Content);
+        if (found.Count == 0) passed++;
+        else Fail("layout " + label, $"{found.Count} achados\n      " + string.Join("\n      ", found.Distinct().Take(8)));
+    }
+
+    static void Shot(Shell shell, string name) => Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, name + ".png"));
+
+    static FrameworkElement Find(Shell shell, string id) =>
+        Shell.Find((DependencyObject)shell.Content, id) ?? throw new InvalidOperationException($"controle '{id}' ausente ou desligado em {shell.Current.Id}");
+
+    static async Task Click(Shell shell, string id)
+    {
+        var control = Find(shell, id);
+        if (control is RadioButton radio) radio.IsChecked = true;
+        else control.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        await Idle();
+        await Idle();
+    }
+
+    static ListBox MainList(Shell shell) => (ListBox)Find(shell, "list");
+
+    static async Task MeasurerSelfTest()
+    {
+        var canvas = new Canvas { Width = 300, Height = 200, Background = Brushes.Black };
+        void Put(FrameworkElement e, double x, double y)
+        {
+            Canvas.SetLeft(e, x);
+            Canvas.SetTop(e, y);
+            canvas.Children.Add(e);
+        }
+        Put(new TextBlock { Text = "texto muito comprido sem dica nenhuma aqui", Width = 60, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brushes.White }, 0, 0);
+        Put(new Button { Width = 20, Height = 20, MinWidth = 0, MinHeight = 0 }, 0, 40);
+        Put(new TextBlock { Text = "fora da janela", Foreground = Brushes.White }, 280, 80);
+        Put(new TextBlock { Text = "um por cima", Foreground = Brushes.White, FontSize = 9 }, 0, 120);
+        Put(new TextBlock { Text = "do outro", Foreground = Brushes.DimGray }, 4, 120);
+        var window = new Window { Content = canvas, SizeToContent = SizeToContent.WidthAndHeight };
+        window.Show();
+        await Idle();
+        var found = string.Join("\n", Measure.Check(canvas));
+        window.Close();
+        foreach (var kind in new[] { "truncado sem dica", "alvo menor que 32", "sem nome de automacao", "fora da janela", "sobreposto", "texto menor que 12", "contraste" })
+            Check("medidor reprova: " + kind, found.Contains(kind), found);
+    }
+
+    static readonly (int W, int H)[] Sizes = [(1024, 640), (1280, 800), (1600, 1000)];
+
+    /// <summary>Tela preenchida, gigante e vazia; 3 tamanhos; ida e volta; abas.</summary>
+    static async Task Layout(string temp)
+    {
+        foreach (var size in new[] { "normal", "huge", "empty" })
+            foreach (var language in Loc.Languages)
+            {
+                Loc.Set(language);
+                var data = Fakes.Make(Path.Combine(temp, "layout-" + size), size);
+                var shell = await Open(data);
+                var recovery = await Open(RecoveryData(temp, size), StartMode.Recovery);
+                var full = language == "pt-BR";
+                foreach (var area in Shell.Areas)
+                {
+                    var target = area == "recovery" ? recovery : shell;
+                    var tabs = area == "cleanup" ? new[] { "cl.caches", "cl.quarantine" } : area == "organize" ? ["or.plan", "or.history"] : [""];
+                    if (area != "recovery") await Go(shell, area);
+                    else
+                    {
+                        var screen = (RecoveryScreen)recovery.Current;
+                        screen.found = size == "empty" ? [] : Fakes.Deleted(size == "huge");
+                        screen.Render();
+                    }
+                    if (area == "storage" && size != "empty") await Scan(shell, data, size);
+                    if (area == "organize" && size != "empty") await Plan(shell, data, size);
+
+                    foreach (var tab in tabs)
+                    {
+                        if (tab.Length > 0) await Click(target, tab);
+                        var views = area == "storage" && size != "empty" ? new[] { "st.tree", "st.largest" } : [""];
+                        foreach (var view in views)
+                        {
+                            if (view.Length > 0) await Click(target, view);
+                            var label = $"{area}{(tab + view).Replace('.', '-')}-{size}";
+                            foreach (var (w, h) in full ? Sizes : [Sizes[0]])
+                            {
+                                await Resize(target, w, h);
+                                Measured(target, $"{label} {language} {w}x{h}");
+                                var first = tab is "" or "cl.caches" or "or.plan" && view is "" or "st.tree";
+                                if (full && (size, w) is ("normal", 1280) or ("normal", 1024) or ("huge", 1024) or ("empty", 1024) or ("normal", 1600) && (first || (size == "normal" && w == 1280)))
+                                    Shot(target, $"{area}{(first ? "" : "-" + (tab + view).Split('.')[^1])}-{size}-{w}x{h}");
+                            }
+                            if (language == "de") Shot(target, $"{label}-de-1024x640");
+                            if (full) await RoundTrip(target, label);
+                        }
+                    }
+                }
+                shell.Close();
+                recovery.Close();
+            }
+        Loc.Set("pt-BR");
+    }
+
+    static Data RecoveryData(string temp, string size)
+    {
+        var data = Fakes.Make(Path.Combine(temp, "rec-" + size), size);
+        return data;
+    }
+
+    static async Task Scan(Shell shell, Data data, string size)
+    {
+        var root = Path.Combine(data.Sandbox!, "analise");
+        if (!Directory.Exists(root))
+        {
+            var huge = size == "huge";
+            var names = huge
+                ? Enumerable.Range(0, 60).Select(i => $"pasta {i} " + new string('n', 150)).ToArray()
+                : ["Videos", "Fotos", "Projetos", "Instaladores", "Musicas", "Documentos"];
+            for (var i = 0; i < names.Length; i++)
+                for (var j = 0; j < (huge ? 10 : 3); j++)
+                {
+                    var folder = Path.Combine(root, names[i], "sub" + j % 2);
+                    Directory.CreateDirectory(folder);
+                    using var file = File.Create(Path.Combine(folder, huge ? $"arquivo {j} " + new string('a', 180) + ".bin" : $"arquivo-{i}-{j}.bin"));
+                    file.SetLength((names.Length - i) * (j + 1) * 400_000L / (huge ? 10 : 1));
+                }
+        }
+        await ((StorageScreen)shell.Current).Scan(root);
+        await Settle(shell);
+    }
+
+    static async Task Plan(Shell shell, Data data, string size)
+    {
+        var folder = Path.Combine(data.Sandbox!, "bagunca");
+        if (!Directory.Exists(folder))
+        {
+            Directory.CreateDirectory(folder);
+            string[] extensions = ["jpg", "mp4", "pdf", "zip", "mp3", "exe"];
+            for (var i = 0; i < (size == "huge" ? 1500 : 12); i++)
+                File.WriteAllText(Path.Combine(folder, (size == "huge" ? $"{i} " + new string('b', 160) : $"item-{i:00}") + "." + extensions[i % extensions.Length]), "x");
+        }
+        await ((OrganizeScreen)shell.Current).Choose(folder);
+        await Settle(shell);
+    }
+
+    static List<string> Rects(Shell shell)
+    {
+        var root = (FrameworkElement)shell.Content;
+        var list = new List<string>();
+        void Walk(DependencyObject node)
+        {
+            if (node is UIElement { Visibility: not Visibility.Visible }) return;
+            if (node is FrameworkElement f and (TextBlock or ButtonBase or ListBox or Tide or TideMap or TextBox))
+            {
+                var r = Measure.Bounds(f, root);
+                // Linhas recicladas fora da area visivel nao aparecem na tela: nao entram na comparacao.
+                if (Measure.Visible(f, root))
+                    list.Add($"{f.GetType().Name} {r.X:0},{r.Y:0} {r.Width:0}x{r.Height:0}");
+            }
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) Walk(VisualTreeHelper.GetChild(node, i));
+        }
+        Walk(root);
+        return list;
+    }
+
+    /// <summary>O app antigo quebrava ao redimensionar: depois de ir e voltar, cada elemento no mesmo lugar.</summary>
+    static async Task RoundTrip(Shell shell, string label)
+    {
+        await Resize(shell, 1024, 640);
+        var before = Rects(shell);
+        foreach (var (w, h) in new[] { (1600, 1000), (1024, 1000), (1600, 640), (1280, 800) }) await Resize(shell, w, h);
+        SystemCommands.MaximizeWindow(shell);
+        await Idle();
+        Measured(shell, label + " maximizada");
+        SystemCommands.RestoreWindow(shell);
+        await Idle();
+        await Resize(shell, 1024, 640);
+        var after = Rects(shell);
+        Check("ida e volta identica " + label, before.SequenceEqual(after),
+            $"{before.Count} x {after.Count}; " + string.Join(" | ", before.Except(after).Take(3)) + " => " + string.Join(" | ", after.Except(before).Take(3)));
+        Measured(shell, label + " depois de redimensionar");
+    }
+
+    /// <summary>Carregando (com cancelar), erro, parcial, dialogos, seletor e modos sem acao.</summary>
+    static async Task States(string temp)
+    {
+        var long_ = @"C:\Exemplo\" + new string('p', 200);
+        var skipped = Enumerable.Range(0, 2000).Select(i => new Row { Title = long_ + i, Extra = Loc.Reason("pasta oculta ou de sistema") }).ToList();
+        foreach (var language in new[] { "pt-BR", "de-DE", "fr-FR" })
+        {
+            Loc.Set(language);
+            var data = Fakes.Make(Path.Combine(temp, "estados"), "normal");
+            var gate = new TaskCompletionSource();
+            var never = gate.Task;
+            data.Caches = async _ => { await never; return []; };
+            data.Programs = async () => { await never; return []; };
+            data.Recycled = async _ => { await never; return []; };
+            data.Disks = () => { never.Wait(); return []; };
+            data.Activity = () => { never.Wait(); return []; };
+            data.Processes = () => { never.Wait(); return []; };
+            var shell = new Shell(data) { Animate = false, Left = 0, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual };
+            shell.Show();
+            await Resize(shell, 1024, 640);
+            string[] slow = ["overview", "cleanup", "programs", "recycle", "performance", "activity"];
+            foreach (var area in slow)
+            {
+                shell.Go(area);
+                await Idle();
+                Check("carregando " + area, shell.Current.Loading && Shell.Find((DependencyObject)shell.Content, "cancel") is not null);
+                Measured(shell, $"carregando {area} {language}");
+                if (language == "pt-BR" && area == "cleanup") Shot(shell, "estado-carregando");
+                await Click(shell, "cancel");
+                await Until(() => !shell.Current.Loading, "cancelar " + area);
+                Check("cancelado " + area, shell.Current.Notice is not null);
+                shell.UpdateLayout();
+                Measured(shell, $"cancelado {area} {language}");
+            }
+            gate.SetResult();
+            shell.Close();
+
+            data = Fakes.Make(Path.Combine(temp, "estados"), "normal");
+            data.Caches = _ => throw new IOException("x", unchecked((int)0x80070005));
+            data.Programs = () => throw new UnauthorizedAccessException(long_);
+            data.Recycled = _ => throw new UnauthorizedAccessException(long_);
+            data.Activity = () => throw new IOException(long_);
+            data.Processes = () => throw new InvalidOperationException(long_);
+            data.Batches = () => throw new IOException(long_);
+            shell = await Open(data);
+            await Resize(shell, 1024, 640);
+            foreach (var area in new[] { "cleanup", "organize", "programs", "recycle", "performance", "activity" })
+            {
+                await Go(shell, area);
+                Check("erro com tentar de novo " + area, shell.Current.Error is not null && Shell.Find((DependencyObject)shell.Content, "retry") is not null);
+                Measured(shell, $"erro {area} {language}");
+                if (language == "pt-BR" && area == "recycle") Shot(shell, "estado-erro");
+            }
+            await Go(shell, "overview");
+            Check("visao geral parcial quando uma fonte falha", shell.Current.Error is null && shell.Current.Notice is { Failed: true });
+            Measured(shell, "parcial overview " + language);
+            shell.Close();
+
+            data = Fakes.Make(Path.Combine(temp, "estados"), "normal");
+            shell = await Open(data);
+            await Resize(shell, 1024, 640);
+            foreach (var area in Shell.Areas)
+            {
+                await Go(shell, area);
+                shell.Current.Notice = new(() => Loc.T("partial", Loc.Number(1_234_567), Loc.Bytes(long.MaxValue / 4), Loc.Number(2000)), () => skipped);
+                shell.Current.Render();
+                shell.UpdateLayout();
+                await Idle();
+                Measured(shell, $"parcial {area} {language}");
+                if (language == "pt-BR" && area == "cleanup") Shot(shell, "estado-parcial");
+                shell.Current.Notice = null;
+            }
+
+            await Go(shell, "cleanup");
+            if (language == "pt-BR")
+            {
+                var sample = shell.Confirm(() => Loc.T("cl.delete.title"), () => Ui.Wrap(Loc.T("cl.delete.body", Loc.Number(1840), Loc.Bytes(642 << 20))), "delete", danger: true);
+                await Idle();
+                await Idle();
+                Shot(shell, "dialogo-excluir");
+                shell.Answer(false);
+                await sample;
+            }
+            var answer = shell.Confirm(() => Loc.T("cl.delete.title"), () => Ui.Wrap(Loc.T("or.confirm.body", Loc.Number(99), Loc.Bytes(1L << 50), string.Concat(Enumerable.Repeat(long_, 8)))), "delete", danger: true);
+            await Idle();
+            await Idle();
+            Check("dialogo: foco inicial em Manter", Keyboard.FocusedElement is Button b && System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "keep", Keyboard.FocusedElement?.ToString() ?? "nada");
+            var trapped = TabWalk(shell);
+            Check("dialogo: Tab nao sai dele", trapped.All(e => e is Button x && (System.Windows.Automation.AutomationProperties.GetAutomationId(x) is "keep" or "go" or "win.min" or "win.max" or "win.close")),
+                string.Join(", ", trapped.Select(System.Windows.Automation.AutomationProperties.GetAutomationId)));
+            Measured(shell, "dialogo " + language);
+            shell.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(shell)!, 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            await Idle();
+            Check("dialogo: Esc mantem", answer.IsCompleted && !answer.Result && !shell.DialogOpen);
+
+            data.Roots = () => ["C:\\Exemplo-A", "C:\\" + new string('r', 200)];
+            var pick = shell.PickFolder();
+            await Idle();
+            await Idle();
+            Measured(shell, "seletor de pasta " + language);
+            if (language == "pt-BR") Shot(shell, "dialogo-pasta");
+            shell.Answer(false);
+            Check("seletor cancelado devolve nada", await pick is null);
+            shell.Close();
+
+            foreach (var mode in new[] { StartMode.ElevationFailed, StartMode.ElevatedWarning })
+            {
+                var blocked = await Open(data, mode);
+                await Resize(blocked, 1024, 640);
+                Check($"{mode}: sem botao de elevar nem de varrer", Shell.Find((DependencyObject)blocked.Content, "rc.elevate") is null && Shell.Find((DependencyObject)blocked.Content, "nav.cleanup") is null);
+                Measured(blocked, $"{mode} {language}");
+                if (language == "pt-BR") Shot(blocked, "recuperacao-" + mode);
+                blocked.Close();
+            }
+        }
+        Loc.Set("pt-BR");
+    }
+
+    static List<DependencyObject> TabWalk(Shell shell)
+    {
+        var seen = new List<DependencyObject>();
+        for (var i = 0; i < 200; i++)
+        {
+            if (Keyboard.FocusedElement is not UIElement focused) break;
+            if (!focused.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next))) break;
+            if (Keyboard.FocusedElement is not DependencyObject next || seen.Contains(next)) break;
+            seen.Add(next);
+        }
+        return seen;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct Rect32 { public int Left, Top, Right, Bottom; public override string ToString() => $"{Left},{Top},{Right},{Bottom}"; }
+    [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public int Size; public Rect32 Monitor, Work; public int Flags; }
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, int flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect32 rect);
+
+    /// <summary>Maximizar, teclado, atalhos e troca de idioma ao vivo.</summary>
+    static async Task Chrome(string temp)
+    {
+        var shell = await Open(Fakes.Make(Path.Combine(temp, "chrome"), "normal"));
+        var handle = new WindowInteropHelper(shell).Handle;
+        await Click(shell, "win.max");
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        GetMonitorInfo(MonitorFromWindow(handle, 2), ref info);
+        GetWindowRect(handle, out var window);
+        var root = (FrameworkElement)shell.Content;
+        var scale = VisualTreeHelper.GetDpi(shell).DpiScaleX;
+        Console.WriteLine($"info  tela {info.Monitor}; area util {info.Work}; maximizada {window}; escala {scale:P0}");
+        var a = root.PointToScreen(new Point(0, 0));
+        var b = root.PointToScreen(new Point(root.ActualWidth, root.ActualHeight));
+        var content = $"{a.X:0},{a.Y:0},{b.X:0},{b.Y:0}";
+        Console.WriteLine($"info  conteudo maximizado {content}");
+        var near = new[] { a.X - info.Work.Left, a.Y - info.Work.Top, b.X - info.Work.Right, b.Y - info.Work.Bottom }.All(d => Math.Abs(d) <= 1.5);
+        Check("maximizada: conteudo = area util (nao cobre a barra de tarefas)", shell.WindowState == WindowState.Maximized && near, $"{content} x {info.Work}");
+        await Click(shell, "win.max");
+        Check("restaurar sem sobra", shell.WindowState == WindowState.Normal && root.Margin == default);
+
+        foreach (var area in Shell.Areas)
+        {
+            await Go(shell, area);
+            Find(shell, "nav." + area).Focus();
+            var reached = TabWalk(shell);
+            var expected = new List<FrameworkElement>();
+            void Walk(DependencyObject node)
+            {
+                if (node is UIElement { Visibility: not Visibility.Visible } or ScrollBar) return;
+                if (node is Button or RadioButton or TextBox or ListBox { HasItems: true } && node is FrameworkElement { IsEnabled: true } f) expected.Add(f);
+                for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) Walk(VisualTreeHelper.GetChild(node, i));
+            }
+            Walk(root);
+            var missing = expected.Where(e => e is ListBox l ? !reached.Any(r => r is ListBoxItem i && ItemsControl.ItemsControlFromItemContainer(i) == l) : !reached.Contains(e)).ToList();
+            Check($"teclado: Tab alcanca os {expected.Count} controles de {area}", missing.Count == 0, string.Join(", ", missing.Select(System.Windows.Automation.AutomationProperties.GetAutomationId)));
+        }
+        var style = (Style)Application.Current.Resources[typeof(Button)];
+        Check("foco visivel proprio nos botoes", style.Setters.OfType<Setter>().Any(s => s.Property == FrameworkElement.FocusVisualStyleProperty && s.Value is Style));
+
+        await Go(shell, "overview");
+        var titles = new List<string>();
+        foreach (var language in Loc.Languages)
+        {
+            await Click(shell, "lang." + language);
+            await Idle();
+            shell.UpdateLayout();
+            titles.Add((string)((RadioButton)Find(shell, "nav.cleanup")).Content);
+        }
+        Check("troca de idioma ao vivo", titles.SequenceEqual(Strings.All["nav.cleanup"]), string.Join(" / ", titles));
+        Check("idioma lembrado", Settings.LoadLanguage(shell.Data.Env) == "de", Settings.LoadLanguage(shell.Data.Env));
+        await Click(shell, "lang.pt-BR");
+        shell.Close();
+    }
+
+    /// <summary>Todas as acoes pela interface, com o motor de verdade, dentro da pasta de teste.</summary>
+    static async Task Flows(string temp)
+    {
+        var sandbox = Path.Combine(temp, "fluxos");
+        var data = Data.Sandboxed(sandbox);
+        sandbox = data.Sandbox!;
+        string Put(string relative, string content = "conteudo")
+        {
+            var path = Path.Combine(sandbox, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content);
+            return path;
+        }
+        var cached = new[] { Put(@"caches\temp\a.tmp", "12345"), Put(@"caches\temp\b\c.tmp", "123") };
+        var loose = new[] { Put(@"bagunca\foto.jpg"), Put(@"bagunca\nota.pdf"), Put(@"bagunca\sem.xyz") };
+        var shell = await Open(data);
+
+        async Task Confirm()
+        {
+            await Until(() => shell.DialogOpen, "dialogo");
+            await Click(shell, "go");
+            await Until(() => !shell.Busy, "operacao");
+            await Settle(shell);
+        }
+
+        // Limpeza: previa -> quarentena -> restaurar -> quarentena -> excluir.
+        await Go(shell, "cleanup");
+        await Click(shell, "cl.move");
+        await Until(() => shell.DialogOpen, "dialogo");
+        await Click(shell, "keep");
+        Check("limpeza: Manter nao move nada", cached.All(File.Exists));
+        await Click(shell, "cl.move");
+        await Confirm();
+        Check("limpeza: caches foram para a quarentena", !cached.Any(File.Exists) && Directory.Exists(Path.Combine(sandbox, Env.QuarantineName)));
+        Check("limpeza: reanalise zera o medidor", MainListOrNull(shell) is null && shell.Current.Notice is { Failed: false });
+        await Click(shell, "cl.quarantine");
+        MainList(shell).SelectedIndex = 0;
+        await Click(shell, "cl.restore");
+        await Confirm();
+        Check("limpeza: restaurar devolve", cached.All(File.Exists));
+        await Click(shell, "cl.caches");
+        await Click(shell, "analyze");
+        await Settle(shell);
+        await Click(shell, "cl.move");
+        await Confirm();
+        await Click(shell, "cl.quarantine");
+        MainList(shell).SelectedIndex = 0;
+        await Click(shell, "cl.delete");
+        await Confirm();
+        Check("limpeza: exclusao definitiva", !cached.Any(File.Exists) && new Batches(data.Env).List([sandbox]).All(b => b.Count == 0));
+
+        // Organizar e desfazer.
+        await Go(shell, "organize");
+        await ((OrganizeScreen)shell.Current).Choose(Path.Combine(sandbox, "bagunca"));
+        await Settle(shell);
+        await Click(shell, "or.move");
+        await Confirm();
+        Check("organizar: move por categoria", File.Exists(Path.Combine(sandbox, @"bagunca\Imagens\foto.jpg")) && File.Exists(Path.Combine(sandbox, @"bagunca\Documentos\nota.pdf")) && File.Exists(loose[2]));
+        await Click(shell, "or.history");
+        MainList(shell).SelectedIndex = 0;
+        await Click(shell, "or.undo");
+        await Confirm();
+        Check("organizar: desfazer volta tudo", loose.All(File.Exists) && !Directory.Exists(Path.Combine(sandbox, @"bagunca\Imagens")));
+        await Click(shell, "or.plan");
+        await ((OrganizeScreen)shell.Current).Choose(temp);
+        await Settle(shell);
+        Check("organizar: pasta fora do teste bloqueada", MainListOrNull(shell) is null && Shell.Find((DependencyObject)shell.Content, "or.move") is null);
+
+        // Lixeira (falsa, dentro da pasta de teste).
+        void Binned(string id, string original, string content)
+        {
+            Put($@"lixeira\$R{id}", content);
+            var name = System.Text.Encoding.Unicode.GetBytes(original + "\0");
+            using var info = new BinaryWriter(File.Create(Path.Combine(sandbox, "lixeira", "$I" + id)));
+            info.Write(2L);
+            info.Write((long)content.Length);
+            info.Write(DateTime.UtcNow.ToFileTimeUtc());
+            info.Write(original.Length + 1);
+            info.Write(name);
+        }
+        var original = Path.Combine(sandbox, @"voltou\a.txt");
+        Binned("AAA.txt", original, "um");
+        Binned("BBB.txt", Path.Combine(sandbox, @"voltou\b.txt"), "dois");
+        Binned("CCC.txt", Path.Combine(temp, "fora-do-teste.txt"), "nao aparece");
+        await Go(shell, "recycle");
+        Check("lixeira: destino fora do teste nao aparece", MainList(shell).Items.Count == 2);
+        MainList(shell).SelectedItems.Add(MainList(shell).Items.Cast<Row>().Single(r => r.Title == "a.txt"));
+        await Click(shell, "rb.restore");
+        await Confirm();
+        Check("lixeira: restaurar", File.Exists(original) && MainList(shell).Items.Count == 1);
+        await Click(shell, "rb.empty_all");
+        await Confirm();
+        Check("lixeira: esvaziar apaga so os listados", !File.Exists(Path.Combine(sandbox, @"lixeira\$RBBB.txt")) && File.Exists(Path.Combine(sandbox, @"lixeira\$RCCC.txt")));
+
+        // Armazenamento, programas, recuperacao desligada, atividade.
+        await Go(shell, "storage");
+        await ((StorageScreen)shell.Current).Scan(sandbox);
+        await Settle(shell);
+        MainList(shell).SelectedIndex = 0;
+        var top = MainList(shell).Items.Count;
+        await Click(shell, "st.enter");
+        Check("armazenamento: entrar e subir", Shell.Find((DependencyObject)shell.Content, "st.up") is not null);
+        await Click(shell, "st.up");
+        Check("armazenamento: volta ao nivel de cima", MainList(shell).Items.Count == top);
+
+        data.Programs = () => Task.FromResult<IReadOnlyList<InstalledProgram>>([new("Programa", "1", null, null, null, "x.exe", "k")]);
+        await Go(shell, "programs");
+        MainList(shell).SelectedIndex = 0;
+        await Idle();
+        Check("modo de teste: desinstalar desligado", Shell.Find((DependencyObject)shell.Content, "pg.uninstall") is null);
+        await Go(shell, "recovery");
+        Check("modo de teste: elevar desligado", Shell.Find((DependencyObject)shell.Content, "rc.elevate") is null);
+        await Go(shell, "activity");
+        Check("atividade registra o que foi feito", MainList(shell).Items.Count >= 6, MainList(shell).Items.Count.ToString());
+        await Go(shell, "overview");
+        await Go(shell, "performance");
+        Check("desempenho: memoria e processos reais (somente leitura)", MainList(shell).Items.Count > 5);
+        shell.Close();
+
+        // Recuperacao pela interface sobre uma imagem NTFS (sem volume real, sem admin).
+        var rec = Data.Sandboxed(Path.Combine(temp, "recuperar"));
+        var image = NtfsImage.Build();
+        rec.OpenRecovery = _ => new RecoverySession(rec.Env, () => new MemoryStream(image), 1, []);
+        rec.Disks = () => [new("X:\\", "Imagem", "NTFS", DriveType.Fixed, 1 << 20, 1 << 19)];
+        shell = await Open(rec, StartMode.Recovery);
+        await Click(shell, "scan.X:\\");
+        await Until(() => shell.DialogOpen, "aviso TRIM");
+        await Click(shell, "go");
+        await Settle(shell);
+        var found = MainList(shell).Items.Count;
+        Check("recuperacao: varre a imagem", found > 0, found.ToString());
+        MainList(shell).SelectAll();
+        await Click(shell, "rc.recover");
+        await Until(() => shell.DialogOpen, "seletor");
+        await Click(shell, "go");
+        await Until(() => !shell.Busy && !shell.DialogOpen, "recuperar");
+        await Settle(shell);
+        var written = Directory.Exists(Path.Combine(rec.Sandbox!, RecoverySession.FolderName))
+            ? Directory.GetFiles(Path.Combine(rec.Sandbox!, RecoverySession.FolderName), "*", SearchOption.AllDirectories).Length : 0;
+        Check("recuperacao: grava em pasta nova no destino", written > 0 && shell.Current.Notice is { Failed: false }, $"{written} arquivos; {shell.Current.Notice?.Text()}");
+        shell.Close();
+    }
+
+    static ListBox? MainListOrNull(Shell shell) => Shell.Find((DependencyObject)shell.Content, "list") as ListBox;
+}

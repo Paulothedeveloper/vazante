@@ -1,0 +1,96 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Interop;
+using Vazante.Core;
+
+namespace Vazante.App;
+
+internal static class Program
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        var sandbox = Environment.GetEnvironmentVariable(Data.SandboxVar);
+        if (args.Contains("--install") || args.Contains("--uninstall"))
+        {
+            // Instalar e remover mexem no perfil real: recusado no modo de teste.
+            if (!string.IsNullOrWhiteSpace(sandbox)) return 2;
+            try
+            {
+                if (args.Contains("--install")) Installer.Install();
+                else Installer.Uninstall();
+                return 0;
+            }
+            catch (Exception e)
+            {
+                CrashLog.Write(KnownLocations.Env(), e);
+                return 1;
+            }
+        }
+
+        var data = string.IsNullOrWhiteSpace(sandbox) ? Data.Real() : Data.Sandboxed(sandbox);
+        var mode = Startup.Decide(data.Env.Elevated, args);
+        var app = CreateApplication();
+        Loc.Set(Settings.LoadLanguage(data.Env));
+        CrashLog.Hook(app, data.Env);
+
+        // A elevada nao disputa a trava da comum (seria barrada por ela).
+        var name = (mode == StartMode.Normal ? OpLock.App : OpLock.Recovery) + data.MutexSuffix;
+        using var single = OpLock.TryAcquire(name);
+        var signalName = name + "-mostrar";
+        if (single is null)
+        {
+            if (EventWaitHandle.TryOpenExisting(signalName, out var existing))
+                using (existing) existing.Set();
+            else
+                new Notify(Loc.T("other.instance")).ShowDialog();
+            return 0;
+        }
+
+        var shell = new Shell(data, mode, args);
+        using var signal = new EventWaitHandle(false, EventResetMode.AutoReset, signalName);
+        var wait = ThreadPool.RegisterWaitForSingleObject(signal, (_, _) => shell.Dispatcher.BeginInvoke(() =>
+        {
+            if (shell.WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(shell);
+            shell.Activate();
+        }), null, -1, false);
+        shell.ContentRendered += async (_, _) => await shell.StartAsync();
+        app.Run(shell);
+        wait.Unregister(null);
+        return 0;
+    }
+
+    public static Application CreateApplication()
+    {
+        var app = Application.Current ?? new Application();
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Vazante;component/Theme.xaml") });
+        return app;
+    }
+}
+
+internal static class Settings
+{
+    static string File_(Env env) => Path.Combine(env.DataDir, "idioma.txt");
+
+    public static string LoadLanguage(Env env)
+    {
+        try
+        {
+            if (File.Exists(File_(env))) return File.ReadAllText(File_(env)).Trim() is { Length: >= 2 } saved ? saved : "en";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return System.Globalization.CultureInfo.CurrentUICulture.Name is { Length: >= 2 } system ? system : "en";
+    }
+
+    public static void SaveLanguage(Env env, string language)
+    {
+        // Instancia elevada nao escreve em pasta do usuario.
+        if (env.Elevated) return;
+        try
+        {
+            Directory.CreateDirectory(env.DataDir);
+            File.WriteAllText(File_(env), language);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
