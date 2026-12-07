@@ -787,6 +787,12 @@ static class Program
             if (language == "pt-BR") Shot(shell, "dialogo-pasta");
             shell.Answer(false);
             Check("seletor cancelado devolve nada", await pick is null);
+            var chosen = shell.PickFolder();
+            await Idle();
+            await Idle();
+            MainList(shell).SelectedIndex = 0;
+            await Click(shell, "go");
+            Check("seletor devolve a pasta destacada", await chosen == "C:\\Exemplo-A", await chosen ?? "(nada)");
             shell.Close();
 
             // Dialogo de erro nao tratado (e de "ja esta aberto"): janela propria.

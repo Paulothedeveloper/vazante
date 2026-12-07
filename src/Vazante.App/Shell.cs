@@ -443,7 +443,9 @@ internal sealed class Shell : Window
             AutomationProperties.SetAutomationId(list, "list");
             AutomationProperties.SetName(list, Loc.T("pick.title"));
             var up = Ui.Button("pick.up", Loc.T("pick.up"), () => { });
-            var use = Ui.Button("go", Loc.T("pick.here"), () => Answer(true), "Primario");
+            var use = Ui.Button("go", Loc.T("pick.here"), () => { at = (list.SelectedItem as Row)?.Tag as string ?? at; Answer(true); }, "Primario");
+            // Pasta destacada e a que vale: "usar esta" nunca devolve a de cima por engano.
+            list.SelectionChanged += (_, _) => use.IsEnabled = at is not null || list.SelectedItem is not null;
             var none = Ui.Wrap(Loc.T("pick.none"), Ui.Small, "Texto2");
 
             async void Show()
