@@ -49,7 +49,13 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
     {
         disks = found;
         // Depois de uma operacao que mexeu no disco, o mapa antigo nao vale.
-        if (changes != Shell.Changes) scans.Clear();
+        if (changes != Shell.Changes)
+        {
+            scan?.Cancel(); // a analise em andamento contou o disco de antes
+            scan = null;
+            scanning = null;
+            scans.Clear();
+        }
         changes = Shell.Changes;
         if (!disks.Any(d => d.Root == selected)) selected = disks.Count > 0 ? disks[0].Root : null;
         _ = Measure();

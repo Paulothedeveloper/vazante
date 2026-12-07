@@ -91,6 +91,7 @@ static class Program
         await FirstRun(temp);
         await Setup(temp);
         await Motion(temp);
+        await Stale(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
     }
@@ -444,6 +445,25 @@ static class Program
         var host = (UIElement)VisualTreeHelper.GetParent(shell.Current.View);
         while (host is not ContentControl) host = (UIElement)VisualTreeHelper.GetParent(host);
         Check("tela termina a entrada opaca", host.Opacity == 1, host.Opacity.ToString());
+        shell.Close();
+    }
+
+    /// <summary>Operacao que mexe no disco durante a analise: a analise antiga e refeita.</summary>
+    static async Task Stale(string temp)
+    {
+        var data = Fakes.Make(Path.Combine(temp, "velha"), "normal");
+        var shell = await Open(data);
+        var calls = 0;
+        var gate = new TaskCompletionSource<ScanResult>();
+        data.Scan = (_, _, ct) => { calls++; return gate.Task.WaitAsync(ct); };
+        await Click(shell, "disk.D:\\");
+        await Idle();
+        shell.Go("storage");
+        shell.BeginOperation();
+        shell.EndOperation();
+        shell.Go("overview");
+        await Until(() => calls == 2, "analise refeita");
+        Check("analise iniciada antes de uma operacao e refeita", calls == 2, calls.ToString());
         shell.Close();
     }
 
