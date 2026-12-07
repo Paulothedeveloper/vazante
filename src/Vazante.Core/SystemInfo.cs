@@ -18,7 +18,9 @@ public sealed class DirNode(string name, string path, DirNode? parent)
     internal DirNode? Parent { get; } = parent;
 }
 
-public sealed record ScanResult(DirNode Root, IReadOnlyList<FileEntry> Largest, bool Cancelled);
+/// <param name="Categories">Bytes por <see cref="Category"/>; a soma e o total varrido (Root.Bytes).</param>
+/// <param name="Unreadable">Pastas que nao puderam ser lidas (o conteudo delas nao esta em nenhum total).</param>
+public sealed record ScanResult(DirNode Root, IReadOnlyList<FileEntry> Largest, bool Cancelled, IReadOnlyList<long> Categories, int Unreadable);
 
 public sealed record ScanProgress(long Files, long Bytes);
 
@@ -66,20 +68,25 @@ public static class SystemInfo
         var largest = new PriorityQueue<FileEntry, long>();
         long files = 0, bytes = 0;
         var cancelled = false;
+        var categories = new long[Enum.GetValues<Category>().Length];
+        var unreadable = 0;
         try
         {
-            var walk = Meter.Walk(root.Path, (Node: root, Level: 0), (dir, s) =>
+            // A categoria por caminho e decidida uma vez por pasta e herdada, inclusive abaixo de "depth".
+            var walk = Meter.Walk(root.Path, (Node: root, Level: 0, Kind: (Category?)null, Top: true), (dir, s) =>
             {
-                if (s.Level >= depth) return s;
+                var kind = Categorize.Folder(dir.Name, dir.Parent?.Name, s.Top, s.Kind);
+                if (s.Level >= depth) return (s.Node, s.Level, kind, false);
                 var child = new DirNode(dir.Name, dir.FullName, s.Node);
                 s.Node.Children.Add(child);
                 nodes.Add(child);
-                return (child, s.Level + 1);
-            }, ct);
+                return (child, s.Level + 1, kind, false);
+            }, ct, _ => unreadable++);
             foreach (var (item, state) in walk)
             {
                 if (item is not FileInfo f) continue;
                 var size = f.Length;
+                categories[(int)(state.Kind ?? Categorize.File(f.Name, state.Top))] += size;
                 state.Node.Bytes += size;
                 state.Node.Files++;
                 bytes += size;
@@ -98,6 +105,6 @@ public static class SystemInfo
         }
         foreach (var n in nodes) n.Children.Sort((a, b) => b.Bytes.CompareTo(a.Bytes));
         progress?.Report(new(files, bytes));
-        return new ScanResult(root, largest.UnorderedItems.Select(x => x.Element).OrderByDescending(f => f.Size).ToList(), cancelled);
+        return new ScanResult(root, largest.UnorderedItems.Select(x => x.Element).OrderByDescending(f => f.Size).ToList(), cancelled, categories, unreadable);
     });
 }

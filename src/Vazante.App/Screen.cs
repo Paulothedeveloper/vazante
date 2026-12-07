@@ -29,63 +29,127 @@ internal abstract class Screen(Shell shell)
     /// <summary>A tela foi aberta.</summary>
     public virtual void Shown() { }
 
+    /// <summary>Ha trabalho de fundo desta tela (o teste espera terminar).</summary>
+    internal virtual bool Pending => false;
+
+    protected virtual string Title => Loc.T("nav." + Id);
+    protected virtual string? Description => Loc.T("desc." + Id);
     protected virtual IEnumerable<UIElement> Toolbar() => [];
     protected abstract UIElement Body();
+    /// <summary>Painel a direita, na altura toda da tela.</summary>
+    protected virtual UIElement? Aside() => null;
+
+    // Revisita mostra o que ja tinha e rele em silencio; o esqueleto e so para a primeira carga.
+    bool loaded, reading, wasBusy;
+    string? keepFocus;
+    Notice? shownNotice;
+    UIElement? content;
+
+    /// <summary>Larga a leitura em andamento: o resultado dela nao vale mais.</summary>
+    protected void Abandon()
+    {
+        current?.Cancel();
+        current = null;
+        Loading = false;
+    }
+
+    /// <summary>Conteudo novo (outra pasta): a proxima leitura nao pode mostrar o antigo.</summary>
+    protected void Forget() => loaded = false;
+
+    /// <summary>Redesenha com entrada animada do conteudo (troca de aba).</summary>
+    protected void Swap()
+    {
+        Render();
+        if (content is not null) Ui.Enter(content, Shell.Animate);
+    }
 
     public void Render()
     {
+        var silent = Loading && reading && loaded;
+        var busy = Loading && !silent;
         var focused = Keyboard.FocusedElement as FrameworkElement;
         var focusId = focused is not null && View.IsAncestorOf(focused) ? AutomationProperties.GetAutomationId(focused) : null;
+        if (!string.IsNullOrEmpty(focusId)) keepFocus = focusId;
+        else if (focused is not null && !ReferenceEquals(focused, Shell)) keepFocus = null;
 
-        var title = Ui.Line(Loc.T("nav." + Id), 24, weight: FontWeights.SemiBold);
-        var description = Ui.Wrap(Loc.T("desc." + Id), color: "Texto2");
-        description.Margin = new(0, 2, 0, 12);
-        var panel = Ui.Fill(title.Dock(Dock.Top), description.Dock(Dock.Top));
+        var heading = Ui.Line(Title, Ui.Title, weight: FontWeights.ExtraBold);
+        heading.Margin = new(0, 0, 0, 4);
+        var panel = Ui.Fill(heading.Dock(Dock.Top));
+        // Aviso com detalhes ocupa o lugar da descricao: a lista nao pode ficar espremida.
+        if (Description is { } text && Notice?.Details is null)
+        {
+            var description = Ui.Wrap(text, color: "Texto2");
+            description.Margin = new(0, 0, 0, 12);
+            panel.Children.Add(description.Dock(Dock.Top));
+        }
+        if (!busy && Shell.Hint(Id) is { } hint) panel.Children.Add(hint.Dock(Dock.Top));
 
-        if (!Loading)
+        if (!busy)
         {
             var tools = new WrapPanel();
             foreach (var tool in Toolbar()) tools.Children.Add(tool);
-            if (tools.Children.Count > 0) panel.Children.Add(tools.Dock(Dock.Top));
+            if (tools.Children.Count > 0)
+                panel.Children.Add(new ScrollViewer { Content = tools, MaxHeight = 144, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, IsEnabled = !silent, Margin = new(0, 0, 0, 4) }.Dock(Dock.Top));
         }
-        if (Notice is not null) panel.Children.Add(Banner(Notice).Dock(Dock.Top));
+        if (Notice is not null)
+        {
+            var banner = Banner(Notice);
+            if (!ReferenceEquals(Notice, shownNotice)) Ui.Enter(banner, Shell.Animate);
+            panel.Children.Add(banner.Dock(Dock.Top));
+        }
+        shownNotice = Notice;
 
         progressText = null;
-        if (Loading) panel.Children.Add(LoadingView());
-        else if (Error is not null) panel.Children.Add(ErrorView());
-        else panel.Children.Add(Body());
+        content = busy ? LoadingView() : Error is not null ? ErrorView() : Body();
+        content.IsEnabled = !silent;
+        panel.Children.Add(content);
+        panel.Margin = new(24, 8, 24, 16);
 
-        panel.Margin = new(24, 16, 24, 16);
-        View.Content = panel;
-        if (focusId is not null) Shell.Focus(Loading ? "cancel" : focusId);
+        UIElement view = panel;
+        if (!busy && Error is null && Aside() is { } aside)
+        {
+            aside.IsEnabled = !silent;
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new());
+            grid.ColumnDefinitions.Add(new() { Width = new GridLength(0.42, GridUnitType.Star), MinWidth = 300, MaxWidth = 340 });
+            grid.Children.Add(panel);
+            Grid.SetColumn(aside, 1);
+            grid.Children.Add(aside);
+            view = grid;
+        }
+        View.Content = view;
+        if (wasBusy && !busy) Ui.Enter(content, Shell.Animate);
+        wasBusy = busy;
+        if (keepFocus is not null && !silent) Shell.Focus(busy ? "cancel" : keepFocus);
     }
 
     UIElement LoadingView()
     {
-        var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 32, 0, 0), Width = 360 };
+        var stack = new StackPanel();
+        stack.Children.Add(Ui.Skeleton(Shell.Animate));
         progressText = Ui.Wrap(progress(), color: "Texto2");
-        progressText.TextAlignment = TextAlignment.Center;
+        progressText.Margin = new(0, 12, 0, 0);
         stack.Children.Add(progressText);
-        var bar = new ProgressBar { IsIndeterminate = Shell.Animate, Margin = new(0, 12, 0, 16) };
+        var bar = new ProgressBar { IsIndeterminate = Shell.Animate, Margin = new(0, 8, 0, 16) };
         AutomationProperties.SetName(bar, Loc.T("loading"));
         stack.Children.Add(bar);
         var cancel = Ui.Button("cancel", Loc.T("cancel"), () => current?.Cancel());
-        cancel.HorizontalAlignment = HorizontalAlignment.Center;
-        cancel.Margin = new(0);
+        cancel.HorizontalAlignment = HorizontalAlignment.Left;
         stack.Children.Add(cancel);
         return stack;
     }
 
     UIElement ErrorView()
     {
-        var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 32, 0, 0), MaxWidth = 480 };
-        var message = Ui.Wrap(Loc.T("error", Loc.Reason(Describe(Error!))));
-        message.TextAlignment = TextAlignment.Center;
-        message.Margin = new(0, 0, 0, 16);
+        var stack = new StackPanel { Margin = new(0, 24, 0, 0), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left };
+        var message = Ui.Wrap(Loc.T("error", Loc.Reason(Describe(Error!))), Ui.Lead);
+        message.FontWeight = FontWeights.Bold;
         stack.Children.Add(message);
+        var help = Ui.Wrap(Loc.T("error.help"), color: "Texto2");
+        help.Margin = new(0, 8, 0, 16);
+        stack.Children.Add(help);
         var button = Ui.Button("retry", Loc.T("retry"), () => { _ = retry!(); }, "Primario");
-        button.HorizontalAlignment = HorizontalAlignment.Center;
-        button.Margin = new(0);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
         stack.Children.Add(button);
         return stack;
     }
@@ -95,39 +159,58 @@ internal abstract class Screen(Shell shell)
         UnauthorizedAccessException => "acesso negado",
         System.IO.InvalidDataException or InvalidOperationException => e.Message,
         System.IO.IOException io => io.Message == "unidade nao encontrada" ? io.Message : Core.Native.Reason(io),
-        _ => e.GetType().Name,
+        _ => "erro inesperado",
     };
 
-    UIElement Banner(Notice notice)
+    FrameworkElement Banner(Notice notice)
     {
         var text = Ui.Wrap(notice.Text());
-        text.MaxHeight = 56;
+        text.MaxHeight = 48;
         text.TextTrimming = TextTrimming.CharacterEllipsis;
         text.ToolTip = text.Text;
         text.VerticalAlignment = VerticalAlignment.Center;
-        var dismiss = Ui.Button("dismiss", Loc.T("dismiss"), () => { Notice = null; Render(); });
+        var box = new Border
+        {
+            Background = Ui.Brush("Painel"),
+            BorderBrush = Ui.Brush(notice.Failed ? "Cobre" : "Painel"),
+            BorderThickness = new(2),
+            CornerRadius = new(8),
+            Padding = new(12, 8, 8, 8),
+            Margin = new(0, 0, 0, 12),
+        };
+        var dismiss = Ui.Button("dismiss", Loc.T("dismiss"), () => Leave(box));
         dismiss.Margin = new(12, 0, 0, 0);
         dismiss.VerticalAlignment = VerticalAlignment.Top;
-        var panel = Ui.Fill(dismiss.Dock(Dock.Right), text);
         var stack = new StackPanel();
-        stack.Children.Add(panel);
+        stack.Children.Add(Ui.Fill(dismiss.Dock(Dock.Right), text));
         if (notice.Details?.Invoke() is { Count: > 0 } rows)
         {
             var list = Ui.List(notice.Text(), rows);
             AutomationProperties.SetAutomationId(list, "details");
-            list.MaxHeight = 96;
+            list.ItemTemplate = (DataTemplate)Application.Current.Resources["LinhaCurta"];
+            list.ItemContainerStyle = Ui.Style("Curta");
+            list.MaxHeight = 80;
             list.Margin = new(0, 8, 0, 0);
             stack.Children.Add(list);
         }
-        return new Border
+        box.Child = stack;
+        return box;
+    }
+
+    /// <summary>Saida do aviso: some e so depois sai da tela.</summary>
+    void Leave(UIElement banner)
+    {
+        var leaving = Notice;
+        void Gone()
         {
-            BorderBrush = Ui.Brush(notice.Failed ? "Alerta" : "Mare"),
-            BorderThickness = new(3, 0, 0, 0),
-            Background = Ui.Brush("Superficie"),
-            Padding = new(12, 8, 12, 8),
-            Margin = new(0, 0, 0, 12),
-            Child = stack,
-        };
+            if (!ReferenceEquals(Notice, leaving)) return;
+            Notice = null;
+            Render();
+        }
+        if (!Shell.Animate) { Gone(); return; }
+        var fade = new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(120));
+        fade.Completed += (_, _) => Gone();
+        banner.BeginAnimation(UIElement.OpacityProperty, fade);
     }
 
     protected void SetProgress(Func<string> text)
@@ -136,7 +219,7 @@ internal abstract class Screen(Shell shell)
         if (progressText is not null) progressText.Text = text();
     }
 
-    void Redraw()
+    protected void Redraw()
     {
         if (Shell.Current == this) Render();
     }
@@ -147,6 +230,8 @@ internal abstract class Screen(Shell shell)
         current?.Cancel();
         var mine = current = new CancellationTokenSource();
         retry = () => Load(fetch, apply, abandon);
+        // Analise pedida pelo usuario (abandon false) sempre mostra o progresso.
+        reading = abandon;
         Loading = true;
         Error = null;
         progress = () => Loc.T("loading");
@@ -157,6 +242,7 @@ internal abstract class Screen(Shell shell)
             var result = abandon ? await task.WaitAsync(mine.Token) : await task;
             if (current != mine) return;
             apply(result);
+            loaded = true;
         }
         catch (OperationCanceledException)
         {
@@ -186,6 +272,7 @@ internal abstract class Screen(Shell shell)
             return;
         }
         current = mine;
+        reading = false;
         Loading = true;
         LastStep = 0;
         Notice = null;

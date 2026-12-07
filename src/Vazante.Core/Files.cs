@@ -8,10 +8,16 @@ public static class Meter
     // O padrao do .NET pula ocultos e de sistema; aqui eles contam.
     static readonly EnumerationOptions Options = new() { AttributesToSkip = 0, IgnoreInaccessible = true };
 
+    // Mesmo conjunto, mas a pasta sem permissao avisa em vez de parecer vazia.
+    static readonly EnumerationOptions Strict = new() { AttributesToSkip = 0, IgnoreInaccessible = false };
+
     public static bool IsLink(FileSystemInfo i) => (i.Attributes & FileAttributes.ReparsePoint) != 0;
 
-    /// <summary>Percorre sem seguir nem devolver links. <paramref name="enter"/> da o estado de cada subpasta.</summary>
-    public static IEnumerable<(FileSystemInfo Item, T Parent)> Walk<T>(string root, T rootState, Func<DirectoryInfo, T, T> enter, CancellationToken ct)
+    /// <summary>
+    /// Percorre sem seguir nem devolver links. <paramref name="enter"/> da o estado de cada subpasta;
+    /// <paramref name="denied"/> recebe cada pasta que nao pode ser lida.
+    /// </summary>
+    public static IEnumerable<(FileSystemInfo Item, T Parent)> Walk<T>(string root, T rootState, Func<DirectoryInfo, T, T> enter, CancellationToken ct, Action<DirectoryInfo>? denied = null)
     {
         var start = new DirectoryInfo(root);
         // A raiz de um volume pode vir marcada como reparse point (volume montado); as demais nao entram.
@@ -22,15 +28,15 @@ public static class Meter
         {
             var (dir, state) = stack.Pop();
             IEnumerator<FileSystemInfo>? e = null;
-            try { e = dir.EnumerateFileSystemInfos("*", Options).GetEnumerator(); }
-            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+            try { e = dir.EnumerateFileSystemInfos("*", denied is null ? Options : Strict).GetEnumerator(); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { denied?.Invoke(dir); }
             if (e is null) continue;
             using (e)
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();
                     try { if (!e.MoveNext()) break; }
-                    catch (Exception x) when (x is IOException or UnauthorizedAccessException) { break; }
+                    catch (Exception x) when (x is IOException or UnauthorizedAccessException) { denied?.Invoke(dir); break; }
                     var item = e.Current;
                     if (IsLink(item)) continue;
                     yield return (item, state);

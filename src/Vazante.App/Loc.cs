@@ -37,11 +37,11 @@ internal static class Loc
         return args.Length == 0 ? texts[index] : string.Format(Culture, texts[index], args);
     }
 
-    /// <summary>Codigo de motivo do motor. Desconhecido: mostra o proprio codigo.</summary>
+    /// <summary>Codigo de motivo do motor. Desconhecido: frase generica (o detalhe vai para o registro).</summary>
     public static string Reason(string code) =>
         Strings.All.ContainsKey("r." + code) ? T("r." + code)
         : code.StartsWith("erro ", StringComparison.Ordinal) ? T("r.erro", code[5..])
-        : code;
+        : T("r.erro inesperado");
 
     public static string Bytes(long bytes)
     {

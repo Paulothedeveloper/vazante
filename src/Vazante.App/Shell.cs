@@ -18,7 +18,7 @@ namespace Vazante.App;
 /// <summary>Janela unica: barra de titulo propria, trilho, area da tela e camada de dialogos.</summary>
 internal sealed class Shell : Window
 {
-    public static readonly string[] Areas = ["overview", "storage", "cleanup", "organize", "programs", "recycle", "recovery", "performance", "activity"];
+    public static readonly string[] Areas = ["overview", "storage", "cleanup", "recycle", "organize", "programs", "recovery", "performance", "activity"];
 
     public Data Data { get; }
     public StartMode Mode { get; }
@@ -35,6 +35,7 @@ internal sealed class Shell : Window
     readonly Grid body = new();
     readonly Grid overlay = new() { Visibility = Visibility.Collapsed };
     readonly StackPanel rail = new();
+    readonly StackPanel languages = new() { Orientation = Orientation.Horizontal };
     readonly StackPanel banner = new();
     readonly ContentControl host = new() { Focusable = false };
     readonly Dictionary<string, Button> captions = [];
@@ -62,8 +63,8 @@ internal sealed class Shell : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ui.Brush("Fundo");
         Foreground = Ui.Brush("Texto");
-        FontFamily = (FontFamily)Application.Current.Resources["Plex"];
-        FontSize = 13;
+        FontFamily = (FontFamily)Application.Current.Resources["Fonte"];
+        FontSize = Ui.Body;
         UseLayoutRounding = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         if (Application.GetResourceStream(new Uri("pack://application:,,,/Vazante;component/vazante.ico")) is { } icon) Icon = BitmapFrame.Create(icon.Stream);
@@ -85,7 +86,10 @@ internal sealed class Shell : Window
 
         body.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        var side = new Border { Background = Ui.Brush("Superficie"), Width = 208, Child = rail };
+        var mark = Brand(32);
+        mark.Margin = new(24, 0, 12, 16);
+        var bottom = new Border { Child = languages, Margin = new(12, 8, 12, 8) };
+        var side = new Border { Width = 216, Child = Ui.Fill(mark.Dock(Dock.Top), bottom.Dock(Dock.Bottom), rail) };
         if (mode != StartMode.Normal) side.Visibility = Visibility.Collapsed;
         body.Children.Add(side);
         Grid.SetColumn(host, 1);
@@ -120,6 +124,17 @@ internal sealed class Shell : Window
         Rebuild();
     }
 
+    static StackPanel Brand(double width)
+    {
+        var brand = new StackPanel { Orientation = Orientation.Horizontal };
+        var mark = Ui.Logo(width);
+        mark.Margin = new(0, 0, 8, 0);
+        mark.VerticalAlignment = VerticalAlignment.Center;
+        brand.Children.Add(mark);
+        brand.Children.Add(new TextBlock { Text = "Vazante", FontSize = width * 0.72, FontWeight = FontWeights.ExtraBold, Foreground = Ui.Brush("Ambar"), VerticalAlignment = VerticalAlignment.Center });
+        return brand;
+    }
+
     UIElement TitleBar()
     {
         var bar = new DockPanel();
@@ -138,25 +153,18 @@ internal sealed class Shell : Window
             buttons.Children.Add(button);
         }
         bar.Children.Add(buttons.Dock(Dock.Right));
-        var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        brand.Children.Add(new Path
+        // Nas janelas sem menu (elevadas) a marca fica na barra de titulo.
+        if (Mode != StartMode.Normal)
         {
-            Data = (Geometry)Application.Current.Resources["Logo"],
-            Stroke = Ui.Brush("Mare"),
-            StrokeThickness = 2.6,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            Width = 18,
-            Height = 16,
-            Stretch = Stretch.Uniform,
-            Margin = new(0, 0, 8, 0),
-        });
-        brand.Children.Add(new TextBlock { Text = "Vazante", FontWeight = FontWeights.SemiBold });
-        bar.Children.Add(brand);
-        return new Border { BorderBrush = Ui.Brush("Linha"), BorderThickness = new(0, 0, 0, 1), Child = bar };
+            var brand = Brand(24);
+            brand.Margin = new(24, 0, 0, 0);
+            bar.Children.Add(brand);
+        }
+        else bar.Children.Add(new Border());
+        return bar;
     }
 
-    static Path Icon_(string data) => new() { Data = Geometry.Parse(data), Stroke = Ui.Brush("Texto"), StrokeThickness = 1, Width = 10, Height = 10 };
+    static Path Icon_(string data) => new() { Data = Geometry.Parse(data), Stroke = Ui.Brush("Texto"), StrokeThickness = 1.5, Width = 10, Height = 10 };
 
     /// <summary>Reconstroi o que tem texto (inicio e troca de idioma).</summary>
     void Rebuild()
@@ -169,30 +177,28 @@ internal sealed class Shell : Window
 
         banner.Children.Clear();
         if (Data.Sandbox is not null)
-            banner.Children.Add(Strip(Loc.T("sandbox"), "Mare", null));
+            banner.Children.Add(Strip(Loc.T("sandbox"), "Ambar", "Fundo", null));
         if (alerts)
-            banner.Children.Add(Strip(Loc.T("alerts"), "Texto2", () => { alerts = false; Rebuild(); }));
+            banner.Children.Add(Strip(Loc.T("alerts"), "Painel", "Texto", () => { alerts = false; Rebuild(); }));
 
         rail.Children.Clear();
-        var bottom = new WrapPanel { Margin = new(12, 16, 8, 0) };
-        AutomationProperties.SetName(bottom, Loc.T("lang"));
+        languages.Children.Clear();
+        AutomationProperties.SetName(languages, Loc.T("lang"));
         foreach (var area in Areas)
             rail.Children.Add(Ui.Tab("nav." + area, Loc.T("nav." + area), "nav", Current.Id == area, () => Go(area), "Trilho"));
         foreach (var language in Loc.Languages)
         {
-            var tab = Ui.Tab("lang." + language, language.Split('-')[0].ToUpperInvariant(), "lang", Loc.Language == language, () => SetLanguage(language));
+            var tab = Ui.Tab("lang." + language, language.Split('-')[0].ToUpperInvariant(), "lang", Loc.Language == language, () => SetLanguage(language), "Idioma");
             AutomationProperties.SetName(tab, Loc.T("lang") + ": " + language);
-            tab.Width = 36;
-            bottom.Children.Add(tab);
+            languages.Children.Add(tab);
         }
-        rail.Children.Add(bottom);
 
         Current.Render();
         host.Content = Current.View;
         if (dialogBuilder is not null) ShowOverlay(dialogBuilder());
     }
 
-    static Border Strip(string text, string color, Action? dismiss)
+    static Border Strip(string text, string back, string ink, Action? dismiss)
     {
         var panel = new DockPanel();
         if (dismiss is not null)
@@ -201,10 +207,11 @@ internal sealed class Shell : Window
             button.Margin = new(8, 0, 0, 0);
             panel.Children.Add(button.Dock(Dock.Right));
         }
-        var message = Ui.Wrap(text, 12, color);
+        var message = Ui.Wrap(text, Ui.Small, ink);
+        message.FontWeight = FontWeights.SemiBold;
         message.VerticalAlignment = VerticalAlignment.Center;
         panel.Children.Add(message);
-        return new Border { BorderBrush = Ui.Brush("Linha"), BorderThickness = new(0, 0, 0, 1), Padding = new(16, 6, 16, 6), Child = panel };
+        return new Border { Background = Ui.Brush(back), CornerRadius = new(8), Margin = new(12, 0, 12, 8), Padding = new(12, 8, 12, 8), Child = panel };
     }
 
     void SetLanguage(string language)
@@ -229,14 +236,7 @@ internal sealed class Shell : Window
         Current.Render();
         host.Content = Current.View;
         Current.Shown();
-        if (changed && Animate)
-        {
-            var move = new TranslateTransform();
-            host.RenderTransform = move;
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
-            host.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
-        }
+        if (changed) Ui.Enter(host, Animate);
     }
 
     /// <summary>Chamado uma vez depois de aberta: reconcilia diarios e carrega a primeira tela.</summary>
@@ -244,6 +244,7 @@ internal sealed class Shell : Window
     {
         Go(Current.Id);
         if (Mode != StartMode.Normal) return;
+        if (Data.Onboarding && !Settings.HasLanguage(Data.Env)) await ChooseLanguage();
         try
         {
             if ((await new Batches(Data.Env).ReconcileAsync()).Count > 0)
@@ -258,6 +259,40 @@ internal sealed class Shell : Window
         }
     }
 
+    /// <summary>Primeira abertura: idioma antes de tudo. Os nomes ficam cada um no proprio idioma.</summary>
+    public async Task ChooseLanguage()
+    {
+        string[] names = ["Português", "English", "Español", "Français", "Deutsch"];
+        await Open(() =>
+        {
+            var list = new StackPanel();
+            for (var i = 0; i < names.Length; i++)
+            {
+                var language = Loc.Languages[i];
+                var button = Ui.Button("first." + language, names[i], () => { Answer(true); SetLanguage(language); Settings.SaveLanguage(Data.Env, language); },
+                    Loc.Language == language ? "Primario" : null);
+                button.Margin = new(0, 0, 0, 8);
+                list.Children.Add(button);
+            }
+            return Frame("Escolha seu idioma · Choose your language", Scroll(list));
+        }, "first." + Loc.Language);
+        Settings.SaveLanguage(Data.Env, Loc.Language);
+    }
+
+    /// <summary>Dica de primeira visita a uma tela; some para sempre depois de "Entendi".</summary>
+    public UIElement? Hint(string area)
+    {
+        if (!Data.Onboarding || Mode != StartMode.Normal || !Strings.All.ContainsKey("hint." + area) || Settings.HintSeen(Data.Env, area)) return null;
+        var ok = Ui.Button("hint.ok", Loc.T("ok"), () => { Settings.SeeHint(Data.Env, area); Current.Render(); });
+        ok.Margin = new(12, 0, 0, 0);
+        var text = Ui.Wrap(Loc.T("hint." + area), Ui.Small, "Tinta");
+        text.VerticalAlignment = VerticalAlignment.Center;
+        return new Border { Background = Ui.Brush("Folha"), CornerRadius = new(8), Padding = new(12, 8, 12, 8), Margin = new(0, 0, 0, 12), Child = Ui.Fill(ok.Dock(Dock.Right), text) };
+    }
+
+    /// <summary>Quantas operacoes que mudam o disco ja terminaram.</summary>
+    public int Changes { get; private set; }
+
     public CancellationTokenSource? BeginOperation()
     {
         if (Operation is not null) return null;
@@ -266,6 +301,7 @@ internal sealed class Shell : Window
 
     public void EndOperation()
     {
+        Changes++;
         Operation = null;
         if (closing) Dispatcher.BeginInvoke(Close);
     }
@@ -300,10 +336,18 @@ internal sealed class Shell : Window
 
     void ShowOverlay(UIElement content)
     {
+        var opening = overlay.Visibility != Visibility.Visible || !overlay.IsHitTestVisible;
+        overlay.BeginAnimation(OpacityProperty, null);
+        overlay.IsHitTestVisible = true;
         overlay.Children.Clear();
         overlay.Children.Add(new Rectangle { Fill = Ui.Brush("Fundo"), Opacity = 0.86 });
         overlay.Children.Add(content);
         overlay.Visibility = Visibility.Visible;
+        if (opening)
+        {
+            Ui.Enter(overlay, Animate, 0);
+            Ui.Enter(content, Animate, 12);
+        }
         body.IsEnabled = banner.IsEnabled = false;
     }
 
@@ -325,29 +369,44 @@ internal sealed class Shell : Window
         var answer = dialog;
         dialog = null;
         dialogBuilder = null;
-        overlay.Visibility = Visibility.Collapsed;
-        overlay.Children.Clear();
         body.IsEnabled = banner.IsEnabled = true;
+        Dismiss();
         answer?.TrySetResult(value);
+    }
+
+    /// <summary>Saida animada do dialogo: some e so depois sai da arvore.</summary>
+    void Dismiss()
+    {
+        void Gone()
+        {
+            if (dialog is not null) return; // outro dialogo abriu no meio da saida
+            overlay.Visibility = Visibility.Collapsed;
+            overlay.Children.Clear();
+        }
+        if (!Animate) { Gone(); return; }
+        overlay.IsHitTestVisible = false;
+        // A saida nao pode ser clicada nem receber teclado.
+        foreach (var child in overlay.Children.OfType<UIElement>()) child.IsEnabled = false;
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(120)) { EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseIn } };
+        fade.Completed += (_, _) => Gone();
+        overlay.BeginAnimation(OpacityProperty, fade);
     }
 
     static Border Frame(string title, UIElement content, params Button[] buttons)
     {
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 16, -8, -8) };
         foreach (var b in buttons) actions.Children.Add(b);
-        var heading = Ui.Wrap(title, 18);
-        heading.FontWeight = FontWeights.SemiBold;
+        var heading = Ui.Wrap(title, Ui.Block);
+        heading.FontWeight = FontWeights.ExtraBold;
         heading.Margin = new(0, 0, 0, 12);
         var panel = Ui.Fill(heading.Dock(Dock.Top), actions.Dock(Dock.Bottom), content);
         var frame = new Border
         {
-            Background = Ui.Brush("Fundo"),
-            BorderBrush = Ui.Brush("Linha"),
-            BorderThickness = new(1),
-            CornerRadius = new(4),
+            Background = Ui.Brush("Painel"),
+            CornerRadius = new(12),
             Padding = new(24),
-            Width = 560,
-            MaxHeight = 480,
+            Width = 600,
+            MaxHeight = 520,
             Margin = new(24),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -378,13 +437,13 @@ internal sealed class Shell : Window
         string? at = roots.Count == 1 ? roots[0] : null;
         var ok = await Open(() =>
         {
-            var path = Ui.Line("", 12, "Texto2");
-            var list = new ListBox { Height = 240 };
+            var path = Ui.Line("", Ui.Small, "Texto2");
+            var list = new ListBox { Height = 216 };
             AutomationProperties.SetAutomationId(list, "list");
             AutomationProperties.SetName(list, Loc.T("pick.title"));
             var up = Ui.Button("pick.up", Loc.T("pick.up"), () => { });
             var use = Ui.Button("go", Loc.T("pick.here"), () => Answer(true), "Primario");
-            var none = Ui.Wrap(Loc.T("pick.none"), 12, "Texto2");
+            var none = Ui.Wrap(Loc.T("pick.none"), Ui.Small, "Texto2");
 
             async void Show()
             {
@@ -412,7 +471,10 @@ internal sealed class Shell : Window
                 Show();
             };
             Show();
-            var content = Ui.Fill(path.Dock(Dock.Top), none.Dock(Dock.Bottom), list);
+            path.Margin = new(0, 0, 0, 8);
+            // As linhas tem a cor do painel: dentro do dialogo elas assentam sobre o fundo.
+            var well = new Border { Background = Ui.Brush("Fundo"), CornerRadius = new(8), Padding = new(4), Child = list };
+            var content = Ui.Fill(path.Dock(Dock.Top), none.Dock(Dock.Bottom), well);
             return Frame(Loc.T("pick.title"), content, up, Ui.Button("keep", Loc.T("cancel"), () => Answer(false)), use);
         }, "list");
         return ok ? at : null;

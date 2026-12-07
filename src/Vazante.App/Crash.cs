@@ -45,7 +45,7 @@ internal static partial class CrashLog
             Write(env, args.Exception);
             if (showing) return;
             showing = true;
-            new Notify(Loc.T("crash.body", args.Exception.GetType().Name), Loc.T("crash.title")).ShowDialog();
+            new Notify(Loc.T("crash.body"), Loc.T("crash.title")).ShowDialog();
             showing = false;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) => { if (args.ExceptionObject is Exception e) Write(env, e); };
@@ -62,13 +62,13 @@ internal sealed class Notify : Window
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.Height;
-        Width = 440;
+        Width = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ui.Brush("Fundo");
-        FontFamily = (FontFamily)Application.Current.Resources["Plex"];
-        FontSize = 13;
-        var heading = Ui.Wrap(title, 18);
-        heading.FontWeight = FontWeights.SemiBold;
+        FontFamily = (FontFamily)Application.Current.Resources["Fonte"];
+        FontSize = Ui.Body;
+        var heading = Ui.Wrap(title, Ui.Block);
+        heading.FontWeight = FontWeights.ExtraBold;
         var body = Ui.Wrap(text);
         body.Margin = new(0, 12, 0, 16);
         var ok = Ui.Button("keep", Loc.T("ok"), Close, "Primario");
@@ -79,8 +79,8 @@ internal sealed class Notify : Window
         stack.Children.Add(heading);
         stack.Children.Add(body);
         stack.Children.Add(ok);
-        Content = new Border { BorderBrush = Ui.Brush("Mare"), BorderThickness = new(1), Padding = new(24), Child = stack };
-        Loaded += (_, _) => ok.Focus();
+        Content = new Border { BorderBrush = Ui.Brush("Musgo"), BorderThickness = new(2), Padding = new(24), Child = stack };
+        Loaded += (_, _) => { ok.Focus(); Ui.Enter(stack, SystemParameters.ClientAreaAnimation); };
         MouseLeftButtonDown += (_, _) => DragMove();
     }
 }

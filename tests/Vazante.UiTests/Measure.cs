@@ -37,7 +37,7 @@ static class Measure
         void Inspect(FrameworkElement e)
         {
             var interactive = e is ButtonBase or TextBox or ListBoxItem && e is not RepeatButton;
-            var drawn = e is Tide or TideMap or ProgressBar;
+            var drawn = e is Treemap or ProgressBar;
             var text = e is TextBlock { Text.Length: > 0 };
 
             if (e is ListBox list) Lists(list, findings);
@@ -91,7 +91,7 @@ static class Measure
                 if (e is not ListBoxItem && string.IsNullOrWhiteSpace(UIElementAutomationPeer.CreatePeerForElement(e)?.GetName()))
                     findings.Add("sem nome de automacao: " + name);
             }
-            if (e is Tide or TideMap && string.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(e)))
+            if (e is Treemap && string.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(e)))
                 findings.Add("sem nome de automacao: " + name);
 
             leaves.Add(new(e, box));
@@ -120,7 +120,7 @@ static class Measure
     static void Lists(ListBox list, List<string> findings)
     {
         if (list.Items.Count == 0) return;
-        var needed = Math.Min(list.Items.Count, 2) * 44;
+        var needed = Math.Min(list.Items.Count, 2) * (list.ItemContainerStyle == Application.Current.Resources["Curta"] ? 32 : 56);
         if (list.ActualHeight < needed - Slack) findings.Add($"lista espremida: {list.ActualHeight:0}px para {list.Items.Count} itens");
         var peer = UIElementAutomationPeer.CreatePeerForElement(list);
         peer.ResetChildrenCache();
@@ -129,7 +129,8 @@ static class Measure
 
     static void Text(TextBlock t, string name, List<string> findings)
     {
-        if (t.FontSize < 12) findings.Add($"texto menor que 12: {name}");
+        if (t.FontSize < 15) findings.Add($"texto menor que 15: {name}");
+        if (t.Text.Contains('\u2014') || t.Text.Contains('\u2013')) findings.Add("travessao: " + name);
         if (t.Text.Contains("??")) findings.Add("chave sem traducao: " + name);
 
         var full = new FormattedText(t.Text, Loc.Culture, t.FlowDirection, new Typeface(t.FontFamily, t.FontStyle, t.FontWeight, t.FontStretch),

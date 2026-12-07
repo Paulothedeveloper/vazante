@@ -15,6 +15,11 @@ internal sealed class Data
     public string MutexSuffix { get; init; } = "";
 
     public Func<IReadOnlyList<Disk>> Disks { get; set; } = SystemInfo.Disks;
+    /// <summary>Varredura usada pela Visao geral (somente leitura).</summary>
+    public Func<string, IProgress<ScanProgress>, CancellationToken, Task<ScanResult>> Scan { get; set; } =
+        (root, progress, ct) => SystemInfo.ScanAsync(root, 500, 4, progress, ct);
+    /// <summary>Pergunta o idioma na primeira abertura e mostra as dicas de primeira visita.</summary>
+    public bool Onboarding { get; set; }
     public Func<MemoryInfo> Memory { get; set; } = SystemInfo.Memory;
     public Func<IReadOnlyList<ProcessInfo>> Processes { get; set; } = SystemInfo.Processes;
     public Func<Task<IReadOnlyList<InstalledProgram>>> Programs { get; set; } = Core.Programs.ListAsync;
@@ -41,6 +46,7 @@ internal sealed class Data
             Recycled = recycle.ListAsync,
             Rules = KnownLocations.OrganizeRules,
             Roots = KnownLocations.VolumeRoots,
+            Onboarding = true,
         };
         data.Activity = () => env.Activity.Read();
         data.OpenRecovery = letter => RecoverySession.ForVolume(env, letter, KnownLocations.OrganizeRules().Zones);
@@ -76,6 +82,12 @@ internal sealed class Data
             Roots = () => [root],
         };
         data.Activity = () => env.Activity.Read();
+        // A "unidade" do modo de teste e a propria pasta: a Visao geral nao varre disco real.
+        data.Disks = () =>
+        {
+            var used = Meter.Total(Meter.Files(root));
+            return [new(root, "teste", "NTFS", DriveType.Fixed, used + (1L << 30), 1L << 30)];
+        };
         return data;
     }
 }

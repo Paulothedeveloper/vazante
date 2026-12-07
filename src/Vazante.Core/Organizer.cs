@@ -11,7 +11,7 @@ public sealed record PlannedMove(string From, string Category, long Size);
 
 public static class Organizer
 {
-    static readonly Dictionary<string, string> Categories = new (string Name, string Extensions)[]
+    internal static readonly Dictionary<string, string> ByExtension = new (string Name, string Extensions)[]
     {
         ("Imagens", "jpg jpeg png gif bmp webp heic tif tiff svg raw"),
         ("Videos", "mp4 mkv mov avi wmv webm m4v"),
@@ -49,8 +49,8 @@ public static class Organizer
         if (Blocked(env, rules, folder) is { } reason) throw new InvalidOperationException(reason);
         const FileAttributes skip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint;
         return new DirectoryInfo(folder).EnumerateFiles()
-            .Where(f => (f.Attributes & skip) == 0 && Categories.ContainsKey(f.Extension))
-            .Select(f => new PlannedMove(f.FullName, Categories[f.Extension], f.Length))
+            .Where(f => (f.Attributes & skip) == 0 && ByExtension.ContainsKey(f.Extension))
+            .Select(f => new PlannedMove(f.FullName, ByExtension[f.Extension], f.Length))
             .OrderBy(m => m.From, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
