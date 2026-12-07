@@ -82,7 +82,7 @@ internal sealed class SetupWindow : Window
         if (next == "ask")
         {
             actions.Children.Add(Ui.Button("setup.cancel", Loc.T(uninstall ? "keep" : "cancel"), Close));
-            actions.Children.Add(Ui.Button("setup.go", Loc.T($"setup.{kind}.go"), () => { _ = Run(); }, uninstall ? "Perigo" : "Primario"));
+            actions.Children.Add(Ui.Button("setup.go", Loc.T($"setup.{kind}.go"), () => { _ = Run(); }, "Primario"));
         }
         else if (next is "error" or "open")
         {

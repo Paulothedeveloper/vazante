@@ -266,10 +266,22 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
         {
             Title = Path.GetFileName(m.From),
             Value = Loc.Bytes(m.Size),
-            Extra = m.Category,
+            Extra = Kind(m.Category),
         }).ToList());
         return Ui.Fill(where.Dock(Dock.Top), list);
     }
+
+    // So a exibicao e traduzida: a subpasta criada no disco continua com o nome do motor.
+    static string Kind(string folder) => folder switch
+    {
+        "Imagens" => Loc.T("kind.images"),
+        "Videos" => Loc.T("kind.videos"),
+        "Audio" => Loc.T("kind.audio"),
+        "Documentos" => Loc.T("kind.documents"),
+        "Compactados" => Loc.T("kind.archives"),
+        "Instaladores" => Loc.T("kind.installers"),
+        _ => folder,
+    };
 
     async Task Move()
     {

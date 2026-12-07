@@ -17,7 +17,7 @@ Paleta Coolors "Olive Garden Feast"; exclusão definitiva em "Fiery Ocean".
 | Texto | #FEFAE0 | texto, item ativo do menu, Sistema | Olive Garden Feast |
 | Ambar | #DDA15E | ação principal, marca, Vídeos | Olive Garden Feast |
 | Cobre | #BC6C25 | Jogos, borda de aviso de falha | Olive Garden Feast |
-| Vermelho | #C1121F | só exclusão definitiva e desinstalar | Fiery Ocean |
+| Vermelho | #C1121F | só exclusão definitiva | Fiery Ocean |
 | Texto2 | #C9CFAE | texto secundário | derivada |
 | Realce | #3D4D22 | botão comum, hover, linha marcada | derivada |
 | Borda | #4B5A2A | contorno de pílula, trilho de barra, "Não lido" | derivada |

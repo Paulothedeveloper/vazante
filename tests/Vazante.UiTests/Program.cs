@@ -90,6 +90,7 @@ static class Program
         await Weight(temp);
         await FirstRun(temp);
         await Setup(temp);
+        await Motion(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
     }
@@ -389,7 +390,12 @@ static class Program
 
         // Analise em andamento: ocupado e livre na hora, progresso e cancelar.
         var gate = new TaskCompletionSource<ScanResult>();
-        data.Scan = (_, _, ct) => gate.Task.WaitAsync(ct);
+        // Como o motor: cancelar devolve o parcial marcado como cancelado.
+        data.Scan = async (root, _, ct) =>
+        {
+            try { return await gate.Task.WaitAsync(ct); }
+            catch (OperationCanceledException) { return new ScanResult(new DirNode("raiz", root, null), [], true, new long[9], 0); }
+        };
         await Go(shell, "overview");
         await Click(shell, "disk.D:\\");
         await Idle();
@@ -400,6 +406,44 @@ static class Program
         await Click(shell, "ov.cancel");
         await Until(() => !shell.Current.Pending, "cancelar analise");
         Check("analise cancelada volta a oferecer analisar", Shell.Find((DependencyObject)shell.Content, "ov.scan") is not null);
+        Check("parcial aparece como falta analisar", Shell.Find((DependencyObject)shell.Content, "map.unread") is Button { ToolTip: string tip } && tip.StartsWith(Loc.T("kind.pending")));
+        shell.Close();
+    }
+
+    /// <summary>Os outros testes desligam a animacao; aqui entrada e saida rodam de verdade.</summary>
+    static async Task Motion(string temp)
+    {
+        var data = Fakes.Make(Path.Combine(temp, "motion"), "normal");
+        var shell = await Open(data);
+        shell.Animate = true;
+        Task<bool> Ask() => shell.Confirm(() => "titulo", () => new TextBlock { Text = "corpo" }, "ok");
+        bool Has(string id) => Shell.Find((DependencyObject)shell.Content, id) is not null;
+        await Go(shell, "cleanup");
+        await Click(shell, "cl.quarantine");
+
+        var first = Ask();
+        await Task.Delay(250);
+        await Click(shell, "keep");
+        await first;
+        var second = Ask(); // reabre no meio da saida do primeiro
+        await Task.Delay(300);
+        Check("dialogo reaberto durante a saida continua na tela", Has("keep"));
+        await Click(shell, "keep");
+        await second;
+        await Task.Delay(300);
+        Check("dialogo sai da tela depois da animacao", !Has("keep") && Has("cl.caches"));
+
+        shell.Current.Notice = new(() => "aviso");
+        shell.Current.Render();
+        await Task.Delay(250);
+        await Click(shell, "dismiss");
+        await Task.Delay(300);
+        Check("aviso sai depois da animacao", shell.Current.Notice is null && !Has("dismiss"));
+        await Go(shell, "overview");
+        await Task.Delay(300);
+        var host = (UIElement)VisualTreeHelper.GetParent(shell.Current.View);
+        while (host is not ContentControl) host = (UIElement)VisualTreeHelper.GetParent(host);
+        Check("tela termina a entrada opaca", host.Opacity == 1, host.Opacity.ToString());
         shell.Close();
     }
 
