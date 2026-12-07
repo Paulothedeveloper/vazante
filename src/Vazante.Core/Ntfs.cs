@@ -1,0 +1,336 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace Vazante.Core;
+
+/// <param name="Lcn">-1 = trecho esparso (zeros).</param>
+public readonly record struct Run(long Lcn, long Clusters);
+
+public enum Recoverability { Good, Partial, Lost }
+
+public sealed record DeletedFile(long Record, string Name, string Folder, long Size, long Initialized, DateTime? ModifiedUtc,
+    byte[]? Resident, IReadOnlyList<Run> Runs, Recoverability State);
+
+/// <summary>Leitura alinhada em setor (exigencia do volume bruto) sobre qualquer stream.</summary>
+public sealed class AlignedStream(Stream inner, int sector = 4096) : Stream
+{
+    long position;
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        var start = position / sector * sector;
+        var length = (int)((position + count + sector - 1) / sector * sector - start);
+        var block = new byte[length];
+        inner.Position = start;
+        var got = 0;
+        // Cada pedido ao volume continua alinhado, mesmo apos uma leitura curta.
+        while (got < length && inner.Read(block, got, length - got) is var n and > 0)
+        {
+            got += n;
+            if (n % sector != 0) break;
+        }
+        var skip = (int)(position - start);
+        var usable = Math.Clamp(got - skip, 0, count);
+        Array.Copy(block, skip, buffer, offset, usable);
+        position += usable;
+        return usable;
+    }
+
+    public override long Position { get => position; set => position = value; }
+    public override bool CanRead => true;
+    public override bool CanSeek => true;
+    public override bool CanWrite => false;
+    public override long Length => inner.Length;
+    public override long Seek(long offset, SeekOrigin origin) => origin switch
+    {
+        SeekOrigin.Begin => position = offset,
+        SeekOrigin.Current => position += offset,
+        _ => position = Length + offset,
+    };
+    public override void Flush() { }
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) inner.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>
+/// Parser NTFS somente leitura sobre um stream (volume bruto ou imagem). Tudo que vem do disco e tratado como hostil.
+/// ponytail: nao segue $ATTRIBUTE_LIST (arquivo muito fragmentado sai como parcial/perdido, e de um $MFT assim
+/// so o primeiro trecho e lido); seguir os registros de extensao se isso aparecer na pratica.
+/// </summary>
+public sealed class NtfsParser
+{
+    const uint StandardInfo = 0x10, FileName = 0x30, Data = 0x80;
+    const int Stride = 512;
+
+    readonly Stream volume;
+    readonly int recordSize;
+    readonly long totalClusters, mftLcn;
+    byte[]? bitmap;
+
+    public int ClusterSize { get; }
+
+    sealed record DataAttribute(byte[]? Resident, List<Run> Runs, long StartVcn, long Size, long Initialized, ushort Flags);
+
+    sealed class MftRecord
+    {
+        public ushort Sequence, Flags;
+        public long ParentRecord;
+        public ushort ParentSequence;
+        public string? Name;
+        public int NameRank;
+        public DateTime? Modified;
+        public DataAttribute? Data;
+        public bool InUse => (Flags & 1) != 0;
+        public bool IsDirectory => (Flags & 2) != 0;
+    }
+
+    public NtfsParser(Stream volume)
+    {
+        this.volume = volume;
+        var boot = new byte[512];
+        volume.Position = 0;
+        if (volume.ReadAtLeast(boot, boot.Length, throwOnEndOfStream: false) < boot.Length || Encoding.ASCII.GetString(boot, 3, 8) != "NTFS    ")
+            throw new InvalidDataException("o volume nao e NTFS");
+        int sector = U16(boot, 0x0B);
+        int perCluster = boot[0x0D] <= 128 ? boot[0x0D] : 1 << Math.Min(256 - boot[0x0D], 30);
+        var cluster = (long)sector * perCluster;
+        var code = (sbyte)boot[0x40];
+        var record = code > 0 ? code * cluster : 1L << Math.Min(-code, 30);
+        if (sector is not (512 or 1024 or 2048 or 4096) || cluster is < 512 or > 2 << 20 || record is < 512 or > 4096 || record % Stride != 0)
+            throw new InvalidDataException("setor de boot NTFS invalido");
+        ClusterSize = (int)cluster;
+        recordSize = (int)record;
+        totalClusters = I64(boot, 0x28) / perCluster;
+        mftLcn = I64(boot, 0x30);
+        if (totalClusters <= 0 || totalClusters > long.MaxValue / cluster || mftLcn <= 0 || mftLcn >= totalClusters)
+            throw new InvalidDataException("setor de boot NTFS invalido");
+    }
+
+    static ushort U16(byte[] b, int o) => BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(o));
+    static uint U32(byte[] b, int o) => BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(o));
+    static long I64(byte[] b, int o) => BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(o));
+
+    static DateTime? Time(long fileTime) =>
+        fileTime > 0 && fileTime < DateTime.MaxValue.ToFileTimeUtc() ? DateTime.FromFileTimeUtc(fileTime) : null;
+
+    /// <summary>Cluster marcado como ocupado no $Bitmap (reaproveitado por outro arquivo).</summary>
+    public bool IsAllocated(long lcn) => bitmap is not null && lcn / 8 < bitmap.Length && (bitmap[lcn / 8] & (1 << (int)(lcn % 8))) != 0;
+
+    public bool ReadCluster(long lcn, byte[] buffer)
+    {
+        if (lcn < 0 || lcn >= totalClusters) return false;
+        try
+        {
+            volume.Position = lcn * ClusterSize;
+            return volume.ReadAtLeast(buffer, ClusterSize, throwOnEndOfStream: false) == ClusterSize;
+        }
+        catch (Exception e) when (e is IOException or ArgumentException) { return false; }
+    }
+
+    /// <summary>Le um trecho logico descrito por runs; o que nao puder ser lido fica zerado.</summary>
+    void ReadRuns(IReadOnlyList<Run> runs, long offset, byte[] buffer, int count)
+    {
+        Array.Clear(buffer, 0, count);
+        long start = 0;
+        foreach (var run in runs)
+        {
+            var length = run.Clusters * ClusterSize;
+            var from = Math.Max(offset, start);
+            var to = Math.Min(offset + count, start + length);
+            if (run.Lcn >= 0 && from < to)
+            {
+                try
+                {
+                    volume.Position = run.Lcn * ClusterSize + (from - start);
+                    volume.ReadAtLeast(buffer.AsSpan((int)(from - offset), (int)(to - from)), (int)(to - from), throwOnEndOfStream: false);
+                }
+                catch (Exception e) when (e is IOException or ArgumentException) { } // posicao absurda de imagem hostil
+            }
+            start += length;
+            if (start >= offset + count) break;
+        }
+    }
+
+    List<Run> DecodeRuns(byte[] r, int pos, int end)
+    {
+        var runs = new List<Run>();
+        long lcn = 0, total = 0;
+        while (pos < end && r[pos] != 0)
+        {
+            int lengthBytes = r[pos] & 0x0F, offsetBytes = r[pos] >> 4;
+            pos++;
+            if (lengthBytes is 0 or > 8 || offsetBytes > 8 || pos + lengthBytes + offsetBytes > end) break;
+            long length = 0;
+            for (var i = 0; i < lengthBytes; i++) length |= (long)r[pos + i] << (8 * i);
+            pos += lengthBytes;
+            long delta = 0;
+            for (var i = 0; i < offsetBytes; i++) delta |= (long)r[pos + i] << (8 * i);
+            if (offsetBytes is > 0 and < 8 && (r[pos + offsetBytes - 1] & 0x80) != 0) delta |= -1L << (8 * offsetBytes);
+            pos += offsetBytes;
+            if (length <= 0 || length > totalClusters - total) break;
+            total += length;
+            if (offsetBytes == 0) runs.Add(new(-1, length));
+            else
+            {
+                lcn += delta;
+                if (lcn < 0 || lcn > totalClusters - length) break;
+                runs.Add(new(lcn, length));
+            }
+        }
+        return runs;
+    }
+
+    MftRecord? ParseRecord(byte[] r)
+    {
+        if (r[0] != 'F' || r[1] != 'I' || r[2] != 'L' || r[3] != 'E') return null;
+        int usaOffset = U16(r, 4), usaCount = U16(r, 6);
+        if (usaCount != recordSize / Stride + 1 || usaOffset + usaCount * 2 > Stride - 2) return null;
+        for (var i = 1; i < usaCount; i++)
+        {
+            var end = i * Stride - 2;
+            if (r[end] != r[usaOffset] || r[end + 1] != r[usaOffset + 1]) return null; // escrita rasgada
+            r[end] = r[usaOffset + 2 * i];
+            r[end + 1] = r[usaOffset + 2 * i + 1];
+        }
+        if (I64(r, 0x20) != 0) return null; // registro de extensao
+        var record = new MftRecord { Sequence = U16(r, 0x10), Flags = U16(r, 0x16) };
+        for (int p = U16(r, 0x14); p + 24 <= recordSize;)
+        {
+            var type = U32(r, p);
+            var length = (int)Math.Min(U32(r, p + 4), int.MaxValue);
+            if (type == 0xFFFFFFFF || length < 24 || length > recordSize - p) break;
+            var resident = r[p + 8] == 0;
+            var named = r[p + 9] != 0;
+            var valueLength = resident ? (long)U32(r, p + 0x10) : 0;
+            var value = resident ? p + U16(r, p + 0x14) : 0;
+            var valid = !resident || value + valueLength <= p + length;
+            if (type == StandardInfo && resident && valid && valueLength >= 16) record.Modified = Time(I64(r, value + 8));
+            else if (type == FileName && resident && valid && valueLength >= 0x42 && 0x42 + r[value + 0x40] * 2 <= valueLength)
+            {
+                // Win32 (1) e Win32+DOS (3) ganham de POSIX (0), que ganha do nome curto DOS (2).
+                var rank = r[value + 0x41] switch { 1 or 3 => 3, 0 => 2, _ => 1 };
+                if (rank > record.NameRank)
+                {
+                    var parent = I64(r, value);
+                    record.NameRank = rank;
+                    record.ParentRecord = parent & 0xFFFFFFFFFFFF;
+                    record.ParentSequence = (ushort)(parent >>> 48);
+                    record.Name = Encoding.Unicode.GetString(r, value + 0x42, r[value + 0x40] * 2);
+                }
+            }
+            else if (type == Data && !named && valid)
+            {
+                var flags = U16(r, p + 12);
+                if (resident)
+                    record.Data = new(r.AsSpan(value, (int)valueLength).ToArray(), [], 0, valueLength, valueLength, flags);
+                else if (length >= 0x40)
+                {
+                    var startVcn = I64(r, p + 0x10);
+                    int runsAt = U16(r, p + 0x20);
+                    long size = I64(r, p + 0x30), initialized = I64(r, p + 0x38);
+                    if (runsAt < length && size >= 0)
+                        record.Data = new(null, DecodeRuns(r, p + runsAt, p + length), startVcn, size, Math.Clamp(initialized, 0, size), flags);
+                }
+            }
+            p += length;
+        }
+        return record;
+    }
+
+    MftRecord? ReadRecord(IReadOnlyList<Run> mft, long number)
+    {
+        var buffer = new byte[recordSize];
+        ReadRuns(mft, number * recordSize, buffer, recordSize);
+        return ParseRecord(buffer);
+    }
+
+    public IReadOnlyList<DeletedFile> ScanDeleted(IProgress<long>? progress = null, CancellationToken ct = default)
+    {
+        var first = new byte[recordSize];
+        ReadRuns([new(mftLcn, Math.Min(totalClusters - mftLcn, (recordSize + ClusterSize - 1) / ClusterSize))], 0, first, recordSize);
+        var mftData = ParseRecord(first)?.Data;
+        if (mftData is null || mftData.Runs.Count == 0) throw new InvalidDataException("$MFT ilegivel");
+        var mft = mftData.Runs;
+        // Teto contra imagem hostil: 16 milhoes de registros ja sao 16 GB de $MFT.
+        var records = Math.Clamp(Math.Min(mftData.Size, mft.Sum(r => r.Clusters) * ClusterSize) / recordSize, 0, 1 << 24);
+
+        bitmap = null;
+        if (ReadRecord(mft, 6)?.Data is { } map)
+        {
+            // ponytail: bitmap inteiro em memoria (64 MB para 2 TB); paginar se passar do limite.
+            var size = Math.Min(map.Size, (totalClusters + 7) / 8);
+            if (map.Resident is not null) bitmap = map.Resident;
+            else if (size <= 256 << 20)
+            {
+                bitmap = new byte[size];
+                ReadRuns(map.Runs, 0, bitmap, (int)size);
+            }
+        }
+
+        var directories = new Dictionary<long, MftRecord>();
+        var deleted = new List<(long Number, MftRecord Record)>();
+        var chunk = new byte[(1 << 20) / recordSize * recordSize];
+        var one = new byte[recordSize];
+        for (long number = 0; number < records;)
+        {
+            ct.ThrowIfCancellationRequested();
+            var count = (int)Math.Min(chunk.Length / recordSize, records - number);
+            ReadRuns(mft, number * recordSize, chunk, count * recordSize);
+            for (var i = 0; i < count; i++, number++)
+            {
+                Array.Copy(chunk, i * recordSize, one, 0, recordSize);
+                if (ParseRecord(one) is not { Name: not null } record) continue;
+                if (record.IsDirectory) directories[number] = record;
+                else if (!record.InUse && number >= 16) deleted.Add((number, record));
+            }
+            progress?.Report(number);
+        }
+
+        return deleted.Select(x => Describe(x.Number, x.Record, directories)).ToList();
+    }
+
+    DeletedFile Describe(long number, MftRecord r, Dictionary<long, MftRecord> directories)
+    {
+        var parts = new List<string>();
+        var (parent, sequence) = (r.ParentRecord, r.ParentSequence);
+        while (parent != 5 && parts.Count < 64)
+        {
+            // Ao apagar, o NTFS soma 1 na sequencia do registro.
+            if (!directories.TryGetValue(parent, out var d) || (d.Sequence != sequence && (d.InUse || d.Sequence != (ushort)(sequence + 1))))
+            {
+                parts.Add("_sem-pasta");
+                break;
+            }
+            parts.Add(d.Name!);
+            (parent, sequence) = (d.ParentRecord, d.ParentSequence);
+        }
+        parts.Reverse();
+        var data = r.Data;
+        return new(number, r.Name!, string.Join('\\', parts), data?.Size ?? 0, data?.Initialized ?? 0, r.Modified,
+            data?.Resident, data?.Runs ?? [], Assess(data));
+    }
+
+    Recoverability Assess(DataAttribute? data)
+    {
+        if (data is null || (data.Flags & 0x4001) != 0) return Recoverability.Lost; // comprimido ou cifrado
+        if (data.Resident is not null || data.Size == 0) return Recoverability.Good;
+        var needed = data.Size / ClusterSize + (data.Size % ClusterSize == 0 ? 0 : 1);
+        long covered = 0, reused = 0;
+        foreach (var run in data.Runs)
+        {
+            var take = Math.Min(run.Clusters, needed - covered);
+            if (run.Lcn >= 0)
+                for (long i = 0; i < take; i++)
+                    if (IsAllocated(run.Lcn + i)) reused++;
+            covered += take;
+            if (covered >= needed) break;
+        }
+        if (covered == 0 || reused == needed) return Recoverability.Lost;
+        return reused > 0 || covered < needed || data.StartVcn != 0 || bitmap is null ? Recoverability.Partial : Recoverability.Good;
+    }
+}
