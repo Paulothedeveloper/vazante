@@ -389,7 +389,7 @@
             </StackPanel>
             <TextBlock Grid.Column="1" Text="{Binding Value}" ToolTip="{Binding Value}" TextTrimming="CharacterEllipsis" TextAlignment="Right"
                        VerticalAlignment="Center" FontWeight="Bold" Margin="8,0,0,0"/>
-            <TextBlock Grid.Column="2" Text="{Binding Extra}" ToolTip="{Binding Extra}" TextTrimming="CharacterEllipsis" TextAlignment="Right"
+            <TextBlock Grid.Column="2" Text="{Binding Extra}" ToolTip="{Binding Extra}" TextWrapping="Wrap" TextAlignment="Right"
                        VerticalAlignment="Center" FontSize="15" Foreground="{StaticResource Texto2}" Margin="8,0,0,0"/>
         </Grid>
     </DataTemplate>
