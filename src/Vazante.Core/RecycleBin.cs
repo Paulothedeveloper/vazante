@@ -47,7 +47,7 @@ public sealed class RecycleBin(Env env, IReadOnlyList<string> roots)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
-    public Task<OpResult> RestoreAsync(IReadOnlyList<RecycleItem> items, CancellationToken ct = default) => Run("restaurar", items, ct, item =>
+    public Task<OpResult> RestoreAsync(IReadOnlyList<RecycleItem> items, IProgress<int>? progress = null, CancellationToken ct = default) => Run("restaurar", items, progress, ct, item =>
     {
         if (PathUtil.Exists(item.OriginalPath)) return "conflito";
         Directory.CreateDirectory(Path.GetDirectoryName(item.OriginalPath)!);
@@ -56,7 +56,7 @@ public sealed class RecycleBin(Env env, IReadOnlyList<string> roots)
         return null;
     });
 
-    public Task<OpResult> DeleteAsync(IReadOnlyList<RecycleItem> confirmed, CancellationToken ct = default) => Run("excluir", confirmed, ct, item =>
+    public Task<OpResult> DeleteAsync(IReadOnlyList<RecycleItem> confirmed, IProgress<int>? progress = null, CancellationToken ct = default) => Run("excluir", confirmed, progress, ct, item =>
     {
         if (item.IsDirectory) PathUtil.DeleteTree(new DirectoryInfo(item.DataPath));
         else
@@ -69,16 +69,18 @@ public sealed class RecycleBin(Env env, IReadOnlyList<string> roots)
         return null;
     });
 
-    Task<OpResult> Run(string action, IReadOnlyList<RecycleItem> items, CancellationToken ct, Func<RecycleItem, string?> act) => Task.Run(() =>
+    Task<OpResult> Run(string action, IReadOnlyList<RecycleItem> items, IProgress<int>? progress, CancellationToken ct, Func<RecycleItem, string?> act) => Task.Run(() =>
     {
         env.RefuseElevated();
         using var opLock = OpLock.Acquire(env.LockName);
         var done = 0;
         long bytes = 0;
         var skipped = new List<Skip>();
+        var (seq, cancelled) = (0, false);
         foreach (var item in items)
         {
-            if (ct.IsCancellationRequested) break;
+            if (cancelled = ct.IsCancellationRequested) break;
+            progress?.Report(++seq);
             string? reason;
             try { reason = Check(item) ?? act(item); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { reason = Native.Reason(e); }
@@ -90,7 +92,7 @@ public sealed class RecycleBin(Env env, IReadOnlyList<string> roots)
             else skipped.Add(new(item.OriginalPath, reason));
         }
         env.Activity.Add(new(DateTime.UtcNow, "lixeira", action, done, skipped.Count, bytes, null));
-        return new OpResult("", done, bytes, skipped);
+        return new OpResult("", done, bytes, skipped, Cancelled: cancelled);
     });
 
     string? Check(RecycleItem item)

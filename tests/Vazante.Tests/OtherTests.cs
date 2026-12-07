@@ -93,6 +93,20 @@ static class OtherTests
             Assert.Equal(1, bin.ListAsync().Result.Count);
         });
 
+        test("lixeira: cancelar aparece como cancelado e o progresso anda", s =>
+        {
+            Recycled(s, "a.txt");
+            Recycled(s, "b.txt");
+            var bin = Bin(s);
+            var items = bin.ListAsync().Result;
+            using var cancel = new CancellationTokenSource();
+            var seen = new List<int>();
+            var result = bin.DeleteAsync(items, new Now(n => { seen.Add(n); cancel.Cancel(); }), cancel.Token).Result;
+            Assert.True(result.Cancelled && result.Done == 1 && seen.SequenceEqual([1]));
+            var rest = bin.RestoreAsync(bin.ListAsync().Result, new Now(seen.Add)).Result;
+            Assert.True(!rest.Cancelled && rest.Done == 1 && seen.Count == 2);
+        });
+
         test("lixeira ocupada por outra operacao", s =>
         {
             var a = Recycled(s, "a.txt");

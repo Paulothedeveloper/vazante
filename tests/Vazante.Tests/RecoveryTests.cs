@@ -215,6 +215,24 @@ static class RecoveryTests
             Assert.Equal(files.Count, session.RecoverAsync(files, s.Dir("destino")).Result.Files.Count);
         });
 
+        test("recuperacao: um arquivo que falha nao derruba os outros", s =>
+        {
+            var (session, _) = Open(s);
+            using var disposing = session;
+            var all = session.ScanAsync().Result.ToDictionary(f => f.Name);
+            var destination = s.Dir("destino");
+            // Depois do primeiro, um arquivo ocupa o lugar da pasta "fotos": so o segundo pode falhar.
+            var block = new Now(n =>
+            {
+                if (n == 1) File.WriteAllText(Path.Combine(Directory.GetDirectories(Path.Combine(destination, RecoverySession.FolderName)).Single(), "fotos"), "x");
+            });
+            var result = session.RecoverAsync([all["grande.bin"], all["nota.txt"], all["CON.txt"]], destination, block).Result;
+            Assert.Equal<string?>(null, result.Error);
+            Assert.Equal(3, result.Files.Count);
+            Assert.Equal(2, result.Files.Count(f => f.Path is not null));
+            Assert.True(result.Files[1].Reason is not null && result.Folder is not null);
+        });
+
         test("C2: segura a trava da varredura ate fechar", s =>
         {
             var (session, _) = Open(s);

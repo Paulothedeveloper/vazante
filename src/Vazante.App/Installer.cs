@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using Microsoft.Win32;
+using Vazante.Core;
 using static System.Environment;
 
 namespace Vazante.App;
@@ -45,7 +46,20 @@ internal static class Installer
         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
     }
 
-    public static void Uninstall()
+    /// <summary>False se o app ou a Recuperacao estao abertos: o exe em uso ficaria orfao. Nada e removido.</summary>
+    public static bool Uninstall() => WhenClosed(OpLock.App, OpLock.Recovery, Remove);
+
+    internal static bool WhenClosed(string app, string recovery, Action remove)
+    {
+        // Mutex de instancia elevada e inacessivel e conta como aberto.
+        using var main = OpLock.TryAcquire(app);
+        using var elevated = OpLock.TryAcquire(recovery);
+        if (main is null || elevated is null) return false;
+        remove();
+        return true;
+    }
+
+    static void Remove()
     {
         File.Delete(Shortcut);
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);

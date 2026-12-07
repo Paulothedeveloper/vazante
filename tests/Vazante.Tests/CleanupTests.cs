@@ -12,6 +12,33 @@ static class CleanupTests
 
     public static void Register(Action<string, Action<Sandbox>> test)
     {
+        test("cancelar marca o resultado (mover, restaurar, excluir)", s =>
+        {
+            var batches = new Batches(s.Env);
+            using var first = new CancellationTokenSource();
+            var moved = batches.QuarantineAsync(Three(s).Select(s.Entry).ToList(), new Now(n => { if (n == 2) first.Cancel(); }), first.Token).Result;
+            Assert.True(moved.Cancelled && moved.Done < 3);
+            var rest = batches.QuarantineAsync(Directory.GetFiles(s.Dir("cache")).Select(s.Entry).ToList()).Result;
+            Assert.True(!rest.Cancelled);
+
+            using var second = new CancellationTokenSource();
+            var back = batches.UndoAsync(rest.BatchId, new Now(_ => second.Cancel()), second.Token).Result;
+            Assert.True(back.Cancelled && back.Done == 1);
+
+            using var third = new CancellationTokenSource();
+            var left = batches.Load(rest.BatchId);
+            third.Cancel();
+            var deleted = batches.DeleteAsync(rest.BatchId, left.Count, left.Bytes, null, third.Token).Result;
+            Assert.True(deleted.Cancelled && deleted.Done == 0);
+        });
+
+        test("lote em andamento continua na lista enquanto o diario esta aberto", s =>
+        {
+            var done = Clean(s, Three(s));
+            using var writing = new FileStream(Journal.PathOf(s.Env, done.BatchId), FileMode.Append, FileAccess.Write, FileShare.Read);
+            Assert.True(new Batches(s.Env).List([s.Vol]).Any(b => b.Id == done.BatchId && b.Count == 3));
+        });
+
         test("medidor: conta ocultos e nao segue junction", s =>
         {
             s.File(@"cache\a", "12345");

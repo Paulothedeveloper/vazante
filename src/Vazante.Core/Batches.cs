@@ -25,7 +25,7 @@ public sealed record Batch(string Id, BatchKind? Kind, BatchState State, IReadOn
 public sealed record Skip(string Path, string Reason);
 
 /// <param name="Aborted">O diario falhou: nada mais foi movido depois disso.</param>
-public sealed record OpResult(string BatchId, int Done, long Bytes, IReadOnlyList<Skip> Skipped, bool Aborted = false, string? Error = null);
+public sealed record OpResult(string BatchId, int Done, long Bytes, IReadOnlyList<Skip> Skipped, bool Aborted = false, string? Error = null, bool Cancelled = false);
 
 public sealed record Alert(string BatchId, string Path, string Reason);
 
@@ -36,6 +36,8 @@ public sealed class Batches(Env env)
     {
         public int Done;
         public long Bytes;
+        /// <summary>Parou antes do fim a pedido do usuario.</summary>
+        public bool Cancelled;
         public readonly List<Skip> Skipped = [];
     }
 
@@ -57,7 +59,7 @@ public sealed class Batches(Env env)
         }
         catch (JournalException e) { error = e.Message; }
         env.Activity.Add(new(DateTime.UtcNow, "lote", action, tally.Done, tally.Skipped.Count, tally.Bytes, lote));
-        return new(lote, tally.Done, tally.Bytes, tally.Skipped, error is not null, error);
+        return new(lote, tally.Done, tally.Bytes, tally.Skipped, error is not null, error, tally.Cancelled);
     }
 
     // ---- ida ----
@@ -119,6 +121,7 @@ public sealed class Batches(Env env)
                 : from.Split('\\', '/').Contains(Env.QuarantineName, StringComparer.OrdinalIgnoreCase) ? "ja em quarentena"
                 : env.Identify(root)?.Volume != id.Value.Volume ? "outro volume"
                 : null;
+            tally.Cancelled |= reason == "cancelado";
             var to = wanted;
             if (reason is null)
             {
@@ -190,7 +193,7 @@ public sealed class Batches(Env env)
             var n = 0;
             foreach (var item in batch.Items.Where(i => i.State == ItemState.Moved).Reverse())
             {
-                if (ct.IsCancellationRequested) break;
+                if (tally.Cancelled = ct.IsCancellationRequested) break;
                 n++;
                 progress?.Report(n);
                 var m = item.Move;
@@ -238,7 +241,7 @@ public sealed class Batches(Env env)
             var n = 0;
             foreach (var item in batch.Items.Where(i => i.State == ItemState.Moved))
             {
-                if (ct.IsCancellationRequested) break;
+                if (tally.Cancelled = ct.IsCancellationRequested) break;
                 n++;
                 progress?.Report(n);
                 var m = item.Move;

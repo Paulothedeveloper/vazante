@@ -29,7 +29,9 @@ public static class Journal
         var entries = new List<Entry>();
         var suspect = false;
         var lote = Path.GetFileNameWithoutExtension(path);
-        var lines = File.ReadAllText(path).Split('\n');
+        // O lote em andamento esta aberto para escrita: ler sem exigir exclusividade, senao ele some da lista.
+        using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+        var lines = reader.ReadToEnd().Split('\n');
         foreach (var line in lines.Take(lines.Length - 1))
         {
             Entry? e = null;
