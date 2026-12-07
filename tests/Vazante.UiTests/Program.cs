@@ -633,6 +633,28 @@ static class Program
         await Confirm();
         Check("limpeza: exclusao definitiva", !cached.Any(File.Exists) && new Batches(data.Env).List([sandbox]).All(b => b.Count == 0));
 
+        // Voltar a tela reanalisa; a confirmacao nunca usa numero velho.
+        var late = Put(Path.Combine("caches", "temp", "tarde.tmp"), "1");
+        await Go(shell, "overview");
+        await Go(shell, "cleanup");
+        await Click(shell, "cl.caches");
+        Check("limpeza: voltar a tela reanalisa", MainListOrNull(shell)?.Items.Count == 1);
+        File.Delete(late);
+
+        // Fechar no meio de uma operacao espera ela terminar.
+        var other = await Open(Data.Sandboxed(Path.Combine(temp, "fechar")));
+        var running = other.BeginOperation()!;
+        other.Close();
+        await Until(() => other.DialogOpen, "confirmar fechar");
+        await Click(other, "go");
+        Check("fechar no meio: cancela e espera", running.IsCancellationRequested && other.IsVisible);
+        other.Close();
+        await Idle();
+        Check("fechar de novo continua esperando", other.IsVisible && !other.DialogOpen);
+        other.EndOperation();
+        await Until(() => !other.IsVisible, "fechar apos a operacao");
+        Check("fecha quando a operacao termina", !other.IsVisible);
+
         // Organizar e desfazer.
         await Go(shell, "organize");
         await ((OrganizeScreen)shell.Current).Choose(Path.Combine(sandbox, "bagunca"));
