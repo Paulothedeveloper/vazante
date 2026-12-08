@@ -11,6 +11,10 @@ static class Fakes
     static readonly string Long = "relatorio-anual-consolidado-versao-final-revisada-pelo-departamento-" + new string('x', 140);
     static readonly string Spaced = string.Join(' ', Enumerable.Repeat("Uma pasta com um nome muito comprido e cheio de palavras", 4));
 
+    static readonly string[] Versions = ["24.1.0", "9.38", "3.7.2", "128.0.6613", "2026.2", "1.4", "17.0.9", "132.0"];
+    static readonly string[] Makers = ["Aurora Labs", "Brisa Ltda.", "Coral Software", "Fundação Duna", "Enseada", "Farol Audio", "Golfo Gráfica", "Projeto Horizonte"];
+    static readonly long[] Sizes = [4310, 12, 386, 624, 1270, 87, 2950, 341];
+
     public static Data Make(string sandbox, string size)
     {
         var data = Data.Sandboxed(sandbox);
@@ -46,12 +50,13 @@ static class Fakes
         ];
 
         data.Recycled = _ => Task.FromResult<IReadOnlyList<RecycleItem>>(Many<RecycleItem>(
-            [Bin("orcamento-2025.xlsx", 184_320), Bin("video-bruto-da-viagem.mp4", 2 * GB), Bin("instalador-antigo.exe", 96 * MB), Bin("capturas", 41 * MB), Bin("anotacoes.txt", 2_048)],
+            [Bin("orçamento-2025.xlsx", 188_743, @"Documentos\Financeiro", 2), Bin("vídeo bruto da viagem.mp4", 3 * GB + 412 * MB, @"Vídeos\Praia", 9),
+             Bin("instalador-antigo.exe", 96 * MB, "Downloads", 31), Bin("capturas de tela", 41 * MB, @"Imagens\Trabalho", 5), Bin("anotações.txt", 2_311, "Área de Trabalho", 1)],
             i => Bin(Long + i + ".dat", 999 * GB, Spaced)).ToList());
 
         data.Programs = () => Task.FromResult<IReadOnlyList<InstalledProgram>>(Many(
             new[] { "Editor de Video Aurora", "Compactador Brisa", "Leitor de PDF Coral", "Cliente de Email Duna", "Ferramenta de Backup Enseada", "Player de Musica Farol", "Suite Grafica Golfo", "Navegador Horizonte" }
-                .Select((n, i) => new InstalledProgram(n, $"{i + 2}.{i}.1", "Exemplo Software", (i + 1) * 180 * MB, null, i == 3 ? null : "x.exe", "k" + i)).ToArray(),
+                .Select((n, i) => new InstalledProgram(n, Versions[i], Makers[i], Sizes[i] * MB, null, i == 3 ? null : "x.exe", "k" + i)).ToArray(),
             i => new InstalledProgram(Long + i, "12345678.90123456.7890123456.789012345", Spaced, 999 * GB, null, i % 2 == 0 ? null : "x.exe", "k" + i)).ToList());
 
         data.Memory = () => new(32 * GB, 11 * GB, 66);
@@ -73,15 +78,17 @@ static class Fakes
     static Batch Batch(int i, BatchKind kind, bool huge, BatchState state)
     {
         var id = $"202611{20 - i % 19:00}-1{i % 10}3500-{i:x8}";
-        var from = huge ? @"C:\Exemplo\" + Spaced + "\\" + Long : @"C:\Exemplo\Downloads\arquivo-" + i + ".tmp";
+        string[] places = [@"AppData\Local\Temp", @"AppData\Local\npm-cache", "Downloads"];
+        var from = huge ? @"C:\Exemplo\" + Spaced + "\\" + Long : $@"C:\Exemplo\{places[i % places.Length]}\arquivo-{i}.tmp";
         var entry = new Entry(id, 1, "feito", "quarentena", from, @"C:\_VAZANTE-QUARENTENA\" + id, 1, 1, 12 * MB * (i + 1), 0);
         return new(id, kind, state, [new(entry, ItemState.Moved)], []);
     }
 
-    static RecycleItem Bin(string name, long size, string folder = @"Documentos\Trabalho") =>
-        new("", "", Path.Combine(@"C:\Exemplo", folder, name), size, When, false, new(1, 1));
+    static RecycleItem Bin(string name, long size, string folder, int days = 0) =>
+        new("", "", Path.Combine(@"C:\Exemplo", folder, name), size, When.AddDays(-days).AddMinutes(-days * 47), false, new(1, 1));
 
-    static ActivityRecord Act(string area, string action, int done, int skipped, long bytes) => new(When, area, action, done, skipped, bytes, null);
+    static ActivityRecord Act(string area, string action, int done, int skipped, long bytes) =>
+        new(When.AddHours(-(done % 97) * 7).AddMinutes(-done % 53), area, action, done, skipped, bytes, null);
 
     public static IReadOnlyList<DeletedFile> Deleted(bool huge) => Enumerable.Range(0, huge ? 3000 : 7)
         .Select(i => new DeletedFile(i, huge ? Long + i + ".mov" : $"foto-{i:000}.jpg", huge ? Spaced : @"Fotos\2025\Ferias", 4 * MB + i, 0, When, null, [], (Recoverability)(i % 3))).ToList();

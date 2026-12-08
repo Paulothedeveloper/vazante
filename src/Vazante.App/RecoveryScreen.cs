@@ -30,18 +30,22 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
     ListBox? list;
     Button? recover;
 
+    Button[] Volumes(string? style = null) => volumes
+        .Select(disk => Ui.Button("scan." + disk.Root, Loc.T("rc.scan", disk.Root), () => { _ = Scan(disk.Root[0]); }, style, !Shell.Busy)).ToArray();
+
     protected override IEnumerable<UIElement> Toolbar()
     {
-        if (Shell.Mode != StartMode.Recovery) yield break;
-        foreach (var disk in volumes)
-            yield return Ui.Button("scan." + disk.Root, Loc.T("rc.scan", disk.Root), () => { _ = Scan(disk.Root[0]); }, enabled: !Shell.Busy);
-        if (found is not { Count: > 0 }) yield break;
+        // Antes da primeira varredura os botoes ficam no proprio estado vazio.
+        if (Shell.Mode != StartMode.Recovery || found is null) yield break;
+        foreach (var button in Volumes()) yield return button;
+        if (found.Count == 0) yield break;
         yield return Ui.Search(Loc.T("rc.search"), filter, text =>
         {
             filter = text;
             if (list is not null) list.Items.Filter = Matches;
         });
-        yield return recover = Ui.Button("rc.recover", Loc.T("rc.recover", Loc.Number(0)), () => { _ = Recover(); }, "Primario", false);
+        yield return recover = Ui.Button("rc.recover", Loc.T("rc.recover", Loc.Number(0)), () => { _ = Recover(); }, "Primario");
+        recover.Offer(false);
     }
 
     bool Matches(object row) => ((Row)row).Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
@@ -51,23 +55,26 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
     {
         list = null;
         if (Shell.Mode != StartMode.Recovery) return Closed();
-        if (found is null) return Ui.Empty(Loc.T(volumesRead && volumes.Count == 0 ? "rc.nontfs" : "rc.choose"));
+        if (found is null)
+            return volumesRead && volumes.Count == 0
+                ? Ui.Empty(Loc.T("rc.nontfs"), Ui.Button("refresh", Loc.T("refresh"), () => { _ = ReadVolumes(); }, "Primario"))
+                : Ui.Empty(Loc.T("rc.choose"), Volumes("Primario"));
         if (found.Count == 0) return Ui.Empty(Loc.T("rc.none"));
         list = Ui.List(Loc.T("nav.recovery"), found.Select(f => new Row
         {
             Title = f.Name,
             Detail = f.Folder,
+            Info = State(f.State),
             Value = Loc.Bytes(f.Size),
-            Extra = State(f.State),
             Tag = f,
-        }).ToList(), checks: true);
+        }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.state", 136), value: ("col.size", 112), checks: true));
         list.Items.Filter = Matches;
         var current = list;
         current.SelectionChanged += (_, _) =>
         {
             recover!.Content = Loc.T("rc.recover", Loc.Number(current.SelectedItems.Count));
             System.Windows.Automation.AutomationProperties.SetName(recover, (string)recover.Content);
-            recover.IsEnabled = current.SelectedItems.Count > 0 && !Shell.Busy;
+            recover.Offer(current.SelectedItems.Count > 0 && !Shell.Busy);
         };
         return current;
     }

@@ -142,7 +142,7 @@ static class Program
         foreach (var type in new[] { typeof(ToolTip), typeof(ContextMenu) })
         {
             var size = ((Style)Application.Current.Resources[type]).Setters.OfType<Setter>().FirstOrDefault(s => s.Property.Name == "FontSize")?.Value;
-            Check("fonte minima 15 em " + type.Name, size is double d && d >= 15, size?.ToString() ?? "sem FontSize");
+            Check("fonte minima 16 em " + type.Name, size is double d && d >= 16, size?.ToString() ?? "sem FontSize");
         }
         var broken = Strings.All.Where(p => p.Value.Length != Loc.Languages.Length || p.Value.Any(string.IsNullOrWhiteSpace)).Select(p => p.Key).ToList();
         Check($"idiomas: {Strings.All.Count} chaves em {Loc.Languages.Length} idiomas", broken.Count == 0, "faltando em: " + string.Join(", ", broken));
@@ -287,6 +287,14 @@ static class Program
         await Idle();
     }
 
+    static async Task Language(Shell shell, string language)
+    {
+        var menu = ((Button)Find(shell, "lang")).ContextMenu!;
+        menu.Items.Cast<MenuItem>().Single(i => (string)i.Tag == language).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Idle();
+        await Idle();
+    }
+
     static ListBox MainList(Shell shell) => (ListBox)Find(shell, "list");
 
     static async Task MeasurerSelfTest()
@@ -301,7 +309,7 @@ static class Program
         Put(new TextBlock { Text = "texto muito comprido sem dica nenhuma aqui", Width = 60, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brushes.White }, 0, 0);
         Put(new Button { Width = 20, Height = 20, MinWidth = 0, MinHeight = 0 }, 0, 40);
         Put(new TextBlock { Text = "fora da janela", Foreground = Brushes.White }, 280, 80);
-        Put(new TextBlock { Text = "um por cima", Foreground = Brushes.White, FontSize = 14 }, 0, 120);
+        Put(new TextBlock { Text = "um por cima", Foreground = Brushes.White, FontSize = 15 }, 0, 120);
         Put(new TextBlock { Text = "do outro", Foreground = Brushes.DimGray }, 4, 120);
         Put(new TextBlock { Text = "um \u2014 dois", Foreground = Brushes.White, FontSize = 17 }, 0, 150);
         var window = new Window { Content = canvas, SizeToContent = SizeToContent.WidthAndHeight };
@@ -309,7 +317,7 @@ static class Program
         await Idle();
         var found = string.Join("\n", Measure.Check(canvas));
         window.Close();
-        foreach (var kind in new[] { "truncado sem dica", "alvo menor que 32", "sem nome de automacao", "fora da janela", "sobreposto", "texto menor que 15", "travessao", "contraste" })
+        foreach (var kind in new[] { "truncado sem dica", "alvo menor que 32", "sem nome de automacao", "fora da janela", "sobreposto", "texto menor que 16", "travessao", "contraste" })
             Check("medidor reprova: " + kind, found.Contains(kind), found);
     }
 
@@ -649,14 +657,15 @@ static class Program
             var huge = size == "huge";
             var names = huge
                 ? Enumerable.Range(0, 60).Select(i => $"pasta {i} " + new string('n', 150)).ToArray()
-                : ["Videos", "Fotos", "Projetos", "Instaladores", "Musicas", "Documentos"];
+                : ["Vídeos", "Fotos de família", "Projetos", "Instaladores", "Músicas", "Documentos"];
             for (var i = 0; i < names.Length; i++)
                 for (var j = 0; j < (huge ? 10 : 3); j++)
                 {
                     var folder = Path.Combine(root, names[i], "sub" + j % 2);
                     Directory.CreateDirectory(folder);
-                    using var file = File.Create(Path.Combine(folder, huge ? $"arquivo {j} " + new string('a', 180) + ".bin" : $"arquivo-{i}-{j}.bin"));
-                    file.SetLength((names.Length - i) * (j + 1) * 400_000L / (huge ? 10 : 1));
+                    string[] files = ["casamento.mov", "viagem a Paraty.mp4", "backup.zip", "relatório final.pdf", "ensaio.wav", "maquete.psd"];
+                    using var file = File.Create(Path.Combine(folder, huge ? $"arquivo {j} " + new string('a', 180) + ".bin" : $"{i + 1}-{j + 1} {files[(i + j) % files.Length]}"));
+                    file.SetLength((names.Length - i) * (j + 1) * 400_000L / (huge ? 10 : 1) + (huge ? 0 : i * 137_111L + j * 52_363L));
                 }
         }
         await ((StorageScreen)shell.Current).Scan(root);
@@ -670,8 +679,13 @@ static class Program
         {
             Directory.CreateDirectory(folder);
             string[] extensions = ["jpg", "mp4", "pdf", "zip", "mp3", "exe"];
+            string[] names = ["foto da formatura", "gravação da aula", "contrato assinado", "fotos antigas", "podcast 12", "programa novo",
+                "print do erro", "ensaio da banda", "nota fiscal", "projeto 2025", "áudio do cliente", "driver da impressora"];
             for (var i = 0; i < (size == "huge" ? 1500 : 12); i++)
-                File.WriteAllText(Path.Combine(folder, (size == "huge" ? $"{i} " + new string('b', 160) : $"item-{i:00}") + "." + extensions[i % extensions.Length]), "x");
+            {
+                using var file = File.Create(Path.Combine(folder, (size == "huge" ? $"{i} " + new string('b', 160) : names[i]) + "." + extensions[i % extensions.Length]));
+                file.SetLength(size == "huge" ? 1 : (i * 7919 % 23 + 1) * 131_071L);
+            }
         }
         await ((OrganizeScreen)shell.Current).Choose(folder);
         await Settle(shell);
@@ -913,14 +927,14 @@ static class Program
         var titles = new List<string>();
         foreach (var language in Loc.Languages)
         {
-            await Click(shell, "lang." + language);
+            await Language(shell, language);
             await Idle();
             shell.UpdateLayout();
             titles.Add((string)((RadioButton)Find(shell, "nav.cleanup")).Content);
         }
         Check("troca de idioma ao vivo", titles.SequenceEqual(Strings.All["nav.cleanup"]), string.Join(" / ", titles));
         Check("idioma lembrado", Settings.LoadLanguage(shell.Data.Env) == "de", Settings.LoadLanguage(shell.Data.Env));
-        await Click(shell, "lang.pt-BR");
+        await Language(shell, "pt-BR");
         shell.Close();
     }
 
@@ -1009,13 +1023,13 @@ static class Program
         shell.Current.Render();
         await Idle();
         await Click(shell, "dismiss");
-        await Click(shell, "lang.en");
+        await Language(shell, "en");
         await Idle();
         await Click(shell, "cl.quarantine");
         await Click(shell, "cl.caches");
         await Go(shell, "overview");
         await Go(shell, "cleanup");
-        await Click(shell, "lang.pt-BR");
+        await Language(shell, "pt-BR");
         await Idle();
         Check("limpeza: cache desmarcado continua desmarcado", MainList(shell).SelectedItems.Count == 1 && Marked() == kept, $"{kept} -> {Marked()}");
         Directory.Delete(Path.Combine(sandbox, "caches", "outro"), true);
