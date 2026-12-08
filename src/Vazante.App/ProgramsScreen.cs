@@ -51,7 +51,7 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
         {
             Title = p.Name,
             Detail = string.IsNullOrWhiteSpace(p.UninstallString)
-                ? string.Join(", ", new[] { p.Publisher, Loc.T("pg.none") }.Where(t => !string.IsNullOrWhiteSpace(t)))
+                ? string.Join(", ", new[] { Loc.T("pg.none"), p.Publisher }.Where(t => !string.IsNullOrWhiteSpace(t)))
                 : p.Publisher ?? "",
             Info = p.Version ?? "",
             Value = p.Bytes is { } b ? Loc.Bytes(b) : "",
