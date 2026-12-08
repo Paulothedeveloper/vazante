@@ -264,6 +264,7 @@ internal static class Strings
         ["free.tools.detail"] = ["npm, pip e NuGet", "npm, pip and NuGet", "npm, pip y NuGet", "npm, pip et NuGet", "npm, pip und NuGet"],
         ["free.quarantine"] = ["Quarentena", "Quarantine", "Cuarentena", "Quarantaine", "Quarantäne"],
         ["free.quarantine.detail"] = ["falta excluir de vez", "not yet deleted", "falta eliminarlos", "pas encore supprimés", "noch nicht gelöscht"],
+        ["map.small"] = ["Itens menores", "Smaller items", "Elementos menores", "Petits éléments", "Kleinere Posten"],
         ["st.rest"] = ["Outras pastas", "Other folders", "Otras carpetas", "Autres dossiers", "Weitere Ordner"],
         ["error.help"] = ["Tente de novo. Se repetir, o detalhe fica no registro do Vazante.", "Try again. If it happens again, the detail is in the Vazante log.", "Reintente. Si se repite, el detalle queda en el registro de Vazante.", "Réessayez. Si cela persiste, le détail est dans le journal de Vazante.", "Erneut versuchen. Bei Wiederholung steht das Detail im Vazante-Protokoll."],
         ["r.erro inesperado"] = ["erro inesperado", "unexpected error", "error inesperado", "erreur inattendue", "unerwarteter Fehler"],

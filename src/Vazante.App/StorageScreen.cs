@@ -126,7 +126,6 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             rows.Add(new Row { Title = Loc.T("st.loose"), Value = Loc.Bytes(loose), Extra = Loc.T("files", Loc.Number(looseFiles)), Fraction = (double)loose / total });
 
         list = Ui.List(Loc.T("st.tree"), rows);
-        var map = Map(node, loose, list);
         var current = list;
         current.SelectionChanged += (_, _) => { if (enter is not null) enter.IsEnabled = current.SelectedItem is Row { Tag: DirNode }; };
         current.MouseDoubleClick += (_, _) => Enter();
@@ -137,23 +136,6 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             else return;
             e.Handled = true;
         };
-        // Aviso com detalhes ocupa o lugar do mapa: a lista nao pode ficar espremida.
-        return Notice?.Details is null ? Ui.Fill(where.Dock(Dock.Top), map.Dock(Dock.Top), current) : Ui.Fill(where.Dock(Dock.Top), current);
-    }
-
-    static readonly (string Color, string Ink)[] Shades = [("Ambar", "Tinta"), ("Musgo", "Texto"), ("Cobre", "Tinta"), ("Salvia", "Tinta"), ("Areia", "Tinta"), ("Capim", "Tinta")];
-
-    // As maiores pastas em blocos; clicar marca a linha da lista e entra na pasta.
-    Treemap Map(DirNode folder, long loose, ListBox rows)
-    {
-        var biggest = folder.Children.OrderByDescending(c => c.Bytes).ToList();
-        var tiles = biggest.Take(Shades.Length).Select((c, i) => new Tile("map." + i, c.Name, c.Bytes, Shades[i].Color, Shades[i].Ink, () =>
-        {
-            rows.SelectedItem = rows.Items.Cast<Row>().First(r => ReferenceEquals(r.Tag, c));
-            Enter();
-        })).ToList();
-        tiles.Add(new("map.rest", Loc.T("st.rest"), biggest.Skip(Shades.Length).Sum(c => c.Bytes), "Realce", "Texto"));
-        tiles.Add(new("map.loose", Loc.T("st.loose"), loose, "Borda", "Texto"));
-        return new Treemap(tiles, Loc.T("st.map", folder.Name), compact: true) { Height = 132, Margin = new(0, 0, 0, 8) };
+        return Ui.Fill(where.Dock(Dock.Top), current);
     }
 }
