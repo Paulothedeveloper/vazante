@@ -1,3 +1,4 @@
+using System.Windows.Automation;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -889,6 +890,19 @@ static class Program
     static async Task Chrome(string temp)
     {
         var shell = await Open(Fakes.Make(Path.Combine(temp, "chrome"), "normal"));
+        // O menu de idioma abre de verdade, embaixo do botao, com os cinco nomes.
+        await Click(shell, "lang");
+        await Idle();
+        var button = (Button)Find(shell, "lang");
+        var menu = button.ContextMenu!;
+        var items = menu.Items.Cast<MenuItem>().ToList();
+        Check("idioma: menu abre com 5 itens visiveis e nomeados", menu.IsOpen && items.Count == 5 && items.All(i => i.IsVisible && i.ActualHeight >= 32 && AutomationProperties.GetName(i).Length > 0), $"aberto {menu.IsOpen}, {string.Join(",", items.Select(i => i.ActualHeight))}");
+        var under = button.PointToScreen(new Point(0, button.ActualHeight));
+        var at = menu.PointToScreen(new Point(0, 0));
+        Check("idioma: menu logo abaixo do botao", Math.Abs(at.Y - under.Y) <= 12 && at.X <= under.X + button.ActualWidth && at.X + menu.ActualWidth >= under.X, $"botao {under}, menu {at}");
+        Measure.Png(menu, Path.Combine(shots, "menu-idioma.png"));
+        menu.IsOpen = false;
+        await Idle();
         var handle = new WindowInteropHelper(shell).Handle;
         await Click(shell, "win.max");
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
