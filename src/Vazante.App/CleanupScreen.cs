@@ -151,9 +151,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
     {
         if (Batch is not { } b) return;
         var (count, bytes) = (b.Count, b.Bytes);
-        if (!await Shell.Confirm(() => Loc.T("cl.delete.title"), () => Ui.Wrap(Loc.T("cl.delete.body", Loc.Number(count), Loc.Bytes(bytes)) + "
-
-" + BatchRows.Row(b).Title), "delete", danger: true)) return;
+        if (!await Shell.Confirm(() => Loc.T("cl.delete.title"), () => Ui.Wrap(Loc.T("cl.delete.body", Loc.Number(count), Loc.Bytes(bytes)) + "\n\n" + BatchRows.Row(b).Title), "delete", danger: true)) return;
         await Operate(count, (p, ct) => new Batches(Data.Env).DeleteAsync(b.Id, count, bytes, p, ct), Summary);
         await Refresh();
     }
