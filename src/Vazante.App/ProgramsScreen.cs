@@ -50,7 +50,9 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
         list = Ui.List(Loc.T("nav.programs"), programs.Select(p => new Row
         {
             Title = p.Name,
-            Detail = string.IsNullOrWhiteSpace(p.UninstallString) ? Loc.T("pg.none") : p.Publisher ?? "",
+            Detail = string.IsNullOrWhiteSpace(p.UninstallString)
+                ? string.Join(", ", new[] { p.Publisher, Loc.T("pg.none") }.Where(t => !string.IsNullOrWhiteSpace(t)))
+                : p.Publisher ?? "",
             Info = p.Version ?? "",
             Value = p.Bytes is { } b ? Loc.Bytes(b) : "",
             Tag = p,

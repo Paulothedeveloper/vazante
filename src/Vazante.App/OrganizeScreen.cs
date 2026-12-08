@@ -14,6 +14,8 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
     IReadOnlyList<PlannedMove> plan = [];
     IReadOnlyList<Batch> batches = [];
     bool history;
+    // (categoria, idioma) -> pasta que sera usada de verdade.
+    Dictionary<(string, string), string> into = [];
 
     public override void Shown()
     {
@@ -22,15 +24,24 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
 
     Task Refresh() => Load(async ct => await Task.Run(() =>
     {
+        var (all, reason, moves) = Read();
+        var names = new Dictionary<(string, string), string>();
+        foreach (var category in moves.Select(m => m.Category).Distinct())
+            foreach (var language in Loc.Languages) names[(category, language)] = Organizer.FolderName(folder!, category, language);
+        return (all, reason, moves, names);
+    }, ct), r => (batches, blocked, plan, into) = r);
+
+    (List<Batch>, string?, IReadOnlyList<PlannedMove>) Read()
+    {
         var all = Data.Batches().Where(b => b.Kind == BatchKind.Organize && (b.Count > 0 || b.State == BatchState.Suspect)).ToList();
-        if (folder is null) return (all, (string?)null, (IReadOnlyList<PlannedMove>)[]);
+        if (folder is null) return (all, null, []);
         try
         {
             var rules = Data.Rules();
             return Organizer.Blocked(Data.Env, rules, folder) is { } reason ? (all, reason, []) : (all, null, Organizer.Plan(Data.Env, rules, folder));
         }
         catch (InvalidOperationException e) { return (all, e.Message, []); }
-    }, ct), r => (batches, blocked, plan) = r);
+    }
 
     public Task Choose(string path)
     {
@@ -57,6 +68,8 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
     ];
 
     Button Picker(string? style = null) => Ui.Button("or.choose", Loc.T("or.choose"), () => { _ = Pick(); }, style);
+
+    protected override IEnumerable<UIElement> Escape() => [Picker()];
 
     protected override IEnumerable<UIElement> Toolbar()
     {
@@ -88,6 +101,7 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
             list = Ui.List(Loc.T("nav.organize"), batches.Select(BatchRows.Row).ToList(), BatchRows.Columns);
             var current = list;
             current.SelectionChanged += (_, _) => undo!.Offer(BatchRows.Actionable((current.SelectedItem as Row)?.Tag as Batch) && !Shell.Busy);
+            current.SelectedIndex = 0;
             return current;
         }
         if (folder is null) return Ui.Empty(Loc.T("or.empty"), Picker("Primario"));
@@ -95,18 +109,15 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
         if (plan.Count == 0) return Ui.Empty(Loc.T("or.nothing", folder), Picker("Primario"));
         var where = Ui.Line(folder, Ui.Small, "Texto2");
         where.Margin = new(0, 0, 0, 8);
-        // A pasta que sera usada de verdade (uma que ja exista, em outro idioma, e reaproveitada).
-        var into = plan.Select(m => m.Category).Distinct().ToDictionary(c => c, c => Organizer.FolderName(folder, c, Loc.Language));
         list = Ui.List(Loc.T("or.plan"), plan.Select(m => new Row
         {
             Title = Path.GetFileName(m.From),
-            Detail = into[m.Category],
+            Detail = into[(m.Category, Loc.Language)],
             Value = Loc.Bytes(m.Size),
         }).ToList(), new Cols("col.name", detail: ("col.folder", 192), value: ("col.size", 112)));
         return Ui.Fill(where.Dock(Dock.Top), list);
     }
 
-    // So a exibicao e traduzida: a subpasta criada no disco continua com o nome do motor.
     async Task Move()
     {
         var (path, moves) = (folder!, plan);

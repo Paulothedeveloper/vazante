@@ -790,6 +790,22 @@ static class Program
             Measured(shell, "parcial overview " + language);
             shell.Close();
 
+            // Releitura que falha: nenhuma acao pode sobrar sobre os dados de antes.
+            data = Fakes.Make(Path.Combine(temp, "releitura"), "normal");
+            shell = await Open(data);
+            foreach (var (area, action) in new[] { ("cleanup", "cl.move"), ("recycle", "rb.empty_all") })
+            {
+                await Go(shell, area);
+                Check("acao antes da falha " + area, Shell.Find((DependencyObject)shell.Content, action) is not null);
+                if (area == "cleanup") data.Caches = _ => throw new IOException("x");
+                else data.Recycled = _ => throw new IOException("x");
+                await Go(shell, "activity");
+                await Go(shell, area);
+                Check("sem acao antiga na tela de erro " + area, shell.Current.Error is not null && Shell.Find((DependencyObject)shell.Content, action) is null,
+                    $"erro={shell.Current.Error?.GetType().Name}");
+            }
+            shell.Close();
+
             data = Fakes.Make(Path.Combine(temp, "estados"), "normal");
             shell = await Open(data);
             await Resize(shell, 1024, 640);

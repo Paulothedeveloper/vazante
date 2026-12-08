@@ -20,7 +20,7 @@ Paleta Coolors "Olive Garden Feast"; exclusão definitiva em "Fiery Ocean". CMYK
 | Cobre | #BC6C25 | 188, 108, 37 | 28, 67%, 44% | 0, 43, 80, 26 | Jogos, contorno de falha | Olive Garden Feast |
 | Vermelho | #C1121F | 193, 18, 31 | 356, 83%, 41% | 0, 91, 84, 24 | só exclusão definitiva | Fiery Ocean |
 | Texto2 | #C9CFAE | 201, 207, 174 | 71, 26%, 75% | 3, 0, 16, 19 | texto secundário | derivada |
-| Realce | #3D4D22 | 61, 77, 34 | 82, 39%, 22% | 21, 0, 56, 70 | botão comum, hover, linha marcada, Demais | derivada |
+| Realce | #3D4D22 | 61, 77, 34 | 82, 39%, 22% | 21, 0, 56, 70 | botão comum, hover, linha marcada, Menores | derivada |
 | Borda | #4B5A2A | 75, 90, 42 | 79, 36%, 26% | 17, 0, 53, 65 | contorno de pílula e de botão desligado, Não lido | derivada |
 | Salvia | #A3AD70 | 163, 173, 112 | 70, 27%, 56% | 6, 0, 35, 32 | texto desligado, Outros | derivada |
 | Tinta | #14190C | 20, 25, 12 | 83, 35%, 7% | 20, 0, 52, 90 | texto sobre blocos claros | derivada |
@@ -44,7 +44,7 @@ Grade de 4; 16 a 24 entre grupos. Sem divisórias: separação por cor e respiro
 - Menu lateral com item ativo em bloco claro, em quatro grupos separados só por espaço: ver, liberar, recuperar, acompanhar.
 - Idioma: um controle só na barra de título (e na janela de instalação), com a lista no próprio idioma de cada um.
 - Mapa de blocos (`Treemap`): corte ao meio por bytes, área visível proporcional. O que não cabe com o próprio texto
-  vira o bloco "Demais" com a soma (dica lista os itens). Menos de um pixel não é desenhado. Livre é contorno tracejado.
+  vira o bloco "Menores" com a soma (dica lista os itens). Menos de um pixel não é desenhado. Livre é contorno tracejado.
 - Seletor de unidade: a mesma pílula na Visão geral e no Armazenamento.
 - Ordem da tela: unidade, abas, ações. Ação sobre seleção só aparece com algo marcado. "Esvaziar" é botão comum.
 - Listas são tabelas com cabeçalho de coluna, linhas de 40, zebra, calha de rolagem reservada. Sem barra por linha.

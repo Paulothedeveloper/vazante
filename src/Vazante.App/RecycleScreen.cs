@@ -26,12 +26,12 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
     protected override IEnumerable<UIElement> Toolbar()
     {
         if (items.Count == 0) yield break;
+        yield return Again();
+        yield return Ui.Button("rb.empty_all", Loc.T("rb.empty_all"), () => { _ = Act(items, restoring: false); }, enabled: !Shell.Busy);
         yield return restore = Ui.Button("rb.restore", Loc.T("rb.restore"), () => { _ = Act(Chosen, restoring: true); }, "Primario");
         yield return delete = Ui.Button("rb.delete", Loc.T("rb.delete"), () => { _ = Act(Chosen, restoring: false); }, "Perigo");
         restore.Offer(false);
         delete.Offer(false);
-        yield return Again();
-        yield return Ui.Button("rb.empty_all", Loc.T("rb.empty_all"), () => { _ = Act(items, restoring: false); }, enabled: !Shell.Busy);
     }
 
     List<RecycleItem> Chosen => list?.Selected<RecycleItem>().ToList() ?? [];

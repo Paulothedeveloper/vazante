@@ -1,7 +1,13 @@
 # Changelog
 
-## 1.2.0 (não publicada)
-- Mapa de blocos com área proporcional aos bytes; itens pequenos somados em "Demais".
+## 1.2.0 (2026-12-07)
+
+- Tela com erro de releitura não oferece mais ações sobre a lista antiga.
+- Quarentena e Histórico abrem com o primeiro item selecionado.
+- Armazenamento com duas linhas de controles; Lixeira não desloca botões ao marcar.
+- Programas mantém o fabricante quando não há desinstalador.
+- Bloco do mapa que junta os itens pequenos passa a se chamar Menores.
+- Mapa de blocos com área proporcional aos bytes; itens pequenos somados num bloco só.
 - Listas em tabela com cabeçalho; um só seletor de unidade; ações aparecem com a seleção.
 - Sem número gigante: o total fica junto de "Revisar limpeza". Textos explicativos cortados.
 - Menu em grupos e idioma num controle só. "Excluir" como único termo; erro próprio ao falhar a desinstalação.
