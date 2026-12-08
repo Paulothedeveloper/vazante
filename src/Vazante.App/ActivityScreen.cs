@@ -19,7 +19,7 @@ internal sealed class ActivityScreen(Shell shell) : Screen(shell)
 
     protected override UIElement Body()
     {
-        if (data is null || data.Count == 0) return Ui.Empty(Loc.T("ac.empty"), Ui.Button("ov.review", Loc.T("ov.review"), () => Shell.Go("cleanup"), "Primario"));
+        if (data is null || data.Count == 0) return Ui.Empty(Loc.T("ac.empty"), Ui.Button("ov.review", Loc.T("ov.review"), () => Shell.Go("cleanup"), "Primario"), Ui.Button("refresh", Loc.T("refresh"), () => { _ = Refresh(); }));
         const string uninstaller = "desinstalador: ";
         return Ui.List(Loc.T("nav.activity"), data.Select(r => new Row
         {

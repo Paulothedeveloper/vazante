@@ -22,10 +22,12 @@ static class Measure
         var before = Elements;
         var window = new Rect(root.RenderSize);
         // Com dialogo aberto, o que esta atras fica desligado e coberto: mede-se a camada de cima.
+        var primaries = 0;
         Walk(root);
         Overlaps(leaves, findings);
         // Zero elementos e tela vazia ou medidor cego, nunca aprovacao.
         if (Elements == before) findings.Add("nada medido");
+        if (primaries > 1) findings.Add($"{primaries} botoes primarios na mesma vista");
         return findings;
 
         void Walk(DependencyObject node)
@@ -53,6 +55,7 @@ static class Measure
             if (!interactive && !drawn && !text) return;
             Elements++;
             var name = Describe(e);
+            if (e is Button { IsEnabled: true } b && ReferenceEquals(b.Style, Application.Current.Resources["Primario"])) primaries++;
             if (e.ActualWidth < 1 || e.ActualHeight < 1)
             {
                 findings.Add("sumiu (tamanho zero): " + name);
