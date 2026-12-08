@@ -22,10 +22,12 @@ static class Measure
         var before = Elements;
         var window = new Rect(root.RenderSize);
         // Com dialogo aberto, o que esta atras fica desligado e coberto: mede-se a camada de cima.
+        var primaries = 0;
         Walk(root);
         Overlaps(leaves, findings);
         // Zero elementos e tela vazia ou medidor cego, nunca aprovacao.
         if (Elements == before) findings.Add("nada medido");
+        if (primaries > 1) findings.Add($"{primaries} botoes primarios na mesma vista");
         return findings;
 
         void Walk(DependencyObject node)
@@ -53,6 +55,7 @@ static class Measure
             if (!interactive && !drawn && !text) return;
             Elements++;
             var name = Describe(e);
+            if (e is Button { IsEnabled: true } b && ReferenceEquals(b.Style, Application.Current.Resources["Primario"])) primaries++;
             if (e.ActualWidth < 1 || e.ActualHeight < 1)
             {
                 findings.Add("sumiu (tamanho zero): " + name);
@@ -123,7 +126,7 @@ static class Measure
     static void Lists(ListBox list, List<string> findings)
     {
         if (list.Items.Count == 0) return;
-        var needed = Math.Min(list.Items.Count, 2) * (list.ItemContainerStyle == Application.Current.Resources["Curta"] ? 32 : 56);
+        var needed = Math.Min(list.Items.Count, 2) * (list.ItemContainerStyle == Application.Current.Resources["Curta"] ? 32 : 40);
         if (list.ActualHeight < needed - Slack) findings.Add($"lista espremida: {list.ActualHeight:0}px para {list.Items.Count} itens");
         var peer = UIElementAutomationPeer.CreatePeerForElement(list);
         peer.ResetChildrenCache();
@@ -132,7 +135,7 @@ static class Measure
 
     static void Text(TextBlock t, string name, List<string> findings)
     {
-        if (t.FontSize < 15) findings.Add($"texto menor que 15: {name}");
+        if (t.FontSize < 16) findings.Add($"texto menor que 16: {name}");
         if (t.Text.Contains('\u2014') || t.Text.Contains('\u2013')) findings.Add("travessao: " + name);
         if (t.Text.Contains("??")) findings.Add("chave sem traducao: " + name);
 

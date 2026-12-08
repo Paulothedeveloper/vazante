@@ -4,3 +4,8 @@ artifacts/
 *.log
 .vs/
 *.user
+.env
+.env.*
+*.key
+*.pem
+*.pfx

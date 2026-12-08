@@ -6,7 +6,7 @@ namespace Vazante.Core;
 /// <param name="Forbidden">AppData, sistema, dados do app.</param>
 public sealed record OrganizeRules(IReadOnlyList<string> Zones, IReadOnlyList<string> Forbidden);
 
-/// <param name="Category">Nome da subpasta de destino.</param>
+/// <param name="Category">Categoria; o nome da subpasta sai de Organizer.FolderName na hora de mover.</param>
 public sealed record PlannedMove(string From, string Category, long Size);
 
 public static class Organizer
@@ -21,6 +21,34 @@ public static class Organizer
         ("Instaladores", "exe msi msix appx iso"),
     }.SelectMany(c => c.Extensions.Split(' ').Select(e => (Ext: "." + e, c.Name)))
      .ToDictionary(x => x.Ext, x => x.Name, StringComparer.OrdinalIgnoreCase);
+
+    static readonly string[] Languages = ["pt-BR", "en", "es", "fr", "de"];
+
+    // Categoria do plano (o nome antigo, sem acento) -> nome da pasta em cada idioma, na ordem de Languages.
+    static readonly Dictionary<string, string[]> Folders = new()
+    {
+        ["Imagens"] = ["Imagens", "Images", "Imágenes", "Images", "Bilder"],
+        ["Videos"] = ["Vídeos", "Videos", "Vídeos", "Vidéos", "Videos"],
+        ["Audio"] = ["Áudio", "Audio", "Audio", "Audio", "Audio"],
+        ["Documentos"] = ["Documentos", "Documents", "Documentos", "Documents", "Dokumente"],
+        ["Compactados"] = ["Compactados", "Archives", "Comprimidos", "Archives", "Archive"],
+        ["Instaladores"] = ["Instaladores", "Installers", "Instaladores", "Programmes d’installation", "Installationsdateien"],
+    };
+
+    /// <summary>
+    /// A pasta da categoria que ja existir (a do idioma atual, depois pt-BR, en, es, fr, de e o nome antigo);
+    /// senao, o nome no idioma atual. Link, oculta ou de sistema nao conta como existente.
+    /// </summary>
+    public static string FolderName(string root, string category, string language)
+    {
+        if (!Folders.TryGetValue(category, out var names)) return category;
+        var current = names[Math.Max(0, Array.IndexOf(Languages, language))];
+        return names.Prepend(current).Append(category).FirstOrDefault(name =>
+        {
+            var path = Path.Combine(root, name);
+            return Directory.Exists(path) && (File.GetAttributes(path) & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint)) == 0;
+        }) ?? current;
+    }
 
     /// <summary>Motivo do bloqueio, ou null se a pasta pode ser organizada.</summary>
     public static string? Blocked(Env env, OrganizeRules rules, string folder, bool mustExist = true)

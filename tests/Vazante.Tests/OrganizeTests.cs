@@ -34,6 +34,42 @@ static class OrganizeTests
             Assert.Equal(BatchState.Undone, batches.Load(result.BatchId).State);
         });
 
+        test("F10: reusa a pasta da categoria (outro idioma ou nome antigo) e o desfazer nao a apaga", s =>
+        {
+            var folder = s.Dir("entrada");
+            s.Dir(@"entrada\Bilder");
+            s.Dir(@"entrada\videos");
+            s.Dir(@"entrada\Documents");
+            string[] files = [s.File(@"entrada\a.jpg"), s.File(@"entrada\b.mp4"), s.File(@"entrada\c.pdf"), s.File(@"entrada\d.mp3")];
+            var result = Run(s, folder);
+            Assert.Equal(4, result.Done);
+            string In(string dir) => Path.Combine(folder, dir);
+            Assert.True(File.Exists(In(@"Bilder\a.jpg")) && File.Exists(In(@"videos\b.mp4")) && File.Exists(In(@"Documents\c.pdf")) && File.Exists(In(@"Áudio\d.mp3")));
+            Assert.True(!Directory.Exists(In("Imagens")) && !Directory.Exists(In("Vídeos")) && !Directory.Exists(In("Documentos")));
+
+            Assert.Equal(4, new Batches(s.Env).UndoAsync(result.BatchId).Result.Done);
+            Assert.True(files.All(File.Exists));
+            Assert.True(Directory.Exists(In("Bilder")) && Directory.Exists(In("videos")) && Directory.Exists(In("Documents")));
+            Assert.True(!Directory.Exists(In("Áudio")));
+        });
+
+        test("F10: cria com o nome do idioma atual; entre duas existentes vence a do idioma", s =>
+        {
+            string Where(string language, params string[] existing)
+            {
+                var folder = s.Dir("f10-" + language + existing.Length);
+                foreach (var name in existing) s.Dir(Path.Combine(folder, name));
+                File.WriteAllText(Path.Combine(folder, "a.jpg"), "x");
+                var plan = Organizer.Plan(s.Env, Open, folder);
+                Assert.Equal(1, new Batches(s.Env).OrganizeAsync(folder, plan, Open, language: language).Result.Done);
+                return Path.GetFileName(Directory.GetFiles(folder, "a.jpg", SearchOption.AllDirectories).Single()[..^6]);
+            }
+            Assert.Equal("Imágenes", Where("es"));
+            Assert.Equal("Bilder", Where("de"));
+            Assert.Equal("Images", Where("en", "Imagens", "Images"));
+            Assert.Equal("Imagens", Where("de", "Images", "Imagens"));
+        });
+
         test("C4: nome final (2) decidido antes de gravar a intencao", s =>
         {
             var folder = s.Dir("entrada");
