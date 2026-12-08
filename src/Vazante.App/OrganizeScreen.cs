@@ -121,7 +121,7 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
         var (path, moves) = (folder!, plan);
         var bytes = moves.Sum(m => m.Size);
         if (!await Shell.Confirm(() => Loc.T("or.confirm.title"), () => Ui.Wrap(Loc.T("or.confirm.body", Loc.Number(moves.Count), Loc.Bytes(bytes), path)), "or.confirm.go")) return;
-        await Operate(moves.Count, (p, ct) => new Batches(Data.Env).OrganizeAsync(path, moves, Data.Rules(), p, ct), Summary);
+        await Operate(moves.Count, (p, ct) => new Batches(Data.Env).OrganizeAsync(path, moves, Data.Rules(), p, ct, Loc.Language), Summary);
         await Refresh();
     }
 
