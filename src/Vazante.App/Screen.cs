@@ -39,6 +39,8 @@ internal abstract partial class Screen(Shell shell)
     protected virtual IEnumerable<UIElement> Chooser() => [];
     protected virtual IEnumerable<UIElement> Tabs() => [];
     protected virtual IEnumerable<UIElement> Toolbar() => [];
+    /// <summary>Saida de uma tela com erro: as acoes normais agiriam sobre dados de antes da falha.</summary>
+    protected virtual IEnumerable<UIElement> Escape() => [];
     protected abstract UIElement Body();
     /// <summary>Painel a direita, na altura toda da tela.</summary>
     protected virtual UIElement? Aside() => null;
@@ -89,7 +91,7 @@ internal abstract partial class Screen(Shell shell)
         if (!busy && Shell.Hint(Id) is { } hint) panel.Children.Add(hint.Dock(Dock.Top));
 
         if (!busy)
-            foreach (var group in new[] { Chooser(), Tabs(), Toolbar() })
+            foreach (var group in new[] { Chooser(), Tabs(), Error is null ? Toolbar() : Escape() })
             {
                 var row = new WrapPanel { MinHeight = 48 };
                 foreach (var item in group) row.Children.Add(item);

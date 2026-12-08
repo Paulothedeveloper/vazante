@@ -123,6 +123,8 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             body = list ?? Ui.Empty(Loc.T("cl.noquarantine"), Ui.Button("cl.see", Loc.T("cl.see"), () => Switch(false), "Primario"));
         }
         if (list is not null) list.SelectionChanged += (_, _) => Update();
+        // Quarentena abre com o primeiro lote marcado: as acoes aparecem sem texto explicando.
+        if (quarantine && list is not null) list.SelectedIndex = 0;
         Update();
         return body;
     }

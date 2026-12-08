@@ -59,7 +59,18 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     ListBox? list;
     Button? enter, up;
 
-    protected override IEnumerable<UIElement> Chooser() => (roots ?? []).Select(root =>
+    // De onde: unidades e pasta na mesma linha.
+    protected override IEnumerable<UIElement> Chooser()
+    {
+        foreach (var item in Drives()) yield return item;
+        if (Listing) yield return Folder();
+    }
+
+    bool Listing => result is not null && node is not null && result.Root.Files > 0;
+
+    protected override IEnumerable<UIElement> Escape() => Listing ? [] : [Folder()];
+
+    IEnumerable<UIElement> Drives() => (roots ?? []).Select(root =>
     {
         var disk = disks.FirstOrDefault(d => d.Root == root);
         var shown = result is not null && PathUtil.Normalize(result.Root.Path).Equals(PathUtil.Normalize(root), StringComparison.OrdinalIgnoreCase);
@@ -67,26 +78,27 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             () => Shell.Dispatcher.BeginInvoke(() => { _ = Scan(root); }));
     });
 
-    protected override IEnumerable<UIElement> Tabs() => result is null ? [] :
-    [
-        Ui.Tab("st.tree", Loc.T("st.tree"), "st", !largest, () => Switch(false)),
-        Ui.Tab("st.largest", Loc.T("st.largest"), "st", largest, () => Switch(true)),
-    ];
-
-    Button Folder(string? style = null) => Ui.Button("st.folder", Loc.T("st.folder"), () => { _ = Pick(); }, style);
-
-    protected override IEnumerable<UIElement> Toolbar()
+    // O que ver e o que fazer numa linha so: botoes escondidos nao deixam faixa vazia.
+    protected override IEnumerable<UIElement> Tabs()
     {
-        // Sem nada para mostrar, a acao fica no proprio estado vazio.
-        if (result is null || node is null || result.Root.Files == 0) yield break;
-        yield return Folder();
-        yield return Ui.Button("refresh", Loc.T("refresh"), () => { _ = Scan(result.Root.Path); });
+        if (result is null) yield break;
+        yield return Ui.Tab("st.tree", Loc.T("st.tree"), "st", !largest, () => Switch(false));
+        yield return Ui.Tab("st.largest", Loc.T("st.largest"), "st", largest, () => Switch(true));
+        if (!Listing || Error is not null) yield break;
+        var again = Ui.Button("refresh", Loc.T("refresh"), () => { _ = Scan(result.Root.Path); });
+        again.Margin = new(16, 0, 8, 0);
+        again.VerticalAlignment = VerticalAlignment.Top;
+        yield return again;
         if (largest) yield break;
         yield return up = Ui.Button("st.up", Loc.T("st.up"), () => { node = parents.Pop(); Render(); });
+        up.VerticalAlignment = VerticalAlignment.Top;
         up.Offer(parents.Count > 0);
         yield return enter = Ui.Button("st.enter", Loc.T("st.enter"), Enter);
+        enter.VerticalAlignment = VerticalAlignment.Top;
         enter.Offer(false);
     }
+
+    Button Folder(string? style = null) => Ui.Button("st.folder", Loc.T("st.folder"), () => { _ = Pick(); }, style);
 
     static string Short(string root) => root.Length <= 3 ? root : Path.GetFileName(PathUtil.Normalize(root));
 
