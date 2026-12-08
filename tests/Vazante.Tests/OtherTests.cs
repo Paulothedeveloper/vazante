@@ -237,6 +237,29 @@ static class OtherTests
             Assert.Equal(0, scan.Unreadable);
         });
 
+        test("outros por tipo: soma exata, sem extensao a parte, teto e demais tipos", s =>
+        {
+            void Put(string path, int bytes) => s.File(@"disco\" + path, new string('x', bytes));
+            for (var i = 1; i <= 45; i++) Put($@"tipos\a.t{i:00}", 100 + i);
+            Put(@"semext\pequeno", 1);
+            Put(@"semext\LEIAME", 2);
+            Put(@"tipos\maior.T45", 500);
+            Put(@"Users\u\filme.mp4", 9000);
+            Put(@"Program Files\App\dentro.dll", 7000);
+            var scan = SystemInfo.ScanAsync(Path.Combine(s.Vol, "disco"), depth: 1).Result;
+            var rows = scan.Others;
+            Assert.Equal(scan.Categories[(int)Category.Other], rows.Sum(r => r.Bytes));
+            Assert.Equal(48L, rows.Sum(r => r.Files));
+            Assert.Equal(SystemInfo.OtherTypes + 2, rows.Count);
+            Assert.Equal<string?>(".t45", rows[0].Extension);
+            Assert.Equal(645L, rows[0].Bytes);
+            Assert.True(rows[0].Largest.EndsWith("maior.T45"));
+            var none = rows.Single(r => r.Extension == "");
+            Assert.True(none.Bytes == 3 && none.Files == 2 && none.Largest.EndsWith("LEIAME"));
+            var rest = rows[^1];
+            Assert.True(rest.Extension is null && rest.Files == 5 && rest.Largest.EndsWith("a.t05"));
+        });
+
         test("varredura: pasta sem permissao e contada como nao lida", s =>
         {
             s.File(@"d\visivel\a.txt", "12345");
