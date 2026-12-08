@@ -83,6 +83,7 @@ static class Program
         SandboxGuard(temp);
         Loc.Set("pt-BR");
         await MeasurerSelfTest();
+        MapAreas();
         await Layout(temp);
         await States(temp);
         await Chrome(temp);
@@ -310,6 +311,36 @@ static class Program
         window.Close();
         foreach (var kind in new[] { "truncado sem dica", "alvo menor que 32", "sem nome de automacao", "fora da janela", "sobreposto", "texto menor que 15", "travessao", "contraste" })
             Check("medidor reprova: " + kind, found.Contains(kind), found);
+    }
+
+    /// <summary>A area do bloco e o tamanho: menos bytes nunca pode aparecer maior que mais bytes.</summary>
+    static void MapAreas()
+    {
+        const double GB = 1L << 30;
+        (string Name, double[] Gigas)[] cases =
+        [
+            ("caso do critico", [34.6, 1.7, 212, 57, 22, 9, 6]),
+            ("disco comum", [242, 212, 212, 64, 60, 57, 38, 31, 22, 9, 6]),
+            ("um gigante e miudos", [900, 0.4, 0.3, 0.2, 0.1, 0.1]),
+            ("quase iguais", [31.2, 31, 30.8, 30.6, 1.2, 1.1]),
+        ];
+        foreach (var (name, gigas) in cases)
+            foreach (var size in new[] { new Size(470, 380), new Size(720, 440), new Size(1100, 700) })
+            {
+                var map = new Treemap(gigas.Select((g, i) => new Tile("t" + i, "Categoria " + i, (long)(g * GB), "Musgo", "Texto")), name);
+                map.Measure(size);
+                map.Arrange(new Rect(size));
+                var blocks = map.Children.Cast<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible)
+                    .Select(c => (Bytes: (long)c.Tag, Area: c.RenderSize.Width * c.RenderSize.Height)).ToList();
+                var label = $"mapa {name} {size.Width}x{size.Height}";
+                var wrong = blocks.SelectMany(a => blocks.Where(b => a.Bytes < b.Bytes && a.Area > b.Area * 1.01)
+                    .Select(b => $"{a.Bytes / GB:0.0} GB com {a.Area:0} px2 > {b.Bytes / GB:0.0} GB com {b.Area:0} px2")).ToList();
+                Check(label + ": menor em bytes nunca maior em area", wrong.Count == 0, string.Join(" | ", wrong.Take(3)));
+                var perByte = blocks.Where(b => b.Area > 4000).Select(b => b.Area / b.Bytes).ToList();
+                Check(label + ": area proporcional", perByte.Count > 0 && perByte.Max() <= perByte.Min() * 1.05, $"{perByte.Max() / perByte.Min():0.00}x");
+                // So pode faltar o que daria menos de um pixel.
+                Check(label + ": agrupar nao perde bytes", blocks.Sum(b => b.Bytes) >= gigas.Sum(g => (long)(g * GB)) * 0.998);
+            }
     }
 
     static readonly (int W, int H)[] Sizes = [(1024, 640), (1280, 800), (1600, 1000)];
