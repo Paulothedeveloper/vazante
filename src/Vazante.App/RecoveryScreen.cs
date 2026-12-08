@@ -58,7 +58,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
         if (found is null)
             return volumesRead && volumes.Count == 0
                 ? Ui.Empty(Loc.T("rc.nontfs"), Ui.Button("refresh", Loc.T("refresh"), () => { _ = ReadVolumes(); }, "Primario"))
-                : Ui.Empty(Loc.T("rc.choose"), Volumes("Primario"));
+                : Ui.Empty(Loc.T("rc.choose"), Volumes(volumes.Count == 1 ? "Primario" : null)); // entre unidades iguais, nenhuma e a principal
         if (found.Count == 0) return Ui.Empty(Loc.T("rc.none"));
         list = Ui.List(Loc.T("nav.recovery"), found.Select(f => new Row
         {

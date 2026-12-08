@@ -263,7 +263,6 @@ internal static class Strings
         ["col.date"] = ["Data", "Date", "Fecha", "Date", "Datum"],
         ["col.modified"] = ["Alterado", "Modified", "Modificado", "Modifié", "Geändert"],
         ["col.deleted"] = ["Excluído", "Deleted", "Eliminado", "Supprimé", "Gelöscht"],
-        ["col.type"] = ["Tipo", "Type", "Tipo", "Type", "Typ"],
         ["col.publisher"] = ["Fabricante", "Publisher", "Fabricante", "Éditeur", "Hersteller"],
         ["col.version"] = ["Versão", "Version", "Versión", "Version", "Version"],
         ["col.process"] = ["Processo", "Process", "Proceso", "Processus", "Prozess"],

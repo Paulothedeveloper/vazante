@@ -39,7 +39,7 @@ public static class Organizer
     /// A pasta da categoria que ja existir (a do idioma atual, depois pt-BR, en, es, fr, de e o nome antigo);
     /// senao, o nome no idioma atual. Link, oculta ou de sistema nao conta como existente.
     /// </summary>
-    internal static string FolderName(string root, string category, string language)
+    public static string FolderName(string root, string category, string language)
     {
         if (!Folders.TryGetValue(category, out var names)) return category;
         var current = names[Math.Max(0, Array.IndexOf(Languages, language))];

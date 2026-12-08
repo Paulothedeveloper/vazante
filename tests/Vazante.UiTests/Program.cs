@@ -312,12 +312,14 @@ static class Program
         Put(new TextBlock { Text = "um por cima", Foreground = Brushes.White, FontSize = 15 }, 0, 120);
         Put(new TextBlock { Text = "do outro", Foreground = Brushes.DimGray }, 4, 120);
         Put(new TextBlock { Text = "um \u2014 dois", Foreground = Brushes.White, FontSize = 17 }, 0, 150);
+        foreach (var x in new[] { 100, 200 })
+            Put(new Button { Content = "x", Width = 40, Height = 40, Style = (Style)Application.Current.Resources["Primario"] }, x, 40);
         var window = new Window { Content = canvas, SizeToContent = SizeToContent.WidthAndHeight };
         window.Show();
         await Idle();
         var found = string.Join("\n", Measure.Check(canvas));
         window.Close();
-        foreach (var kind in new[] { "truncado sem dica", "alvo menor que 32", "sem nome de automacao", "fora da janela", "sobreposto", "texto menor que 16", "travessao", "contraste" })
+        foreach (var kind in new[] { "truncado sem dica", "alvo menor que 32", "sem nome de automacao", "fora da janela", "sobreposto", "texto menor que 16", "travessao", "contraste", "botoes primarios" })
             Check("medidor reprova: " + kind, found.Contains(kind), found);
     }
 

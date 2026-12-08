@@ -17,7 +17,10 @@ internal sealed class Row
     public string Value { get; init; } = "";
     public object? Tag { get; init; }
     /// <summary>Nome de automacao do item.</summary>
-    public override string ToString() => string.Join(", ", new[] { Title, Detail, Info, Extra, Value }.Where(s => s.Length > 0));
+    public override string ToString() => string.Join(", ", new[] { Title, Named(0, Detail), Named(1, Info), Named(2, Extra), Named(3, Value) }.Where(s => s.Length > 0));
+    /// <summary>Cabecalhos da tabela: o leitor de tela nao ouve numero solto.</summary>
+    internal string[]? Heads { get; set; }
+    string Named(int column, string value) => value.Length == 0 || Heads is null || Heads[column].Length == 0 ? value : Heads[column] + " " + value;
 }
 
 /// <summary>Colunas de uma tabela: chave do cabecalho e largura (0 = divide a sobra). Sem chave, a coluna nao existe.</summary>
@@ -103,6 +106,8 @@ internal static class Ui
 
     public static ListBox List(string name, IReadOnlyList<Row> rows, Cols columns)
     {
+        string[] heads = [columns.DetailHead, columns.InfoHead, columns.ExtraHead, columns.ValueHead];
+        foreach (var row in rows) row.Heads = heads;
         var list = new ListBox { ItemsSource = rows.ToList(), SelectionMode = columns.Checks ? SelectionMode.Multiple : SelectionMode.Single, Tag = columns };
         if (columns.Checks) list.ItemContainerStyle = Style("Marcavel");
         AutomationProperties.SetAutomationId(list, "list");

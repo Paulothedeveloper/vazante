@@ -95,27 +95,18 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
         if (plan.Count == 0) return Ui.Empty(Loc.T("or.nothing", folder), Picker("Primario"));
         var where = Ui.Line(folder, Ui.Small, "Texto2");
         where.Margin = new(0, 0, 0, 8);
+        // A pasta que sera usada de verdade (uma que ja exista, em outro idioma, e reaproveitada).
+        var into = plan.Select(m => m.Category).Distinct().ToDictionary(c => c, c => Organizer.FolderName(folder, c, Loc.Language));
         list = Ui.List(Loc.T("or.plan"), plan.Select(m => new Row
         {
             Title = Path.GetFileName(m.From),
-            Detail = Kind(m.Category),
+            Detail = into[m.Category],
             Value = Loc.Bytes(m.Size),
-        }).ToList(), new Cols("col.name", detail: ("col.type", 192), value: ("col.size", 112)));
+        }).ToList(), new Cols("col.name", detail: ("col.folder", 192), value: ("col.size", 112)));
         return Ui.Fill(where.Dock(Dock.Top), list);
     }
 
     // So a exibicao e traduzida: a subpasta criada no disco continua com o nome do motor.
-    static string Kind(string folder) => folder switch
-    {
-        "Imagens" => Loc.T("kind.images"),
-        "Videos" => Loc.T("kind.videos"),
-        "Audio" => Loc.T("kind.audio"),
-        "Documentos" => Loc.T("kind.documents"),
-        "Compactados" => Loc.T("kind.archives"),
-        "Instaladores" => Loc.T("kind.installers"),
-        _ => folder,
-    };
-
     async Task Move()
     {
         var (path, moves) = (folder!, plan);
