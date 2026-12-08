@@ -1,3 +1,4 @@
+using System.Windows.Automation;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -83,6 +84,7 @@ static class Program
         SandboxGuard(temp);
         Loc.Set("pt-BR");
         await MeasurerSelfTest();
+        MapAreas();
         await Layout(temp);
         await States(temp);
         await Chrome(temp);
@@ -141,7 +143,7 @@ static class Program
         foreach (var type in new[] { typeof(ToolTip), typeof(ContextMenu) })
         {
             var size = ((Style)Application.Current.Resources[type]).Setters.OfType<Setter>().FirstOrDefault(s => s.Property.Name == "FontSize")?.Value;
-            Check("fonte minima 15 em " + type.Name, size is double d && d >= 15, size?.ToString() ?? "sem FontSize");
+            Check("fonte minima 16 em " + type.Name, size is double d && d >= 16, size?.ToString() ?? "sem FontSize");
         }
         var broken = Strings.All.Where(p => p.Value.Length != Loc.Languages.Length || p.Value.Any(string.IsNullOrWhiteSpace)).Select(p => p.Key).ToList();
         Check($"idiomas: {Strings.All.Count} chaves em {Loc.Languages.Length} idiomas", broken.Count == 0, "faltando em: " + string.Join(", ", broken));
@@ -286,6 +288,14 @@ static class Program
         await Idle();
     }
 
+    static async Task Language(Shell shell, string language)
+    {
+        var menu = ((Button)Find(shell, "lang")).ContextMenu!;
+        menu.Items.Cast<MenuItem>().Single(i => (string)i.Tag == language).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Idle();
+        await Idle();
+    }
+
     static ListBox MainList(Shell shell) => (ListBox)Find(shell, "list");
 
     static async Task MeasurerSelfTest()
@@ -300,16 +310,48 @@ static class Program
         Put(new TextBlock { Text = "texto muito comprido sem dica nenhuma aqui", Width = 60, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brushes.White }, 0, 0);
         Put(new Button { Width = 20, Height = 20, MinWidth = 0, MinHeight = 0 }, 0, 40);
         Put(new TextBlock { Text = "fora da janela", Foreground = Brushes.White }, 280, 80);
-        Put(new TextBlock { Text = "um por cima", Foreground = Brushes.White, FontSize = 14 }, 0, 120);
+        Put(new TextBlock { Text = "um por cima", Foreground = Brushes.White, FontSize = 15 }, 0, 120);
         Put(new TextBlock { Text = "do outro", Foreground = Brushes.DimGray }, 4, 120);
         Put(new TextBlock { Text = "um \u2014 dois", Foreground = Brushes.White, FontSize = 17 }, 0, 150);
+        foreach (var x in new[] { 100, 200 })
+            Put(new Button { Content = "x", Width = 40, Height = 40, Style = (Style)Application.Current.Resources["Primario"] }, x, 40);
         var window = new Window { Content = canvas, SizeToContent = SizeToContent.WidthAndHeight };
         window.Show();
         await Idle();
         var found = string.Join("\n", Measure.Check(canvas));
         window.Close();
-        foreach (var kind in new[] { "truncado sem dica", "alvo menor que 32", "sem nome de automacao", "fora da janela", "sobreposto", "texto menor que 15", "travessao", "contraste" })
+        foreach (var kind in new[] { "truncado sem dica", "alvo menor que 32", "sem nome de automacao", "fora da janela", "sobreposto", "texto menor que 16", "travessao", "contraste", "botoes primarios" })
             Check("medidor reprova: " + kind, found.Contains(kind), found);
+    }
+
+    /// <summary>A area do bloco e o tamanho: menos bytes nunca pode aparecer maior que mais bytes.</summary>
+    static void MapAreas()
+    {
+        const double GB = 1L << 30;
+        (string Name, double[] Gigas)[] cases =
+        [
+            ("caso do critico", [34.6, 1.7, 212, 57, 22, 9, 6]),
+            ("disco comum", [242, 212, 212, 64, 60, 57, 38, 31, 22, 9, 6]),
+            ("um gigante e miudos", [900, 0.4, 0.3, 0.2, 0.1, 0.1]),
+            ("quase iguais", [31.2, 31, 30.8, 30.6, 1.2, 1.1]),
+        ];
+        foreach (var (name, gigas) in cases)
+            foreach (var size in new[] { new Size(470, 380), new Size(720, 440), new Size(1100, 700) })
+            {
+                var map = new Treemap(gigas.Select((g, i) => new Tile("t" + i, "Categoria " + i, (long)(g * GB), "Musgo", "Texto")), name);
+                map.Measure(size);
+                map.Arrange(new Rect(size));
+                var blocks = map.Children.Cast<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible)
+                    .Select(c => (Bytes: (long)c.Tag, Area: c.RenderSize.Width * c.RenderSize.Height)).ToList();
+                var label = $"mapa {name} {size.Width}x{size.Height}";
+                var wrong = blocks.SelectMany(a => blocks.Where(b => a.Bytes < b.Bytes && a.Area > b.Area * 1.01)
+                    .Select(b => $"{a.Bytes / GB:0.0} GB com {a.Area:0} px2 > {b.Bytes / GB:0.0} GB com {b.Area:0} px2")).ToList();
+                Check(label + ": menor em bytes nunca maior em area", wrong.Count == 0, string.Join(" | ", wrong.Take(3)));
+                var perByte = blocks.Where(b => b.Area > 4000).Select(b => b.Area / b.Bytes).ToList();
+                Check(label + ": area proporcional", perByte.Count > 0 && perByte.Max() <= perByte.Min() * 1.05, $"{perByte.Max() / perByte.Min():0.00}x");
+                // So pode faltar o que daria menos de um pixel.
+                Check(label + ": agrupar nao perde bytes", blocks.Sum(b => b.Bytes) >= gigas.Sum(g => (long)(g * GB)) * 0.998);
+            }
     }
 
     static readonly (int W, int H)[] Sizes = [(1024, 640), (1280, 800), (1600, 1000)];
@@ -618,14 +660,15 @@ static class Program
             var huge = size == "huge";
             var names = huge
                 ? Enumerable.Range(0, 60).Select(i => $"pasta {i} " + new string('n', 150)).ToArray()
-                : ["Videos", "Fotos", "Projetos", "Instaladores", "Musicas", "Documentos"];
+                : ["Vídeos", "Fotos de família", "Projetos", "Instaladores", "Músicas", "Documentos"];
             for (var i = 0; i < names.Length; i++)
                 for (var j = 0; j < (huge ? 10 : 3); j++)
                 {
                     var folder = Path.Combine(root, names[i], "sub" + j % 2);
                     Directory.CreateDirectory(folder);
-                    using var file = File.Create(Path.Combine(folder, huge ? $"arquivo {j} " + new string('a', 180) + ".bin" : $"arquivo-{i}-{j}.bin"));
-                    file.SetLength((names.Length - i) * (j + 1) * 400_000L / (huge ? 10 : 1));
+                    string[] files = ["casamento.mov", "viagem a Paraty.mp4", "backup.zip", "relatório final.pdf", "ensaio.wav", "maquete.psd"];
+                    using var file = File.Create(Path.Combine(folder, huge ? $"arquivo {j} " + new string('a', 180) + ".bin" : $"{i + 1}-{j + 1} {files[(i + j) % files.Length]}"));
+                    file.SetLength((names.Length - i) * (j + 1) * 400_000L / (huge ? 10 : 1) + (huge ? 0 : i * 137_111L + j * 52_363L));
                 }
         }
         await ((StorageScreen)shell.Current).Scan(root);
@@ -639,8 +682,13 @@ static class Program
         {
             Directory.CreateDirectory(folder);
             string[] extensions = ["jpg", "mp4", "pdf", "zip", "mp3", "exe"];
+            string[] names = ["foto da formatura", "gravação da aula", "contrato assinado", "fotos antigas", "podcast 12", "programa novo",
+                "print do erro", "ensaio da banda", "nota fiscal", "projeto 2025", "áudio do cliente", "driver da impressora"];
             for (var i = 0; i < (size == "huge" ? 1500 : 12); i++)
-                File.WriteAllText(Path.Combine(folder, (size == "huge" ? $"{i} " + new string('b', 160) : $"item-{i:00}") + "." + extensions[i % extensions.Length]), "x");
+            {
+                using var file = File.Create(Path.Combine(folder, (size == "huge" ? $"{i} " + new string('b', 160) : names[i]) + "." + extensions[i % extensions.Length]));
+                file.SetLength(size == "huge" ? 1 : (i * 7919 % 23 + 1) * 131_071L);
+            }
         }
         await ((OrganizeScreen)shell.Current).Choose(folder);
         await Settle(shell);
@@ -740,6 +788,22 @@ static class Program
             await Go(shell, "overview");
             Check("visao geral parcial quando uma fonte falha", shell.Current.Error is null && shell.Current.Notice is { Failed: true });
             Measured(shell, "parcial overview " + language);
+            shell.Close();
+
+            // Releitura que falha: nenhuma acao pode sobrar sobre os dados de antes.
+            data = Fakes.Make(Path.Combine(temp, "releitura"), "normal");
+            shell = await Open(data);
+            foreach (var (area, action) in new[] { ("cleanup", "cl.move"), ("recycle", "rb.empty_all") })
+            {
+                await Go(shell, area);
+                Check("acao antes da falha " + area, Shell.Find((DependencyObject)shell.Content, action) is not null);
+                if (area == "cleanup") data.Caches = _ => throw new IOException("x");
+                else data.Recycled = _ => throw new IOException("x");
+                await Go(shell, "activity");
+                await Go(shell, area);
+                Check("sem acao antiga na tela de erro " + area, shell.Current.Error is not null && Shell.Find((DependencyObject)shell.Content, action) is null,
+                    $"erro={shell.Current.Error?.GetType().Name}");
+            }
             shell.Close();
 
             data = Fakes.Make(Path.Combine(temp, "estados"), "normal");
@@ -842,6 +906,19 @@ static class Program
     static async Task Chrome(string temp)
     {
         var shell = await Open(Fakes.Make(Path.Combine(temp, "chrome"), "normal"));
+        // O menu de idioma abre de verdade, embaixo do botao, com os cinco nomes.
+        await Click(shell, "lang");
+        await Idle();
+        var button = (Button)Find(shell, "lang");
+        var menu = button.ContextMenu!;
+        var items = menu.Items.Cast<MenuItem>().ToList();
+        Check("idioma: menu abre com 5 itens visiveis e nomeados", menu.IsOpen && items.Count == 5 && items.All(i => i.IsVisible && i.ActualHeight >= 32 && AutomationProperties.GetName(i).Length > 0), $"aberto {menu.IsOpen}, {string.Join(",", items.Select(i => i.ActualHeight))}");
+        var under = button.PointToScreen(new Point(0, button.ActualHeight));
+        var at = menu.PointToScreen(new Point(0, 0));
+        Check("idioma: menu logo abaixo do botao", Math.Abs(at.Y - under.Y) <= 12 && at.X <= under.X + button.ActualWidth && at.X + menu.ActualWidth >= under.X, $"botao {under}, menu {at}");
+        Measure.Png(menu, Path.Combine(shots, "menu-idioma.png"));
+        menu.IsOpen = false;
+        await Idle();
         var handle = new WindowInteropHelper(shell).Handle;
         await Click(shell, "win.max");
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
@@ -882,14 +959,14 @@ static class Program
         var titles = new List<string>();
         foreach (var language in Loc.Languages)
         {
-            await Click(shell, "lang." + language);
+            await Language(shell, language);
             await Idle();
             shell.UpdateLayout();
             titles.Add((string)((RadioButton)Find(shell, "nav.cleanup")).Content);
         }
         Check("troca de idioma ao vivo", titles.SequenceEqual(Strings.All["nav.cleanup"]), string.Join(" / ", titles));
         Check("idioma lembrado", Settings.LoadLanguage(shell.Data.Env) == "de", Settings.LoadLanguage(shell.Data.Env));
-        await Click(shell, "lang.pt-BR");
+        await Language(shell, "pt-BR");
         shell.Close();
     }
 
@@ -978,13 +1055,13 @@ static class Program
         shell.Current.Render();
         await Idle();
         await Click(shell, "dismiss");
-        await Click(shell, "lang.en");
+        await Language(shell, "en");
         await Idle();
         await Click(shell, "cl.quarantine");
         await Click(shell, "cl.caches");
         await Go(shell, "overview");
         await Go(shell, "cleanup");
-        await Click(shell, "lang.pt-BR");
+        await Language(shell, "pt-BR");
         await Idle();
         Check("limpeza: cache desmarcado continua desmarcado", MainList(shell).SelectedItems.Count == 1 && Marked() == kept, $"{kept} -> {Marked()}");
         Directory.Delete(Path.Combine(sandbox, "caches", "outro"), true);

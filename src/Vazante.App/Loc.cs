@@ -55,7 +55,7 @@ internal static class Loc
         string[] units = ["B", "KB", "MB", "GB", "TB"];
         double v = bytes;
         var u = 0;
-        while (v >= 1024 && u < units.Length - 1) { v /= 1024; u++; }
+        while (v >= 1023.95 && u < units.Length - 1) { v /= 1024; u++; } // 1023,95 ja arredondaria para "1.024,0"
         return v.ToString(u == 0 ? "N0" : "N1", Culture) + " " + units[u]; // espaco fixo: numero e unidade nao se separam na quebra
     }
 

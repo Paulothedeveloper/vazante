@@ -42,15 +42,15 @@ internal sealed class SetupWindow : Window
         Title = "Vazante";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
-        Width = 560;
-        Height = 420;
+        Width = 480;
+        SizeToContent = SizeToContent.Height; // sem metade vazia
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ui.Brush("Fundo");
         FontFamily = (FontFamily)Application.Current.Resources["Fonte"];
         FontSize = Ui.Body;
         UseLayoutRounding = true;
         if (Application.GetResourceStream(new Uri("pack://application:,,,/Vazante;component/vazante.ico")) is { } icon) Icon = System.Windows.Media.Imaging.BitmapFrame.Create(icon.Stream);
-        Content = new Border { BorderBrush = Ui.Brush("Musgo"), BorderThickness = new(2), Padding = new(32), Child = host };
+        Content = new Border { BorderBrush = Ui.Brush("Musgo"), BorderThickness = new(2), Padding = new(24), Child = host };
         MouseLeftButtonDown += (_, _) => DragMove();
         KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape && state != "busy") Close(); };
         Closing += (_, e) => e.Cancel = state == "busy"; // fechar no meio deixaria a instalacao pela metade
@@ -70,7 +70,7 @@ internal sealed class SetupWindow : Window
         {
             "ask" => newer is null ? Loc.T($"setup.{kind}.body", Version) : Loc.T("setup.in.newer", Version, newer),
             "done" => Loc.T($"setup.{kind}.donebody"),
-            "error" => Loc.T("setup.errorbody"),
+            "error" => Loc.T($"setup.{kind}.errorbody"),
             "open" => Loc.T(uninstall ? "uninstall.open" : "install.open"),
             _ => Loc.T("setup.wait"),
         }, Ui.Body, "Texto2");
@@ -113,13 +113,10 @@ internal sealed class SetupWindow : Window
             top.Children.Add(bar);
         }
 
-        var languages = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
-        if (next == "ask")
-            foreach (var language in Loc.Languages)
-                languages.Children.Add(Ui.Tab("lang." + language, language.Split('-')[0].ToUpperInvariant(), "setuplang", Loc.Language == language,
-                    () => Dispatcher.BeginInvoke(() => { Loc.Set(language); Show("ask"); }), "Idioma"));
+        var languages = new ContentControl { Focusable = false, VerticalAlignment = VerticalAlignment.Bottom };
+        if (next == "ask") languages.Content = Ui.Language(language => Dispatcher.BeginInvoke(() => { Loc.Set(language); Show("ask"); }));
 
-        var footer = new Grid();
+        var footer = new Grid { Margin = new(0, 24, 0, 0) };
         footer.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         footer.ColumnDefinitions.Add(new());
         footer.Children.Add(languages);
