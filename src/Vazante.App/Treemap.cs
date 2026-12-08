@@ -75,24 +75,20 @@ internal sealed class Treemap : Panel
     protected override Size MeasureOverride(Size available)
     {
         var size = new Size(double.IsInfinity(available.Width) ? 0 : available.Width, double.IsInfinity(available.Height) ? 0 : available.Height);
-        var groupable = tiles.Where(t => t.Color is not null).ToList();
-        // Agrupa so o que nao cabe: nunca engole um bloco que se le sozinho.
-        for (var count = 0; ;)
-        {
-            var mute = Try(count, size);
-            if (mute is null || count >= groupable.Count) return size;
-            count = Math.Min(groupable.Count, Math.Max(Math.Max(count + 1, 2), groupable.Count(t => t.Bytes <= mute)));
-        }
+        var groupable = tiles.Count(t => t.Color is not null);
+        // O menor agrupamento em que todo bloco solto se le. O grupo pode ficar mudo: nao se engole um bloco legivel por causa dele.
+        for (var count = 0; Try(count, size) && count < groupable; count = Math.Max(count + 1, 2)) { }
+        return size;
     }
 
-    /// <summary>Monta o mapa com os "count" menores agrupados; devolve os bytes do maior bloco solto que ficou sem texto.</summary>
-    long? Try(int count, Size size)
+    /// <summary>Monta o mapa com os "count" menores agrupados; diz se algum bloco solto ficou sem texto.</summary>
+    bool Try(int count, Size size)
     {
         var shown = Grouped(count);
         Children.Clear();
         foreach (var (tile, members) in shown) Children.Add(Block(tile, members, 0));
         area = Layout(shown.Select(x => (double)x.Tile.Bytes).ToArray(), size);
-        long? mute = null;
+        var mute = false;
         for (var i = 0; i < shown.Count; i++)
         {
             var (tile, members) = shown[i];
@@ -100,7 +96,7 @@ internal sealed class Treemap : Panel
             Swap(i, tile, members, 1);
             if (Fits(i)) continue;
             Swap(i, tile, members, 2);
-            if (members is null && tile.Color is not null) mute = Math.Max(mute ?? 0, tile.Bytes);
+            mute |= members is null && tile.Color is not null;
         }
         // O que daria menos de um pixel nao e desenhado: um botao invisivel nao serve para ninguem.
         var drawn = area.Select((r, i) => r.Width >= 1 && r.Height >= 1 ? i : -1).Where(i => i >= 0).ToList();

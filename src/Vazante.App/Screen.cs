@@ -33,7 +33,11 @@ internal abstract class Screen(Shell shell)
     internal virtual bool Pending => false;
 
     protected virtual string Title => Loc.T("nav." + Id);
-    protected virtual string? Description => Loc.T("desc." + Id);
+    /// <summary>So o que nao e obvio pelo titulo (o aviso da quarentena).</summary>
+    protected virtual string? Description => null;
+    /// <summary>Linhas acima do conteudo, nesta ordem: de onde (unidade), o que ver (abas), o que fazer (acoes).</summary>
+    protected virtual IEnumerable<UIElement> Chooser() => [];
+    protected virtual IEnumerable<UIElement> Tabs() => [];
     protected virtual IEnumerable<UIElement> Toolbar() => [];
     protected abstract UIElement Body();
     /// <summary>Painel a direita, na altura toda da tela.</summary>
@@ -73,7 +77,7 @@ internal abstract class Screen(Shell shell)
         else if (focused is not null && !ReferenceEquals(focused, Shell)) keepFocus = null;
 
         var heading = Ui.Line(Title, Ui.Title, weight: FontWeights.ExtraBold);
-        heading.Margin = new(0, 0, 0, 4);
+        heading.Margin = new(0, 0, 0, 12);
         var panel = Ui.Fill(heading.Dock(Dock.Top));
         // Aviso com detalhes ocupa o lugar da descricao: a lista nao pode ficar espremida.
         if (Description is { } text && Notice?.Details is null)
@@ -85,12 +89,13 @@ internal abstract class Screen(Shell shell)
         if (!busy && Shell.Hint(Id) is { } hint) panel.Children.Add(hint.Dock(Dock.Top));
 
         if (!busy)
-        {
-            var tools = new WrapPanel();
-            foreach (var tool in Toolbar()) tools.Children.Add(tool);
-            if (tools.Children.Count > 0)
-                panel.Children.Add(new ScrollViewer { Content = tools, MaxHeight = 144, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, IsEnabled = !silent, Margin = new(0, 0, 0, 4) }.Dock(Dock.Top));
-        }
+            foreach (var group in new[] { Chooser(), Tabs(), Toolbar() })
+            {
+                var row = new WrapPanel { MinHeight = 48 };
+                foreach (var item in group) row.Children.Add(item);
+                if (row.Children.Count == 0) continue;
+                panel.Children.Add(new ScrollViewer { Content = row, MaxHeight = 96, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, IsEnabled = !silent, Margin = new(0, 0, 0, 8) }.Dock(Dock.Top));
+            }
         if (Notice is not null)
         {
             var banner = Banner(Notice);
@@ -185,7 +190,7 @@ internal abstract class Screen(Shell shell)
         stack.Children.Add(Ui.Fill(dismiss.Dock(Dock.Right), text));
         if (notice.Details?.Invoke() is { Count: > 0 } rows)
         {
-            var list = Ui.List(notice.Text(), rows);
+            var list = Ui.List(notice.Text(), rows, new Cols());
             AutomationProperties.SetAutomationId(list, "details");
             list.ItemTemplate = (DataTemplate)Application.Current.Resources["LinhaCurta"];
             list.ItemContainerStyle = Ui.Style("Curta");

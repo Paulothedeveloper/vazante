@@ -23,15 +23,19 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
     ListBox? list;
     Button? uninstall;
 
+    Button Again(string? style = null) => Ui.Button("refresh", Loc.T("refresh"), () => { _ = Refresh(); }, style);
+
     protected override IEnumerable<UIElement> Toolbar()
     {
+        if (programs is not { Count: > 0 }) yield break;
         yield return Ui.Search(Loc.T("pg.search"), filter, text =>
         {
             filter = text;
             if (list is not null) list.Items.Filter = Matches;
         });
-        yield return Ui.Button("refresh", Loc.T("refresh"), () => { _ = Refresh(); });
-        yield return uninstall = Ui.Button("pg.uninstall", Loc.T("pg.uninstall"), () => { _ = Uninstall(); }, "Primario", false);
+        yield return Again();
+        yield return uninstall = Ui.Button("pg.uninstall", Loc.T("pg.uninstall"), () => { _ = Uninstall(); }, "Primario");
+        uninstall.Offer(false);
         if (waiting is not null) yield return Ui.Button("pg.stop", Loc.T("pg.stop"), () => stop?.Cancel());
     }
 
@@ -42,19 +46,19 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
     protected override UIElement Body()
     {
         list = null;
-        if (programs is null || programs.Count == 0) return Ui.Empty(Loc.T("pg.empty"));
+        if (programs is null || programs.Count == 0) return Ui.Empty(Loc.T("pg.empty"), Again("Primario"));
         list = Ui.List(Loc.T("nav.programs"), programs.Select(p => new Row
         {
             Title = p.Name,
             Detail = string.IsNullOrWhiteSpace(p.UninstallString) ? Loc.T("pg.none") : p.Publisher ?? "",
+            Info = p.Version ?? "",
             Value = p.Bytes is { } b ? Loc.Bytes(b) : "",
-            Extra = p.Version ?? "",
             Tag = p,
-        }).ToList());
+        }).ToList(), new Cols("col.name", detail: ("col.publisher", 0), info: ("col.version", 144), value: ("col.size", 112)));
         list.Items.Filter = Matches;
         // No modo de teste nao se desinstala nada.
-        list.SelectionChanged += (_, _) => uninstall!.IsEnabled =
-            Data.Sandbox is null && waiting is null && !Shell.Busy && !string.IsNullOrWhiteSpace(Chosen?.UninstallString);
+        list.SelectionChanged += (_, _) => uninstall!.Offer(
+            Data.Sandbox is null && waiting is null && !Shell.Busy && !string.IsNullOrWhiteSpace(Chosen?.UninstallString));
         return list;
     }
 

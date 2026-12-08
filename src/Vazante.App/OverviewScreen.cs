@@ -10,8 +10,6 @@ namespace Vazante.App;
 internal sealed class OverviewScreen(Shell shell) : Screen(shell)
 {
     public override string Id => "overview";
-    protected override string Title => Loc.T("ov.title");
-    protected override string? Description => null;
 
     /// <summary>Cor do bloco e da tinta por categoria; a ordem e a de <see cref="Category"/>.</summary>
     static readonly (string Key, string Color, string Ink)[] Kinds =
@@ -137,23 +135,15 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         else _ = storage.Scan(root);
     }
 
-    static string Label(Disk d)
-    {
-        var name = d.Root.TrimEnd('\\');
-        if (name.Length > 3) name = System.IO.Path.GetFileName(name);
-        return d.Label.Length > 0 ? $"{name} {d.Label}" : name;
-    }
-
     protected override UIElement Body()
     {
-        if (disks.Count == 0 || selected is null) return Ui.Empty(Loc.T("ov.empty"));
+        if (disks.Count == 0 || selected is null) return Ui.Empty(Loc.T("ov.empty"), Ui.Button("refresh", Loc.T("refresh"), () => { _ = Refresh(); }, "Primario"));
         var disk = disks.First(d => d.Root == selected);
 
         var pills = new WrapPanel();
         foreach (var d in disks)
         {
-            var label = Label(d);
-            var pill = Ui.Tab("disk." + d.Root, label.Length > 18 ? label[..17].TrimEnd() + "…" : label, "disk", d.Root == selected, () =>
+            pills.Children.Add(Ui.DiskPill("disk." + d.Root, Ui.DiskLabel(d), d, "disk", d.Root == selected, () =>
             {
                 selected = d.Root;
                 Shell.Dispatcher.BeginInvoke(() =>
@@ -161,9 +151,7 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
                     if (!scans.ContainsKey(d.Root)) _ = Analyze(d.Root);
                     Swap();
                 });
-            });
-            pill.ToolTip = $"{label}: {Loc.T("ov.free", Loc.Bytes(d.Free), Loc.Bytes(d.Total))}";
-            pills.Children.Add(pill);
+            }));
         }
         var chooser = new ScrollViewer { Content = pills, MaxHeight = 96, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
 
@@ -205,7 +193,7 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
             tiles.Add(new("map.unread", Loc.T(result.Cancelled ? "kind.pending" : "kind.unread"), used - result.Categories.Sum(), "Borda", "Texto", Click));
         }
         tiles.Add(new("map.free", Loc.T("kind.free"), disk.Free, null, "Texto", Click));
-        var map = new Treemap(tiles, Loc.T("st.map", Label(disk)));
+        var map = new Treemap(tiles, Loc.T("st.map", Ui.DiskLabel(disk)));
         // Aviso com detalhes ocupa o lugar das unidades: o mapa nao pode ficar espremido.
         return Notice?.Details is null ? Ui.Fill(top.Dock(Dock.Top), map) : map;
     }
@@ -217,14 +205,14 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         static bool Temp(string id) => id is "temp" or "crashdumps";
         static bool Browser(string id) => id.StartsWith("chrome-") || id.StartsWith("edge-");
         static bool Shader(string id) => id is "d3d" or "nvidia";
-        (string Key, long? Bytes, string Area, string Color)[] all =
+        (string Key, long? Bytes, string Area)[] all =
         [
-            ("recycle", recycle, "recycle", "Ambar"),
-            ("temp", Sum(Temp), "cleanup", "Cobre"),
-            ("browsers", Sum(Browser), "cleanup", "Areia"),
-            ("shaders", Sum(Shader), "cleanup", "Salvia"),
-            ("tools", Sum(id => !Temp(id) && !Browser(id) && !Shader(id)), "cleanup", "Musgo"),
-            ("quarantine", quarantine, "cleanup", "Texto"),
+            ("recycle", recycle, "recycle"),
+            ("temp", Sum(Temp), "cleanup"),
+            ("browsers", Sum(Browser), "cleanup"),
+            ("shaders", Sum(Shader), "cleanup"),
+            ("tools", Sum(id => !Temp(id) && !Browser(id) && !Shader(id)), "cleanup"),
+            ("quarantine", quarantine, "cleanup"),
         ];
 
         var rows = new StackPanel();
@@ -232,51 +220,43 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         {
             var value = item.Bytes is { } b ? Loc.Bytes(b) : Loc.T(measured ? "ov.unreadshort" : "ov.measuring");
             var name = Loc.T("free." + item.Key);
-            var detail = Loc.T("free." + item.Key + ".detail");
-            var swatch = new Border { Width = 20, Height = 20, CornerRadius = new(5), Background = Ui.Brush(item.Color), VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 2, 12, 0) };
             var number = Ui.Line(value, Ui.Body, "Texto", FontWeights.Bold);
-            number.VerticalAlignment = VerticalAlignment.Top;
             number.Margin = new(12, 0, 0, 0);
-            var words = new StackPanel();
-            words.Children.Add(Ui.Fill(number.Dock(Dock.Right), Ui.Line(name, Ui.Body, "Texto", FontWeights.Bold)));
-            words.Children.Add(Ui.Line(detail, Ui.Small, "Texto2"));
             var area = item.Area;
             var row = Ui.Button("free." + item.Key, name, () => Shell.Go(area), "Item");
-            row.Content = Ui.Fill(swatch.Dock(Dock.Left), words);
+            row.Content = Ui.Fill(number.Dock(Dock.Right), Ui.Line(name));
             row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            row.Margin = new(0);
+            row.Margin = new(0, 0, 8, 0);
             System.Windows.Automation.AutomationProperties.SetName(row, $"{name}, {value}");
             rows.Children.Add(row);
         }
         if (rows.Children.Count == 0) rows.Children.Add(Ui.Wrap(Loc.T("ov.nothing"), Ui.Body, "Texto2"));
 
         var total = (recycle ?? 0) + (quarantine ?? 0) + (caches?.Sum(p => p.Bytes) ?? 0);
-        var title = Ui.Line(Loc.T("ov.canfree"), Ui.Lead, "Texto", FontWeights.SemiBold);
-        var figure = new Viewbox
-        {
-            StretchDirection = StretchDirection.DownOnly,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Child = new TextBlock { Text = measured ? Loc.Bytes(total) : Loc.T("ov.measuring"), FontSize = Ui.Figure, FontWeight = FontWeights.ExtraBold, Foreground = Ui.Brush("Ambar") },
-        };
-        var caveat = Ui.Wrap(Loc.T("ov.caveat"), Ui.Small, "Texto2");
-        caveat.Margin = new(0, 0, 0, 12);
-        var head = new StackPanel();
-        head.Children.Add(title);
-        head.Children.Add(figure);
-        head.Children.Add(caveat);
+        var title = Ui.Line(Loc.T("ov.canfree"), Ui.Lead, "Texto", FontWeights.ExtraBold);
+        title.Margin = new(8, 0, 0, 16);
 
+        var sum = Ui.Line(measured ? Loc.Bytes(total) : Loc.T("ov.measuring"), Ui.Lead, "Ambar", FontWeights.ExtraBold);
+        sum.Margin = new(12, 0, 0, 0);
+        var line = Ui.Fill(sum.Dock(Dock.Right), Ui.Line(Loc.T("ov.total"), Ui.Lead, "Texto", FontWeights.SemiBold));
+        line.Margin = new(8, 16, 8, 8);
         var review = Ui.Button("ov.review", Loc.T("ov.review"), () => Shell.Go("cleanup"), "Primario");
-        review.MinHeight = 56;
-        review.FontSize = Ui.Lead;
-        review.Margin = new(0, 12, 0, 0);
+        review.MinHeight = 48;
+        review.Margin = new(0);
+        var caveat = Ui.Wrap(Loc.T("ov.caveat"), Ui.Small, "Texto2");
+        caveat.Margin = new(8, 0, 8, 12);
+        var foot = new StackPanel();
+        foot.Children.Add(line);
+        foot.Children.Add(caveat);
+        foot.Children.Add(review);
 
         var list = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         return new Border
         {
             Background = Ui.Brush("Painel"),
-            CornerRadius = new(12, 0, 0, 0),
-            Padding = new(24, 20, 24, 20),
-            Child = Ui.Fill(head.Dock(Dock.Top), review.Dock(Dock.Bottom), list),
+            CornerRadius = new(8, 0, 0, 0),
+            Padding = new(16),
+            Child = Ui.Fill(title.Dock(Dock.Top), foot.Dock(Dock.Bottom), list),
         };
     }
 }

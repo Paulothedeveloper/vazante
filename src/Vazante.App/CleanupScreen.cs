@@ -9,6 +9,7 @@ namespace Vazante.App;
 internal sealed class CleanupScreen(Shell shell) : Screen(shell)
 {
     public override string Id => "cleanup";
+    protected override string? Description => Loc.T("desc.cleanup");
 
     IReadOnlyList<CachePreview> caches = [];
     IReadOnlyList<Batch> batches = [];
@@ -37,21 +38,27 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
 
     ListBox? list;
 
+    protected override IEnumerable<UIElement> Tabs() =>
+    [
+        Ui.Tab("cl.caches", Loc.T("cl.caches"), "cl", !quarantine, () => Switch(false)),
+        Ui.Tab("cl.quarantine", Loc.T("cl.quarantine", Loc.Number(batches.Count)), "cl", quarantine, () => Switch(true)),
+    ];
+
+    Button Analyze(string? style = null) => Ui.Button("analyze", Loc.T("analyze"), () => { Notice = null; _ = Refresh(); }, style);
+
     protected override IEnumerable<UIElement> Toolbar()
     {
-        yield return Ui.Tab("cl.caches", Loc.T("cl.caches"), "cl", !quarantine, () => Switch(false));
-        var tab = Ui.Tab("cl.quarantine", Loc.T("cl.quarantine", Loc.Number(batches.Count)), "cl", quarantine, () => Switch(true));
-        tab.Margin = new(0, 0, 16, 8);
-        yield return tab;
         if (!quarantine)
         {
-            yield return Ui.Button("analyze", Loc.T("analyze"), () => { Notice = null; _ = Refresh(); });
-            yield return move = Ui.Button("cl.move", Loc.T("cl.move", Loc.Bytes(0)), () => { _ = Quarantine(); }, "Primario", false);
+            if (caches.Count == 0) yield break;
+            yield return move = Ui.Button("cl.move", Loc.T("cl.move", Loc.Bytes(0)), () => { _ = Quarantine(); }, "Primario");
+            yield return Analyze();
             yield break;
         }
-        yield return restore = Ui.Button("cl.restore", Loc.T("cl.restore"), () => { _ = Restore(); }, enabled: false);
-        yield return delete = Ui.Button("cl.delete", Loc.T("cl.delete"), () => { _ = Delete(); }, "Perigo", false);
-        yield return open = Ui.Button("cl.open", Loc.T("cl.open"), Explore, enabled: false);
+        if (batches.Count == 0) yield break;
+        yield return restore = Ui.Button("cl.restore", Loc.T("cl.restore"), () => { _ = Restore(); });
+        yield return delete = Ui.Button("cl.delete", Loc.T("cl.delete"), () => { _ = Delete(); }, "Perigo");
+        yield return open = Ui.Button("cl.open", Loc.T("cl.open"), Explore);
     }
 
     Button? move, restore, delete, open;
@@ -72,13 +79,15 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             var chosen = Chosen;
             move.Content = Loc.T("cl.move", Loc.Bytes(chosen.Sum(c => c.Bytes)));
             System.Windows.Automation.AutomationProperties.SetName(move, (string)move.Content);
-            move.IsEnabled = chosen.Count > 0 && !Shell.Busy;
+            move.Offer(chosen.Count > 0 && !Shell.Busy);
         }
         else if (restore is not null)
         {
-            restore.IsEnabled = delete!.IsEnabled = BatchRows.Actionable(Batch) && !Shell.Busy;
+            var can = BatchRows.Actionable(Batch) && !Shell.Busy;
+            restore.Offer(can);
+            delete!.Offer(can);
             // Explorer fica desligado no modo de teste, como qualquer outro processo externo.
-            open!.IsEnabled = Folder(Batch) is not null && Data.Sandbox is null;
+            open!.Offer(Folder(Batch) is not null && Data.Sandbox is null);
         }
     }
 
@@ -91,10 +100,10 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             {
                 Title = Name(p.Def),
                 Detail = p.Def.Dir,
+                Info = Loc.Number(p.Files.Count),
                 Value = Loc.Bytes(p.Bytes),
-                Extra = Loc.T("files", Loc.Number(p.Files.Count)),
                 Tag = p,
-            }).ToList(), checks: true);
+            }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.files", 112), value: ("col.size", 112), checks: true));
             if (list is not null)
             {
                 var shown = list;
@@ -106,12 +115,12 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
                     foreach (Row row in e.AddedItems) unchecked_.Remove(((CachePreview)row.Tag!).Def.Id);
                 };
             }
-            body = list ?? Ui.Empty(Loc.T("cl.empty"));
+            body = list ?? Ui.Empty(Loc.T("cl.empty"), Analyze("Primario"));
         }
         else
         {
-            list = batches.Count == 0 ? null : Ui.List(Loc.T("nav.cleanup"), batches.Select(BatchRows.Row).ToList());
-            body = list ?? Ui.Empty(Loc.T("cl.noquarantine"));
+            list = batches.Count == 0 ? null : Ui.List(Loc.T("nav.cleanup"), batches.Select(BatchRows.Row).ToList(), BatchRows.Columns);
+            body = list ?? Ui.Empty(Loc.T("cl.noquarantine"), Ui.Button("cl.see", Loc.T("cl.see"), () => Switch(false), "Primario"));
         }
         if (list is not null) list.SelectionChanged += (_, _) => Update();
         Update();

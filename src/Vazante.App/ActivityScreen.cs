@@ -14,18 +14,21 @@ internal sealed class ActivityScreen(Shell shell) : Screen(shell)
 
     Task Refresh() => Load(ct => Task.Run(Data.Activity, ct), d => data = d);
 
-    protected override IEnumerable<UIElement> Toolbar() => [Ui.Button("refresh", Loc.T("refresh"), () => { _ = Refresh(); })];
+    protected override IEnumerable<UIElement> Toolbar() =>
+        data is { Count: > 0 } ? [Ui.Button("refresh", Loc.T("refresh"), () => { _ = Refresh(); })] : [];
 
     protected override UIElement Body()
     {
-        if (data is null || data.Count == 0) return Ui.Empty(Loc.T("ac.empty"));
+        if (data is null || data.Count == 0) return Ui.Empty(Loc.T("ac.empty"), Ui.Button("ov.review", Loc.T("ov.review"), () => Shell.Go("cleanup"), "Primario"));
         const string uninstaller = "desinstalador: ";
         return Ui.List(Loc.T("nav.activity"), data.Select(r => new Row
         {
             Title = r.Action.StartsWith(uninstaller) ? Loc.T("act.desinstalador", r.Action[uninstaller.Length..]) : Loc.T("act." + r.Action),
-            Detail = $"{Loc.T("area." + r.Area)}: {Loc.T("ac.counts", Loc.Number(r.Done), Loc.Number(r.Skipped))}",
-            Value = Loc.Bytes(r.Bytes),
+            Detail = Loc.T("area." + r.Area),
+            // Zero nao e informacao: sem "0 pulados" nem "0 B".
+            Info = Loc.Number(r.Done) + (r.Skipped > 0 ? ", " + Loc.T("ac.skipped", Loc.Number(r.Skipped)) : ""),
             Extra = Loc.Date(r.Utc),
-        }).ToList());
+            Value = r.Bytes > 0 ? Loc.Bytes(r.Bytes) : "",
+        }).ToList(), new Cols("col.action", detail: ("col.area", 128), info: ("col.items", 152), extra: ("col.date", 152), value: ("col.size", 96)));
     }
 }

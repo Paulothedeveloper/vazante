@@ -50,19 +50,28 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
     ListBox? list;
     Button? undo;
 
+    protected override IEnumerable<UIElement> Tabs() =>
+    [
+        Ui.Tab("or.plan", Loc.T("or.plan"), "or", !history, () => Switch(false)),
+        Ui.Tab("or.history", Loc.T("or.history", Loc.Number(batches.Count)), "or", history, () => Switch(true)),
+    ];
+
+    Button Picker(string? style = null) => Ui.Button("or.choose", Loc.T("or.choose"), () => { _ = Pick(); }, style);
+
     protected override IEnumerable<UIElement> Toolbar()
     {
-        yield return Ui.Tab("or.plan", Loc.T("or.plan"), "or", !history, () => Switch(false));
-        var tab = Ui.Tab("or.history", Loc.T("or.history", Loc.Number(batches.Count)), "or", history, () => Switch(true));
-        tab.Margin = new(0, 0, 16, 8);
-        yield return tab;
         if (history)
         {
-            yield return undo = Ui.Button("or.undo", Loc.T("or.undo"), () => { _ = Undo(); }, enabled: false);
+            if (batches.Count == 0) yield break;
+            yield return undo = Ui.Button("or.undo", Loc.T("or.undo"), () => { _ = Undo(); });
+            undo.Offer(false);
             yield break;
         }
-        yield return Ui.Button("or.choose", Loc.T("or.choose"), () => { _ = Pick(); });
-        yield return Ui.Button("or.move", Loc.T("or.move", Loc.Number(plan.Count)), () => { _ = Move(); }, "Primario", plan.Count > 0 && !Shell.Busy);
+        if (folder is null || blocked is not null || plan.Count == 0) yield break;
+        var move = Ui.Button("or.move", Loc.T("or.move", Loc.Number(plan.Count)), () => { _ = Move(); }, "Primario");
+        move.Offer(!Shell.Busy);
+        yield return move;
+        yield return Picker();
     }
 
     void Switch(bool value)
@@ -75,23 +84,23 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
     {
         if (history)
         {
-            if (batches.Count == 0) return Ui.Empty(Loc.T("or.nohistory"));
-            list = Ui.List(Loc.T("nav.organize"), batches.Select(BatchRows.Row).ToList());
+            if (batches.Count == 0) return Ui.Empty(Loc.T("or.nohistory"), Ui.Button("or.see", Loc.T("or.see"), () => Switch(false), "Primario"));
+            list = Ui.List(Loc.T("nav.organize"), batches.Select(BatchRows.Row).ToList(), BatchRows.Columns);
             var current = list;
-            current.SelectionChanged += (_, _) => undo!.IsEnabled = BatchRows.Actionable((current.SelectedItem as Row)?.Tag as Batch) && !Shell.Busy;
+            current.SelectionChanged += (_, _) => undo!.Offer(BatchRows.Actionable((current.SelectedItem as Row)?.Tag as Batch) && !Shell.Busy);
             return current;
         }
-        if (folder is null) return Ui.Empty(Loc.T("or.empty"));
-        if (blocked is not null) return Ui.Empty(Loc.T("or.blocked", Loc.Reason(blocked)));
-        if (plan.Count == 0) return Ui.Empty(Loc.T("or.nothing", folder));
+        if (folder is null) return Ui.Empty(Loc.T("or.empty"), Picker("Primario"));
+        if (blocked is not null) return Ui.Empty(Loc.T("or.blocked", Loc.Reason(blocked)), Picker("Primario"));
+        if (plan.Count == 0) return Ui.Empty(Loc.T("or.nothing", folder), Picker("Primario"));
         var where = Ui.Line(folder, Ui.Small, "Texto2");
         where.Margin = new(0, 0, 0, 8);
         list = Ui.List(Loc.T("or.plan"), plan.Select(m => new Row
         {
             Title = Path.GetFileName(m.From),
+            Detail = Kind(m.Category),
             Value = Loc.Bytes(m.Size),
-            Extra = Kind(m.Category),
-        }).ToList());
+        }).ToList(), new Cols("col.name", detail: ("col.type", 192), value: ("col.size", 112)));
         return Ui.Fill(where.Dock(Dock.Top), list);
     }
 

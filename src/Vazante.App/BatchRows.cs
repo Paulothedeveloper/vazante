@@ -9,12 +9,15 @@ internal static class BatchRows
 {
     public static Row Row(Batch b) => new()
     {
-        Title = Date(b.Id),
-        Detail = b.OrphanDir ?? CommonFolder(b.Items.Select(i => i.Move.Origem)) ?? b.Id,
+        Title = b.OrphanDir ?? CommonFolder(b.Items.Select(i => i.Move.Origem)) ?? b.Id,
+        Detail = Loc.T("state." + b.State),
+        Info = b.State == BatchState.Orphan ? "" : Loc.Number(b.Count),
+        Extra = Date(b.Id),
         Value = b.State == BatchState.Orphan ? "" : Loc.Bytes(b.Bytes),
-        Extra = b.State == BatchState.Orphan ? Loc.T("state.Orphan") : $"{Loc.T("state." + b.State)}, {Loc.T("files", Loc.Number(b.Count))}",
         Tag = b,
     };
+
+    public static Cols Columns => new("col.folder", detail: ("col.state", 168), info: ("col.files", 88), extra: ("col.date", 152), value: ("col.size", 96));
 
     /// <summary>Pasta que contem todos os arquivos do lote: e o que se decide restaurar, nao o primeiro arquivo.</summary>
     internal static string? CommonFolder(IEnumerable<string> files)

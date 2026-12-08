@@ -35,7 +35,7 @@ internal sealed class Shell : Window
     readonly Grid body = new();
     readonly Grid overlay = new() { Visibility = Visibility.Collapsed };
     readonly StackPanel rail = new();
-    readonly StackPanel languages = new() { Orientation = Orientation.Horizontal };
+    readonly ContentControl language = new() { Focusable = false };
     readonly StackPanel banner = new();
     readonly ContentControl host = new() { Focusable = false };
     readonly Dictionary<string, Button> captions = [];
@@ -88,8 +88,7 @@ internal sealed class Shell : Window
         body.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         var mark = Brand(32);
         mark.Margin = new(24, 0, 12, 16);
-        var bottom = new Border { Child = languages, Margin = new(12, 8, 12, 8) };
-        var side = new Border { Width = 216, Child = Ui.Fill(mark.Dock(Dock.Top), bottom.Dock(Dock.Bottom), rail) };
+        var side = new Border { Width = 216, Child = Ui.Fill(mark.Dock(Dock.Top), rail) };
         if (mode != StartMode.Normal) side.Visibility = Visibility.Collapsed;
         body.Children.Add(side);
         Grid.SetColumn(host, 1);
@@ -153,6 +152,8 @@ internal sealed class Shell : Window
             buttons.Children.Add(button);
         }
         bar.Children.Add(buttons.Dock(Dock.Right));
+        WindowChrome.SetIsHitTestVisibleInChrome(language, true);
+        if (Mode == StartMode.Normal) bar.Children.Add(language.Dock(Dock.Right));
         // Nas janelas sem menu (elevadas) a marca fica na barra de titulo.
         if (Mode != StartMode.Normal)
         {
@@ -182,15 +183,13 @@ internal sealed class Shell : Window
             banner.Children.Add(Strip(Loc.T("alerts"), "Painel", "Texto", () => { alerts = false; Rebuild(); }));
 
         rail.Children.Clear();
-        languages.Children.Clear();
-        AutomationProperties.SetName(languages, Loc.T("lang"));
+        language.Content = Ui.Language(SetLanguage);
         foreach (var area in Areas)
-            rail.Children.Add(Ui.Tab("nav." + area, Loc.T("nav." + area), "nav", Current.Id == area, () => Go(area), "Trilho"));
-        foreach (var language in Loc.Languages)
         {
-            var tab = Ui.Tab("lang." + language, language.Split('-')[0].ToUpperInvariant(), "lang", Loc.Language == language, () => SetLanguage(language), "Idioma");
-            AutomationProperties.SetName(tab, Loc.T("lang") + ": " + language);
-            languages.Children.Add(tab);
+            var tab = Ui.Tab("nav." + area, Loc.T("nav." + area), "nav", Current.Id == area, () => Go(area), "Trilho");
+            // Grupos separados so por espaco: ver, liberar, recuperar, acompanhar.
+            if (area is "cleanup" or "recovery" or "performance") tab.Margin = new(12, 20, 12, 4);
+            rail.Children.Add(tab);
         }
 
         Current.Render();
@@ -222,7 +221,7 @@ internal sealed class Shell : Window
         {
             Loc.Set(language);
             Settings.SaveLanguage(Data.Env, language);
-            Focus("lang." + language);
+            Focus("lang");
         });
     }
 
@@ -349,6 +348,7 @@ internal sealed class Shell : Window
             Ui.Enter(content, Animate, 12);
         }
         body.IsEnabled = banner.IsEnabled = false;
+        this.language.Visibility = Visibility.Hidden;
     }
 
     Task<bool> Open(Func<UIElement> build, string focus)
@@ -371,6 +371,7 @@ internal sealed class Shell : Window
         dialog = null;
         dialogBuilder = null;
         body.IsEnabled = banner.IsEnabled = true;
+        language.Visibility = Visibility.Visible;
         Dismiss();
         answer?.TrySetResult(value);
     }
@@ -399,12 +400,12 @@ internal sealed class Shell : Window
         foreach (var b in buttons) actions.Children.Add(b);
         var heading = Ui.Wrap(title, Ui.Block);
         heading.FontWeight = FontWeights.ExtraBold;
-        heading.Margin = new(0, 0, 0, 12);
+        heading.Margin = new(0, 0, 0, 16);
         var panel = Ui.Fill(heading.Dock(Dock.Top), actions.Dock(Dock.Bottom), content);
         var frame = new Border
         {
             Background = Ui.Brush("Painel"),
-            CornerRadius = new(12),
+            CornerRadius = new(8),
             Padding = new(24),
             Width = 600,
             MaxHeight = 520,
@@ -439,7 +440,7 @@ internal sealed class Shell : Window
         var ok = await Open(() =>
         {
             var path = Ui.Line("", Ui.Small, "Texto2");
-            var list = new ListBox { Height = 216 };
+            var list = new ListBox { Height = 216, Tag = new Cols() };
             AutomationProperties.SetAutomationId(list, "list");
             AutomationProperties.SetName(list, Loc.T("pick.title"));
             var up = Ui.Button("pick.up", Loc.T("pick.up"), () => { });

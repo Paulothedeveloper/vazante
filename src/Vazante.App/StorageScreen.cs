@@ -16,6 +16,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     DirNode? node;
     bool largest;
     IReadOnlyList<string>? roots;
+    IReadOnlyList<Disk> disks = [];
 
     public override void Shown()
     {
@@ -24,7 +25,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
 
     async Task LoadRoots()
     {
-        roots = await Task.Run(Data.Roots);
+        (roots, disks) = await Task.Run(() => (Data.Roots(), Data.Disks()));
         if (Shell.Current == this && !Loading) Render();
     }
 
@@ -56,21 +57,35 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     }
 
     ListBox? list;
-    Button? enter;
+    Button? enter, up;
+
+    protected override IEnumerable<UIElement> Chooser() => (roots ?? []).Select(root =>
+    {
+        var disk = disks.FirstOrDefault(d => d.Root == root);
+        var shown = result is not null && PathUtil.Normalize(result.Root.Path).Equals(PathUtil.Normalize(root), StringComparison.OrdinalIgnoreCase);
+        return Ui.DiskPill("scan." + root, disk is null ? Short(root) : Ui.DiskLabel(disk), disk, "stdisk", shown,
+            () => Shell.Dispatcher.BeginInvoke(() => { _ = Scan(root); }));
+    });
+
+    protected override IEnumerable<UIElement> Tabs() => result is null ? [] :
+    [
+        Ui.Tab("st.tree", Loc.T("st.tree"), "st", !largest, () => Switch(false)),
+        Ui.Tab("st.largest", Loc.T("st.largest"), "st", largest, () => Switch(true)),
+    ];
+
+    Button Folder(string? style = null) => Ui.Button("st.folder", Loc.T("st.folder"), () => { _ = Pick(); }, style);
 
     protected override IEnumerable<UIElement> Toolbar()
     {
-        foreach (var root in roots ?? [])
-            yield return Ui.Button("scan." + root, Loc.T("st.scan", Short(root)), () => { _ = Scan(root); });
-        yield return Ui.Button("st.folder", Loc.T("st.folder"), () => { _ = Pick(); });
-        if (result is null) yield break;
-        yield return Ui.Tab("st.tree", Loc.T("st.tree"), "st", !largest, () => Switch(false));
-        var last = Ui.Tab("st.largest", Loc.T("st.largest"), "st", largest, () => Switch(true));
-        last.Margin = new(0, 0, 16, 8); // o respiro fica depois da aba: se a barra quebrar, a linha nova nao entra recuada
-        yield return last;
+        // Sem nada para mostrar, a acao fica no proprio estado vazio.
+        if (result is null || node is null || result.Root.Files == 0) yield break;
+        yield return Folder();
+        yield return Ui.Button("refresh", Loc.T("refresh"), () => { _ = Scan(result.Root.Path); });
         if (largest) yield break;
-        yield return Ui.Button("st.up", Loc.T("st.up"), () => { node = parents.Pop(); Render(); }, enabled: parents.Count > 0);
-        yield return enter = Ui.Button("st.enter", Loc.T("st.enter"), Enter, enabled: false);
+        yield return up = Ui.Button("st.up", Loc.T("st.up"), () => { node = parents.Pop(); Render(); });
+        up.Offer(parents.Count > 0);
+        yield return enter = Ui.Button("st.enter", Loc.T("st.enter"), Enter);
+        enter.Offer(false);
     }
 
     static string Short(string root) => root.Length <= 3 ? root : Path.GetFileName(PathUtil.Normalize(root));
@@ -94,8 +109,8 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
 
     protected override UIElement Body()
     {
-        if (result is null || node is null) return Ui.Empty(Loc.T("st.empty"));
-        if (result.Root.Files == 0) return Ui.Empty(Loc.T("st.nothing"));
+        if (result is null || node is null) return Ui.Empty(Loc.T("st.empty"), Folder("Primario"));
+        if (result.Root.Files == 0) return Ui.Empty(Loc.T("st.nothing"), Folder("Primario"));
         var where = Ui.Line($"{node.Path}  ({Loc.Bytes(node.Bytes)}, {Loc.T("files", Loc.Number(node.Files))})", Ui.Small, "Texto2");
         where.Margin = new(0, 0, 0, 8);
 
@@ -104,30 +119,28 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             list = Ui.List(Loc.T("st.largest"), result.Largest.Select(f => new Row
             {
                 Title = Path.GetFileName(f.Path),
-                Detail = Path.GetDirectoryName(f.Path) ?? "",
+                Detail = Path.GetRelativePath(result.Root.Path, Path.GetDirectoryName(f.Path) ?? f.Path),
                 Value = Loc.Bytes(f.Size),
                 Extra = Loc.Date(f.ModifiedUtc),
-            }).ToList());
+            }).ToList(), new Cols("col.name", detail: ("col.folder", 0), extra: ("col.modified", 152), value: ("col.size", 104)));
             return Ui.Fill(where.Dock(Dock.Top), list);
         }
 
-        var total = Math.Max(node.Bytes, 1);
         var rows = node.Children.Select(c => new Row
         {
             Title = c.Name,
+            Info = Loc.Number(c.Files),
             Value = Loc.Bytes(c.Bytes),
-            Extra = Loc.T("files", Loc.Number(c.Files)),
-            Fraction = (double)c.Bytes / total,
             Tag = c,
         }).ToList();
         var loose = node.Bytes - node.Children.Sum(c => c.Bytes);
         var looseFiles = node.Files - node.Children.Sum(c => c.Files);
         if (looseFiles > 0)
-            rows.Add(new Row { Title = Loc.T("st.loose"), Value = Loc.Bytes(loose), Extra = Loc.T("files", Loc.Number(looseFiles)), Fraction = (double)loose / total });
+            rows.Add(new Row { Title = Loc.T("st.loose"), Info = Loc.Number(looseFiles), Value = Loc.Bytes(loose) });
 
-        list = Ui.List(Loc.T("st.tree"), rows);
+        list = Ui.List(Loc.T("st.tree"), rows, new Cols("col.folder", info: ("col.files", 120), value: ("col.size", 112)));
         var current = list;
-        current.SelectionChanged += (_, _) => { if (enter is not null) enter.IsEnabled = current.SelectedItem is Row { Tag: DirNode }; };
+        current.SelectionChanged += (_, _) => { enter?.Offer(current.SelectedItem is Row { Tag: DirNode }); };
         current.MouseDoubleClick += (_, _) => Enter();
         current.KeyDown += (_, e) =>
         {

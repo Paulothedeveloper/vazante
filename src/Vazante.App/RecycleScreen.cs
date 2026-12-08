@@ -21,12 +21,17 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
     ListBox? list;
     Button? restore, delete;
 
+    Button Again(string? style = null) => Ui.Button("refresh", Loc.T("refresh"), () => { Notice = null; _ = Refresh(); }, style);
+
     protected override IEnumerable<UIElement> Toolbar()
     {
-        yield return Ui.Button("refresh", Loc.T("refresh"), () => { Notice = null; _ = Refresh(); });
-        yield return restore = Ui.Button("rb.restore", Loc.T("rb.restore"), () => { _ = Act(Chosen, restoring: true); }, "Primario", false);
-        yield return delete = Ui.Button("rb.delete", Loc.T("rb.delete"), () => { _ = Act(Chosen, restoring: false); }, "Perigo", false);
-        yield return Ui.Button("rb.empty_all", Loc.T("rb.empty_all"), () => { _ = Act(items, restoring: false); }, "Perigo", items.Count > 0 && !Shell.Busy);
+        if (items.Count == 0) yield break;
+        yield return restore = Ui.Button("rb.restore", Loc.T("rb.restore"), () => { _ = Act(Chosen, restoring: true); }, "Primario");
+        yield return delete = Ui.Button("rb.delete", Loc.T("rb.delete"), () => { _ = Act(Chosen, restoring: false); }, "Perigo");
+        restore.Offer(false);
+        delete.Offer(false);
+        yield return Again();
+        yield return Ui.Button("rb.empty_all", Loc.T("rb.empty_all"), () => { _ = Act(items, restoring: false); }, enabled: !Shell.Busy);
     }
 
     List<RecycleItem> Chosen => list?.Selected<RecycleItem>().ToList() ?? [];
@@ -34,16 +39,22 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
     protected override UIElement Body()
     {
         list = null;
-        if (items.Count == 0) return Ui.Empty(Loc.T("rb.empty"));
+        if (items.Count == 0) return Ui.Empty(Loc.T("rb.empty"), Again("Primario"));
         list = Ui.List(Loc.T("nav.recycle"), items.Select(i => new Row
         {
             Title = Path.GetFileName(i.OriginalPath),
             Detail = Path.GetDirectoryName(i.OriginalPath) ?? "",
-            Value = Loc.Bytes(i.Size),
             Extra = Loc.Date(i.DeletedUtc),
+            Value = Loc.Bytes(i.Size),
             Tag = i,
-        }).ToList(), checks: true);
-        list.SelectionChanged += (_, _) => restore!.IsEnabled = delete!.IsEnabled = list.SelectedItems.Count > 0 && !Shell.Busy;
+        }).ToList(), new Cols("col.name", detail: ("col.folder", 0), extra: ("col.deleted", 152), value: ("col.size", 112), checks: true));
+        var shown = list;
+        shown.SelectionChanged += (_, _) =>
+        {
+            var can = shown.SelectedItems.Count > 0 && !Shell.Busy;
+            restore!.Offer(can);
+            delete!.Offer(can);
+        };
         return list;
     }
 
