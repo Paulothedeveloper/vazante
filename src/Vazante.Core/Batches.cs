@@ -79,7 +79,7 @@ public sealed class Batches(Env env)
         });
     });
 
-    public Task<OpResult> OrganizeAsync(string folder, IReadOnlyList<PlannedMove> plan, OrganizeRules rules, IProgress<int>? progress = null, CancellationToken ct = default) => Task.Run(() =>
+    public Task<OpResult> OrganizeAsync(string folder, IReadOnlyList<PlannedMove> plan, OrganizeRules rules, IProgress<int>? progress = null, CancellationToken ct = default, string language = "pt-BR") => Task.Run(() =>
     {
         using var opLock = OpLock.Acquire(env.LockName);
         var lote = NewId();
@@ -94,9 +94,14 @@ public sealed class Batches(Env env)
                 var from = Path.GetFullPath(m.From);
                 var reason = blocked
                     ?? (!root.Equals(Path.GetDirectoryName(from), StringComparison.OrdinalIgnoreCase) ? "fora da pasta escolhida" : null)
-                    ?? (m.Category is "" or "." or ".." || m.Category != Path.GetFileName(m.Category) ? "categoria invalida" : null)
-                    ?? Organizer.Blocked(env, rules, Path.Combine(root, m.Category), mustExist: false);
-                if (reason is null) allowed.Add((from, Path.Combine(root, m.Category, Path.GetFileName(from))));
+                    ?? (m.Category is "" or "." or ".." || m.Category != Path.GetFileName(m.Category) ? "categoria invalida" : null);
+                var into = "";
+                if (reason is null)
+                {
+                    into = Path.Combine(root, Organizer.FolderName(root, m.Category, language));
+                    reason = Organizer.Blocked(env, rules, into, mustExist: false);
+                }
+                if (reason is null) allowed.Add((from, Path.Combine(into, Path.GetFileName(from))));
                 else tally.Skipped.Add(new(m.From, reason));
             }
             MoveAll(journal, tally, lote, "organizar", allowed, progress, ct);
