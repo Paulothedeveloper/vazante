@@ -141,7 +141,8 @@ internal static class Ui
     public static Button Language(Action<string> pick)
     {
         string[] names = ["Português", "English", "Español", "Français", "Deutsch"];
-        var menu = new ContextMenu();
+        // Embaixo do botao: o padrao do ContextMenu e a posicao do ponteiro, que nada tem a ver com o teclado.
+        var menu = new ContextMenu { Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
         for (var i = 0; i < names.Length; i++)
         {
             var language = Loc.Languages[i];
