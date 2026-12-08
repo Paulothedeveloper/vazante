@@ -91,5 +91,11 @@ static class Fakes
         new(When.AddHours(-(done % 97) * 7).AddMinutes(-done % 53), area, action, done, skipped, bytes, null);
 
     public static IReadOnlyList<DeletedFile> Deleted(bool huge) => Enumerable.Range(0, huge ? 3000 : 7)
-        .Select(i => new DeletedFile(i, huge ? Long + i + ".mov" : $"foto-{i:000}.jpg", huge ? Spaced : @"Fotos\2025\Ferias", 4 * MB + i, 0, When, null, [], (Recoverability)(i % 3))).ToList();
+        .Select(i => new DeletedFile(i, huge ? Long + i + ".mov" : Lost[i].Name, huge ? Spaced : Lost[i].Folder, huge ? 4 * MB + i : Lost[i].Size, 0, When.AddDays(-i), null, [], (Recoverability)(i % 3))).ToList();
+
+    static readonly (string Name, string Folder, long Size)[] Lost =
+    [
+        ("praia ao amanhecer.jpg", @"Fotos\2025\Férias", 3_914_220), ("contrato de aluguel.pdf", "Documentos", 412_877), ("aniversário.mp4", @"Vídeos\Família", 1_288_490_188),
+        ("planilha de gastos.xlsx", @"Documentos\Casa", 58_302), ("capa do disco.psd", "Projetos", 96_468_992), ("recado da mãe.m4a", "Downloads", 2_204_511), ("apresentação.pptx", @"Documentos\Trabalho", 14_680_064),
+    ];
 }
