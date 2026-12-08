@@ -18,9 +18,13 @@ public sealed class DirNode(string name, string path, DirNode? parent)
     internal DirNode? Parent { get; } = parent;
 }
 
+/// <summary>Um tipo dentro de <see cref="Category.Other"/>. Extensao "" = sem extensao; null = a soma dos demais.</summary>
+public sealed record TypeTotal(string? Extension, long Bytes, long Files, string Largest);
+
 /// <param name="Categories">Bytes por <see cref="Category"/>; a soma e o total varrido (Root.Bytes).</param>
 /// <param name="Unreadable">Pastas que nao puderam ser lidas (o conteudo delas nao esta em nenhum total).</param>
-public sealed record ScanResult(DirNode Root, IReadOnlyList<FileEntry> Largest, bool Cancelled, IReadOnlyList<long> Categories, int Unreadable);
+/// <param name="Others">Os bytes de <see cref="Category.Other"/> por extensao, maiores primeiro; a soma e exata.</param>
+public sealed record ScanResult(DirNode Root, IReadOnlyList<FileEntry> Largest, bool Cancelled, IReadOnlyList<long> Categories, int Unreadable, IReadOnlyList<TypeTotal> Others);
 
 public sealed record ScanProgress(long Files, long Bytes);
 
@@ -57,6 +61,9 @@ public static class SystemInfo
         return list.OrderByDescending(p => p.WorkingSet).ToList();
     }
 
+    /// <summary>Quantos tipos com extensao aparecem um a um; o resto vira uma linha so.</summary>
+    public const int OtherTypes = 40;
+
     /// <summary>
     /// Memoria limitada: so os maiores arquivos e as pastas ate <paramref name="depth"/> niveis ficam
     /// guardados (o que esta abaixo soma no ancestral; a UI reanalisa a pasta para descer).
@@ -70,6 +77,7 @@ public static class SystemInfo
         var cancelled = false;
         var categories = new long[Enum.GetValues<Category>().Length];
         var unreadable = 0;
+        var others = new Dictionary<string, (long Bytes, long Files, long Size, string Largest)>(StringComparer.OrdinalIgnoreCase);
         try
         {
             // A categoria por caminho e decidida uma vez por pasta e herdada, inclusive abaixo de "depth".
@@ -86,7 +94,14 @@ public static class SystemInfo
             {
                 if (item is not FileInfo f) continue;
                 var size = f.Length;
-                categories[(int)(state.Kind ?? Categorize.File(f.Name, state.Top))] += size;
+                var category = state.Kind ?? Categorize.File(f.Name, state.Top);
+                categories[(int)category] += size;
+                if (category == Category.Other)
+                {
+                    var extension = System.IO.Path.GetExtension(f.Name).ToLowerInvariant();
+                    var bigger = !others.TryGetValue(extension, out var t) || size > t.Size;
+                    others[extension] = (t.Bytes + size, t.Files + 1, bigger ? size : t.Size, bigger ? f.FullName : t.Largest);
+                }
                 state.Node.Bytes += size;
                 state.Node.Files++;
                 bytes += size;
@@ -105,6 +120,17 @@ public static class SystemInfo
         }
         foreach (var n in nodes) n.Children.Sort((a, b) => b.Bytes.CompareTo(a.Bytes));
         progress?.Report(new(files, bytes));
-        return new ScanResult(root, largest.UnorderedItems.Select(x => x.Element).OrderByDescending(f => f.Size).ToList(), cancelled, categories, unreadable);
+        return new ScanResult(root, largest.UnorderedItems.Select(x => x.Element).OrderByDescending(f => f.Size).ToList(), cancelled, categories, unreadable, Rank(others));
     });
+
+    static List<TypeTotal> Rank(Dictionary<string, (long Bytes, long Files, long Size, string Largest)> types)
+    {
+        var sorted = types.OrderByDescending(t => t.Value.Bytes).ThenBy(t => t.Key, StringComparer.Ordinal).ToList();
+        // Sem extensao sempre tem linha propria, mesmo fora do teto.
+        var shown = sorted.Where(t => t.Key.Length > 0).Take(OtherTypes).Select(t => t.Key).Append("").ToHashSet();
+        var rows = sorted.Where(t => shown.Contains(t.Key)).Select(t => new TypeTotal(t.Key, t.Value.Bytes, t.Value.Files, t.Value.Largest)).ToList();
+        var rest = sorted.Where(t => !shown.Contains(t.Key)).Select(t => t.Value).ToList();
+        if (rest.Count > 0) rows.Add(new(null, rest.Sum(r => r.Bytes), rest.Sum(r => r.Files), rest.MaxBy(r => r.Size).Largest));
+        return rows;
+    }
 }

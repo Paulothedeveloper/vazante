@@ -120,7 +120,7 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
     string Progressing() => seen is null ? Loc.T("loading") : Loc.T("scanning", Loc.Number(seen.Files), Loc.Bytes(seen.Bytes));
 
     /// <summary>Clicar num bloco leva a Armazenamento, aproveitando a analise pronta.</summary>
-    void Inspect(string root)
+    void Inspect(string root, bool other = false)
     {
         var done = scans.GetValueOrDefault(root);
         if (scanning == root)
@@ -131,6 +131,7 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         }
         Shell.Go("storage");
         var storage = (StorageScreen)Shell.Current;
+        storage.Prefer(other);
         if (done is not null) storage.Show(done);
         else _ = storage.Scan(root);
     }
@@ -188,7 +189,8 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         else
         {
             for (var i = 0; i < Kinds.Length; i++)
-                tiles.Add(new("map." + Kinds[i].Key, Loc.T("kind." + Kinds[i].Key), result.Categories[i], Kinds[i].Color, Kinds[i].Ink, Click));
+                tiles.Add(new("map." + Kinds[i].Key, Loc.T("kind." + Kinds[i].Key), result.Categories[i], Kinds[i].Color, Kinds[i].Ink,
+                    i == (int)Category.Other ? () => Inspect(disk.Root, other: true) : Click));
             // O que o disco diz que esta ocupado e a varredura nao somou aparece como tal.
             tiles.Add(new("map.unread", Loc.T(result.Cancelled ? "kind.pending" : "kind.unread"), used - result.Categories.Sum(), "Borda", "Texto", Click));
         }

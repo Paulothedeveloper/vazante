@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -164,9 +163,5 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         _ => null,
     };
 
-    void Explore()
-    {
-        if (Data.Sandbox is null && Folder(Batch) is { } dir)
-            Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{dir}\"");
-    }
+    void Explore() => Ui.Explore(Data, Folder(Batch));
 }

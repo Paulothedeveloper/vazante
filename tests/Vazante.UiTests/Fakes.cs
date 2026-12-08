@@ -36,7 +36,7 @@ static class Fakes
             return node;
         }
         data.Scan = (root, _, _) => Task.FromResult(new ScanResult(Counted(root), [], false,
-            (huge ? new[] { 1, 1, 1, 900_000, 1, 1, 1, 1, 1 } : [38, 64, 212, 242, 31, 9, 6, 22, 57]).Select(gb => gb * (huge ? MB : GB)).ToList(), huge ? 1234 : 0));
+            (huge ? new[] { 1, 1, 1, 900_000, 1, 1, 1, 1, 1 } : [38, 64, 212, 242, 31, 9, 6, 22, 57]).Select(gb => gb * (huge ? MB : GB)).ToList(), huge ? 1234 : 0, Types(huge)));
 
         data.Caches = _ => Task.FromResult<IReadOnlyList<CachePreview>>(Many<CachePreview>(
             [Cache("temp", 1840, 642 * MB), Cache("d3d", 214, 388 * MB), Cache("npm", 9120, 2 * GB), Cache("pip", 412, 731 * MB), Cache("crashdumps", 6, 118 * MB)],
@@ -70,6 +70,21 @@ static class Fakes
              Act("programas", "desinstalador: Compactador Brisa", 1, 0, 0), Act("recuperacao", "recuperar", 7, 2, 55 * MB), Act("lote", "restaurar", 6, 1, 3 * MB), Act("lote", "excluir", 900, 0, 2 * GB)],
             i => Act("programas", "desinstalador: " + Long + i, 1_000_000, 1_000_000, 999 * GB)).ToList();
         return data;
+    }
+
+    /// <summary>Tipos inventados de "Outros"; somam exatamente o bloco do mapa (57 GB, ou 1 MB no gigante).</summary>
+    public static IReadOnlyList<TypeTotal> Types(bool huge)
+    {
+        if (huge) return [new("." + Long, MB, 98_000_000, @"C:\Exemplo\" + Long)];
+        (string? Extension, long MB, long Files, string Largest)[] rows =
+        [
+            ("", 14_540, 3_204, @"Modelos\pesos-do-modelo"), (".exe", 11_780, 1_912, @"Instaladores\estudio-de-video.exe"), (".vhdx", 9_310, 3, @"Maquinas\ambiente-de-teste.vhdx"),
+            (".dll", 7_260, 21_408, @"Ferramentas\motor-grafico.dll"), (".gguf", 5_940, 4, @"Modelos\assistente-local.gguf"), (".qcow2", 4_120, 2, @"Maquinas\servidor.qcow2"),
+            (".dat", 2_330, 877, @"Dados\indice.dat"), (".pak", 1_610, 96, @"Aplicativos\recursos.pak"), (".bin", 902, 340, @"Dados\firmware.bin"),
+        ];
+        var list = rows.Select(r => new TypeTotal(r.Extension, r.MB * MB, r.Files, @"C:\Exemplo\" + r.Largest)).ToList();
+        list.Add(new(null, 57 * GB - list.Sum(t => t.Bytes), 6_518, @"C:\Exemplo\Diversos\cache.idx"));
+        return list;
     }
 
     static CachePreview Cache(string id, int files, long bytes) =>

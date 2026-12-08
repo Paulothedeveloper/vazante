@@ -14,7 +14,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     ScanResult? result;
     readonly Stack<DirNode> parents = new();
     DirNode? node;
-    bool largest;
+    string view = "st.tree";
     IReadOnlyList<string>? roots;
     IReadOnlyList<Disk> disks = [];
 
@@ -43,6 +43,14 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         Redraw();
     }
 
+    /// <summary>Bloco "Outros" do mapa abre a aba dos tipos; os demais voltam a uma das outras.</summary>
+    public void Prefer(bool other)
+    {
+        if (other) view = "st.other";
+        else if (view == "st.other") view = "st.tree";
+        Redraw();
+    }
+
     void Apply(ScanResult r)
     {
         result = r;
@@ -57,7 +65,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     }
 
     ListBox? list;
-    Button? enter, up;
+    Button? enter, up, open;
 
     // De onde: unidades e pasta na mesma linha.
     protected override IEnumerable<UIElement> Chooser()
@@ -82,14 +90,20 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     protected override IEnumerable<UIElement> Tabs()
     {
         if (result is null) yield break;
-        yield return Ui.Tab("st.tree", Loc.T("st.tree"), "st", !largest, () => Switch(false));
-        yield return Ui.Tab("st.largest", Loc.T("st.largest"), "st", largest, () => Switch(true));
+        foreach (var id in new[] { "st.tree", "st.largest", "st.other" })
+            yield return Ui.Tab(id, Loc.T(id), "st", view == id, () => Switch(id));
         if (!Listing || Error is not null) yield break;
         var again = Ui.Button("refresh", Loc.T("refresh"), () => { _ = Scan(result.Root.Path); });
         again.Margin = new(16, 0, 8, 0);
         again.VerticalAlignment = VerticalAlignment.Top;
         yield return again;
-        if (largest) yield break;
+        if (view == "st.other")
+        {
+            yield return open = Ui.Button("st.open", Loc.T("st.open"), Explore);
+            open.VerticalAlignment = VerticalAlignment.Top;
+            open.Offer(false);
+        }
+        if (view != "st.tree") yield break;
         yield return up = Ui.Button("st.up", Loc.T("st.up"), () => { node = parents.Pop(); Render(); });
         up.VerticalAlignment = VerticalAlignment.Top;
         up.Offer(parents.Count > 0);
@@ -102,10 +116,15 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
 
     static string Short(string root) => root.Length <= 3 ? root : Path.GetFileName(PathUtil.Normalize(root));
 
-    void Switch(bool value)
+    void Switch(string value)
     {
-        largest = value;
+        view = value;
         Shell.Dispatcher.BeginInvoke(Swap);
+    }
+
+    void Explore()
+    {
+        if (list?.SelectedItem is Row { Tag: TypeTotal type }) Ui.Explore(Data, Path.GetDirectoryName(type.Largest));
     }
 
     void Enter()
@@ -126,7 +145,9 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         var where = Ui.Line($"{node.Path}  ({Loc.Bytes(node.Bytes)}, {Loc.T("files", Loc.Number(node.Files))})", Ui.Small, "Texto2");
         where.Margin = new(0, 0, 0, 8);
 
-        if (largest)
+        if (view == "st.other") return Types(where);
+
+        if (view == "st.largest")
         {
             list = Ui.List(Loc.T("st.largest"), result.Largest.Select(f => new Row
             {
@@ -161,6 +182,26 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             else return;
             e.Handled = true;
         };
+        return Ui.Fill(where.Dock(Dock.Top), current);
+    }
+
+    UIElement Types(TextBlock where)
+    {
+        var types = result!.Others;
+        if (types.Count == 0) return Ui.Empty(Loc.T("st.noother"), Ui.Button("st.see", Loc.T("st.tree"), () => Switch("st.tree"), "Primario"));
+        // Esta aba e sempre da analise inteira, nao da pasta em que a arvore esta.
+        where.Text = $"{result.Root.Path}  ({Loc.T("kind.other")}: {Loc.Bytes(types.Sum(t => t.Bytes))}, {Loc.T("files", Loc.Number(types.Sum(t => t.Files)))})";
+        where.ToolTip = where.Text;
+        var current = list = Ui.List(Loc.T("st.other"), types.Select(t => new Row
+        {
+            Title = t.Extension switch { null => Loc.T("st.moretypes"), "" => Loc.T("st.noext"), var e => e },
+            Detail = Path.GetFileName(t.Largest),
+            Info = Loc.Number(t.Files),
+            Value = Loc.Bytes(t.Bytes),
+            Tag = t,
+        }).ToList(), new Cols("col.type", detail: ("col.largest", 0), info: ("col.files", 120), value: ("col.size", 112)));
+        // Explorer fica desligado no modo de teste, como na Limpeza.
+        current.SelectionChanged += (_, _) => { open?.Offer(current.SelectedItem is Row && Data.Sandbox is null); };
         return Ui.Fill(where.Dock(Dock.Top), current);
     }
 }

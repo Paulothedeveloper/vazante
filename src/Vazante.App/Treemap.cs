@@ -67,7 +67,7 @@ internal sealed class Treemap : Panel
         var small = tiles.Where(t => t.Color is not null).TakeLast(count).ToList();
         var list = tiles.Where(t => !small.Contains(t)).Select(t => (t, (string?)null)).ToList();
         if (small.Count > 0)
-            list.Add((new Tile("map.small", Loc.T("map.small"), small.Sum(t => t.Bytes), "Realce", "Texto", small[0].Click),
+            list.Add((new Tile("map.small", Loc.T("map.small"), small.Sum(t => t.Bytes), "Realce", "Texto", (small.FirstOrDefault(t => t.Id != "map.other") ?? small[0]).Click),
                 string.Join("\n", small.Select(t => t.Name + ": " + Loc.Bytes(t.Bytes)))));
         return [.. list.OrderByDescending(x => x.Item1.Bytes)];
     }

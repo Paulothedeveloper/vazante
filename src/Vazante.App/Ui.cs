@@ -122,6 +122,13 @@ internal static class Ui
         button.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>Abre a pasta no Explorer; desligado no modo de teste.</summary>
+    public static void Explore(Data data, string? folder)
+    {
+        if (data.Sandbox is null && folder is not null)
+            System.Diagnostics.Process.Start(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{folder}\"");
+    }
+
     public static string DiskLabel(Core.Disk d)
     {
         var name = d.Root.TrimEnd('\\');

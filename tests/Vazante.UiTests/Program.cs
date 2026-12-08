@@ -384,7 +384,7 @@ static class Program
                     foreach (var tab in tabs)
                     {
                         if (tab.Length > 0) await Click(target, tab);
-                        var views = area == "storage" && size != "empty" ? new[] { "st.tree", "st.largest" } : [""];
+                        var views = area == "storage" && size != "empty" ? new[] { "st.tree", "st.largest", "st.other" } : [""];
                         foreach (var view in views)
                         {
                             if (view.Length > 0) await Click(target, view);
@@ -431,6 +431,24 @@ static class Program
         await Click(shell, "map.videos");
         await Settle(shell);
         Check("bloco leva a Armazenamento", shell.Current.Id == "storage", shell.Current.Id);
+        Check("bloco comum nao abre a aba dos tipos", Find(shell, "st.tree") is RadioButton { IsChecked: true });
+        await Go(shell, "overview");
+        await Click(shell, "map.other");
+        await Settle(shell);
+        Check("bloco Outros abre a aba dos tipos", shell.Current.Id == "storage" && Find(shell, "st.other") is RadioButton { IsChecked: true });
+        var types = MainList(shell).Items.Cast<Row>().ToList();
+        Check("aba Outros: sem extensao e demais tipos com nome", types.Count == Fakes.Types(false).Count && types[0].Title == Loc.T("st.noext") && types[^1].Title == Loc.T("st.moretypes"),
+            string.Join(", ", types.Select(r => r.Title)));
+        Check("aba Outros soma o bloco do mapa", types.Sum(r => ((TypeTotal)r.Tag!).Bytes) == 57L << 30);
+        MainList(shell).SelectedIndex = 0;
+        await Idle();
+        Check("modo de teste: abrir pasta desligado", Shell.Find((DependencyObject)shell.Content, "st.open") is null);
+        Measured(shell, "aba Outros");
+        Shot(shell, "storage-outros-1280x800");
+        await Go(shell, "overview");
+        await Click(shell, "map.videos");
+        await Settle(shell);
+        Check("outro bloco depois volta para Pastas", Find(shell, "st.tree") is RadioButton { IsChecked: true });
 
         // Analise em andamento: ocupado e livre na hora, progresso e cancelar.
         var gate = new TaskCompletionSource<ScanResult>();
@@ -438,7 +456,7 @@ static class Program
         data.Scan = async (root, _, ct) =>
         {
             try { return await gate.Task.WaitAsync(ct); }
-            catch (OperationCanceledException) { return new ScanResult(new DirNode("raiz", root, null), [], true, new long[9], 0); }
+            catch (OperationCanceledException) { return new ScanResult(new DirNode("raiz", root, null), [], true, new long[9], 0, []); }
         };
         await Go(shell, "overview");
         await Click(shell, "disk.D:\\");
@@ -670,6 +688,19 @@ static class Program
                     using var file = File.Create(Path.Combine(folder, huge ? $"arquivo {j} " + new string('a', 180) + ".bin" : $"{i + 1}-{j + 1} {files[(i + j) % files.Length]}"));
                     file.SetLength((names.Length - i) * (j + 1) * 400_000L / (huge ? 10 : 1) + (huge ? 0 : i * 137_111L + j * 52_363L));
                 }
+        }
+        // Tipos que caem em Outros; no gigante, mais que o teto.
+        var loose = Path.Combine(root, "Programas portáteis");
+        if (!Directory.Exists(loose))
+        {
+            Directory.CreateDirectory(loose);
+            string[] kinds = size == "huge" ? Enumerable.Range(0, 60).Select(i => "tipo" + i + new string('e', 40)).ToArray() : ["exe", "dll", "vhdx", "gguf", "qcow2", "dat"];
+            for (var i = 0; i < kinds.Length; i++)
+            {
+                using var file = File.Create(Path.Combine(loose, $"modelo {i + 1}.{kinds[i]}"));
+                file.SetLength((kinds.Length - i) * 311_111L);
+            }
+            File.WriteAllText(Path.Combine(loose, "LEIAME"), "x");
         }
         await ((StorageScreen)shell.Current).Scan(root);
         await Settle(shell);
