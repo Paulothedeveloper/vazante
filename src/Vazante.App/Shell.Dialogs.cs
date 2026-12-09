@@ -38,6 +38,7 @@ internal sealed partial class Shell
         }
         body.IsEnabled = banner.IsEnabled = false;
         this.language.Visibility = Visibility.Hidden;
+        this.theme.Visibility = Visibility.Hidden;
     }
 
     Task<bool> Open(Func<UIElement> build, string focus)
@@ -61,6 +62,7 @@ internal sealed partial class Shell
         dialogBuilder = null;
         body.IsEnabled = banner.IsEnabled = true;
         language.Visibility = Visibility.Visible;
+        theme.Visibility = Visibility.Visible;
         Dismiss();
         answer?.TrySetResult(value);
     }

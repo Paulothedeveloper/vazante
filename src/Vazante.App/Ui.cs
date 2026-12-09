@@ -308,6 +308,23 @@ internal static class Ui
         return button;
     }
 
+    /// <summary>Alterna entre tema escuro e claro na barra de titulo.</summary>
+    public static Button ThemeToggle(Action toggle)
+    {
+        var next = Loc.T(AppTheme.IsLight ? "theme.dark" : "theme.light");
+        var button = Button("theme", next, toggle, "Janela");
+        var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        var icon = Icon(AppTheme.IsLight ? "Icon.moon" : "Icon.sun", 16, 1.75);
+        icon.Margin = new(0, 0, 6, 0);
+        panel.Children.Add(icon);
+        panel.Children.Add(new TextBlock { Text = next, VerticalAlignment = VerticalAlignment.Center });
+        button.Content = panel;
+        AutomationProperties.SetName(button, Loc.T("theme") + ": " + next);
+        button.Width = double.NaN;
+        button.Padding = new(10, 0, 10, 0);
+        return button;
+    }
+
     public static IEnumerable<T> Selected<T>(this ListBox list) => list.SelectedItems.Cast<Row>().Select(r => (T)r.Tag!);
 
     public static TextBox Search(string label, string value, Action<string> changed)

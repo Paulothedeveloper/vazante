@@ -14,7 +14,7 @@ O Vazante roda só no seu computador. Não tem conta, telemetria, anúncio nem c
 |---|---|
 | `diarios\*.jsonl` | origem e destino de cada arquivo movido, para desfazer |
 | `atividade.jsonl` | histórico mostrado na tela Atividade |
-| `idioma.txt`, `dicas.txt` | idioma escolhido e dicas já vistas |
+| `idioma.txt`, `tema.txt`, `dicas.txt` | idioma, tema (escuro ou claro) e dicas já vistas |
 | `vazante.log` | erros, com caminhos, nome de usuário e do computador removidos |
 
 A quarentena fica na pasta `_VAZANTE-QUARENTENA` da própria unidade.
@@ -27,6 +27,6 @@ Vazante runs only on your computer. No account, telemetry, ads or network connec
 
 **It reads**, when you use the matching screen: file and folder names, sizes and dates; known cache folders; your Recycle Bin items; installed programs; processes and memory; in Recovery (as administrator), the file table of an NTFS drive.
 
-**It writes** to `%LOCALAPPDATA%\Vazante`: undo journals (`diarios`), activity history (`atividade.jsonl`), language and seen tips (`idioma.txt`, `dicas.txt`) and an error log with paths, user and computer names removed (`vazante.log`). Quarantined files stay in `_VAZANTE-QUARENTENA` on their own drive.
+**It writes** to `%LOCALAPPDATA%\Vazante`: undo journals (`diarios`), activity history (`atividade.jsonl`), language, theme and seen tips (`idioma.txt`, `tema.txt`, `dicas.txt`) and an error log with paths, user and computer names removed (`vazante.log`). Quarantined files stay in `_VAZANTE-QUARENTENA` on their own drive.
 
 **Deleting:** the uninstaller option to also remove preferences, history and error log is unchecked by default. Quarantine and journals of anything you can still undo are never deleted.

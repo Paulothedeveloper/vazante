@@ -35,6 +35,7 @@ internal sealed partial class Shell : Window
     readonly Grid body = new();
     readonly Grid overlay = new() { Visibility = Visibility.Collapsed };
     readonly StackPanel rail = new();
+    readonly ContentControl theme = new() { Focusable = false };
     readonly ContentControl language = new() { Focusable = false };
     readonly StackPanel banner = new();
     readonly ContentControl host = new() { Focusable = false };
@@ -100,9 +101,11 @@ internal sealed partial class Shell : Window
         Content = root;
 
         Loc.Changed += Rebuild;
+        AppTheme.Changed += Rebuild;
         Closed += (_, _) =>
         {
             Loc.Changed -= Rebuild;
+            AppTheme.Changed -= Rebuild;
             foreach (var s in Screens.Values.OfType<IDisposable>()) s.Dispose();
         };
         SizeChanged += (_, _) => FitMaximized();
@@ -132,6 +135,17 @@ internal sealed partial class Shell : Window
             Loc.Set(language);
             Settings.SaveLanguage(Data.Env, language);
             Focus("lang");
+        });
+    }
+
+    void ToggleTheme()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            var next = !AppTheme.IsLight;
+            AppTheme.Apply(next);
+            Settings.SaveTheme(Data.Env, next);
+            Focus("theme");
         });
     }
 

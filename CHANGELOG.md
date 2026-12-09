@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0 (2026-12-09)
+
+- Tema Claro (paleta pergaminho quente derivada de Olive Garden Feast + Fiery Ocean, contraste `>= 4,5:1` medido em todas as 9 áreas, diálogos e recuperação) com alternância ao vivo na barra de título (`Claro` / `Escuro`) e persistência em `tema.txt` (removido junto das preferências na desinstalação opcional).
+
 ## 1.3.0 (2026-12-09)
 
 - Bloco "Outros" aberto por tipo de arquivo em Armazenamento (soma exata, sem extensão separada, teto de 40 tipos + Demais tipos).
