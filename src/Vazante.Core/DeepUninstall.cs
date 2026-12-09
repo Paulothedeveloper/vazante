@@ -10,7 +10,7 @@ public sealed record LeftoverItem(LeftoverKind Kind, string Path, string? ValueN
 
 public sealed record DeepScanRoots(IReadOnlyList<string> SearchDirs, IReadOnlyList<string> ShortcutDirs, bool IncludeRegistry);
 
-public sealed record DeepCleanResult(int Removed, int Skipped, long Bytes, IReadOnlyList<(string Path, string Reason)> Failed);
+public sealed record DeepCleanResult(int Removed, int Skipped, long Bytes, IReadOnlyList<(string Path, string Reason)> Failed, string? RegBackupId = null);
 
 /// <summary>
 /// Varredura e limpeza profunda de sobras apos desinstalacao (estilo Geek Uninstaller),
@@ -241,7 +241,7 @@ public static partial class DeepUninstall
 
     static string HiveName(RegistryHive hive) => hive == RegistryHive.LocalMachine ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER";
 
-    static (RegistryHive Hive, RegistryView View, string SubPath)? ParseRegistryPath(string full)
+    internal static (RegistryHive Hive, RegistryView View, string SubPath)? ParseRegistryPath(string full)
     {
         if (full.StartsWith(@"HKEY_CURRENT_USER\", StringComparison.OrdinalIgnoreCase))
             return (RegistryHive.CurrentUser, RegistryView.Default, full[18..]);
@@ -285,9 +285,11 @@ public static partial class DeepUninstall
             }
         }
 
+        string? batchId = null;
         if (entries.Count > 0)
         {
             var q = await new Batches(env).QuarantineAsync(entries, null, ct).ConfigureAwait(false);
+            batchId = q.BatchId;
             removed += q.Done;
             bytes += q.Bytes;
             foreach (var f in q.Skipped) { skipped++; failed.Add((f.Path, f.Reason)); }
@@ -305,12 +307,14 @@ public static partial class DeepUninstall
             progress?.Report(++step);
         }
 
-        // 2. Registro (exclusao cirurgica sob allowlist + lock operacional).
+        // 2. Registro: backup automatico (.reg + .json) antes da exclusao cirurgica sob allowlist + lock operacional.
         var regItems = items.Where(i => i.Kind is LeftoverKind.RegistryKey or LeftoverKind.RegistryValue).ToList();
+        string? regBackupId = null;
         if (regItems.Count > 0)
         {
             using (OpLock.Acquire(env.LockName))
             {
+                regBackupId = RegBackup.Capture(env, program, batchId, regItems)?.Id;
                 foreach (var item in regItems)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -354,7 +358,7 @@ public static partial class DeepUninstall
         }
 
         env.Activity.Add(new(DateTime.UtcNow, "programas", "limpeza profunda: " + program.Name, removed, skipped, bytes, null));
-        return new(removed, skipped, bytes, failed);
+        return new(removed, skipped, bytes, failed, regBackupId);
     }
 
     static bool IsReparse(string path)

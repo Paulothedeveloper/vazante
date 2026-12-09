@@ -12,6 +12,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
 
     IReadOnlyList<CachePreview> caches = [];
     IReadOnlyList<Batch> batches = [];
+    IReadOnlyList<RegBackupRecord> regBackups = [];
     bool quarantine;
     string filter = "";
     // Redesenhar (aviso dispensado, idioma, aba, reanalise) nao pode remarcar o que o usuario tirou.
@@ -27,12 +28,23 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
     {
         var found = await Data.Caches(ct);
         var all = await Task.Run(Data.Batches, ct);
-        return (found, all);
+        var regs = await Task.Run(Data.RegBackups, ct);
+        return (found, all, regs);
     }, r =>
     {
         caches = r.found.Where(p => p.Files.Count > 0).OrderByDescending(p => p.Bytes).ToList();
         batches = r.all.Where(b => b.Kind == BatchKind.Quarantine && b.State is not (BatchState.Restored or BatchState.Deleted or BatchState.Empty)).ToList();
+        regBackups = r.regs;
     });
+
+    List<RegBackupRecord> StandaloneRegs()
+    {
+        var batchIds = batches.Select(b => b.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return regBackups.Where(r => string.IsNullOrEmpty(r.BatchId) || !batchIds.Contains(r.BatchId)).ToList();
+    }
+
+    RegBackupRecord? LinkedReg(Batch b) =>
+        regBackups.FirstOrDefault(r => string.Equals(r.BatchId, b.Id, StringComparison.OrdinalIgnoreCase));
 
     static string Name(CacheDef def) => Strings.All.ContainsKey("cache." + def.Id) ? Loc.T("cache." + def.Id) : def.Name;
 
@@ -41,7 +53,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
     protected override IEnumerable<UIElement> Tabs() =>
     [
         Ui.Tab("cl.caches", Loc.T("cl.caches"), "cl", !quarantine, () => Switch(false), "Modo"),
-        Ui.Tab("cl.quarantine", Loc.T("cl.quarantine", Loc.Number(batches.Count)), "cl", quarantine, () => Switch(true), "Modo"),
+        Ui.Tab("cl.quarantine", Loc.T("cl.quarantine", Loc.Number(batches.Count + StandaloneRegs().Count)), "cl", quarantine, () => Switch(true), "Modo"),
     ];
 
     Button Analyze(string? style = null) => Ui.Button("analyze", Loc.T("analyze"), () => { Notice = null; _ = Refresh(); }, style);
@@ -59,7 +71,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             yield return box;
             yield break;
         }
-        if (batches.Count == 0) yield break;
+        if (batches.Count == 0 && StandaloneRegs().Count == 0) yield break;
         yield return restore = Ui.Button("cl.restore", Loc.T("cl.restore"), () => { _ = Restore(); });
         yield return delete = Ui.Button("cl.delete", Loc.T("cl.delete"), () => { _ = Delete(); }, "Perigo");
         yield return open = Ui.Button("cl.open", Loc.T("cl.open"), Explore);
@@ -89,6 +101,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
 
     List<CachePreview> Chosen => list?.Selected<CachePreview>().ToList() ?? [];
     Batch? Batch => (list?.SelectedItem as Row)?.Tag as Batch;
+    RegBackupRecord? SelectedReg => (list?.SelectedItem as Row)?.Tag as RegBackupRecord;
 
     void Update()
     {
@@ -107,7 +120,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         }
         else if (restore is not null)
         {
-            var can = BatchRows.Actionable(Batch) && !Shell.Busy;
+            var can = (BatchRows.Actionable(Batch) || SelectedReg is not null) && !Shell.Busy;
             restore.Offer(can);
             delete!.Offer(can);
             // Explorer fica desligado no modo de teste, como qualquer outro processo externo.
@@ -146,11 +159,43 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         }
         else
         {
-            list = batches.Count == 0 ? null : Ui.List(Loc.T("nav.cleanup"), batches.Select(BatchRows.Row).ToList(), BatchRows.Columns);
+            var standaloneRegs = StandaloneRegs();
+            var qRows = batches.Select(b =>
+            {
+                var r = BatchRows.Row(b);
+                if (LinkedReg(b) is null) return r;
+                return new Row
+                {
+                    Title = r.Title + Loc.T("cl.reg.suffix"),
+                    Detail = r.Detail,
+                    Info = r.Info,
+                    InfoFont = r.InfoFont,
+                    Extra = r.Extra,
+                    Value = r.Value,
+                    SortInfo = r.SortInfo,
+                    SortExtra = r.SortExtra,
+                    SortValue = r.SortValue,
+                    Tag = b,
+                };
+            }).Concat(standaloneRegs.Select(reg => new Row
+            {
+                Title = Loc.T("cl.reg.title", reg.ProgramName),
+                Detail = Loc.T("state.InQuarantine"),
+                Info = Loc.Number(reg.Keys.Count),
+                InfoFont = Ui.Mono,
+                Extra = Loc.Date(reg.CreatedUtc),
+                Value = "",
+                SortInfo = reg.Keys.Count,
+                SortExtra = reg.CreatedUtc.Ticks,
+                SortValue = 0,
+                Tag = reg,
+            })).ToList();
+
+            list = qRows.Count == 0 ? null : Ui.List(Loc.T("nav.cleanup"), qRows, BatchRows.Columns);
             if (list is null) body = Ui.Empty(Loc.T("cl.noquarantine"), Ui.Button("cl.see", Loc.T("cl.see"), () => Switch(false), "Primario"));
             else
             {
-                var sum = Ui.MonoLine(Loc.T("cl.qsummary", Loc.Bytes(batches.Sum(b => b.Bytes)), Loc.Number(batches.Count)), Ui.Small, "Texto2", FontWeights.Medium);
+                var sum = Ui.MonoLine(Loc.T("cl.qsummary", Loc.Bytes(batches.Sum(b => b.Bytes)), Loc.Number(qRows.Count)), Ui.Small, "Texto2", FontWeights.Medium);
                 sum.Margin = new(0, 0, 0, 8);
                 body = Ui.Fill(sum.Dock(Dock.Top), list);
             }
@@ -178,18 +223,44 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
 
     async Task Restore()
     {
+        if (SelectedReg is { } reg)
+        {
+            if (!await Shell.Confirm(() => Loc.T("cl.restore.title"), () => Ui.Wrap(Loc.T("cl.reg.restore.body", Loc.Number(reg.Keys.Count), reg.ProgramName)), "cl.restore")) return;
+            await Operate(reg.Keys.Count, (_, ct) => Data.RestoreRegBackup(reg.Id, ct), r =>
+                new(() => Loc.T("cl.reg.restored", Loc.Number(r.Restored)),
+                    () => r.Failed.Select(f => new Row { Title = f.Path, Extra = Loc.Reason(f.Reason) }).ToList(),
+                    Failed: r.Restored == 0 && r.Skipped > 0));
+            await Refresh();
+            return;
+        }
         if (Batch is not { } b) return;
-        if (!await Shell.Confirm(() => Loc.T("cl.restore.title"), () => Ui.Wrap(Loc.T("cl.restore.body", Loc.Number(b.Count), Loc.Bytes(b.Bytes))), "cl.restore")) return;
-        await Operate(b.Count, (p, ct) => new Batches(Data.Env).UndoAsync(b.Id, p, ct), Summary);
+        var linked = LinkedReg(b);
+        var body = Loc.T("cl.restore.body", Loc.Number(b.Count), Loc.Bytes(b.Bytes))
+            + (linked is not null ? "\n\n" + Loc.T("cl.reg.restore.body", Loc.Number(linked.Keys.Count), linked.ProgramName) : "");
+        if (!await Shell.Confirm(() => Loc.T("cl.restore.title"), () => Ui.Wrap(body), "cl.restore")) return;
+        await Operate(b.Count, async (p, ct) =>
+        {
+            var res = await new Batches(Data.Env).UndoAsync(b.Id, p, ct);
+            if (linked is not null && !res.Cancelled) await Data.RestoreRegBackup(linked.Id, ct);
+            return res;
+        }, Summary);
         await Refresh();
     }
 
     async Task Delete()
     {
+        if (SelectedReg is { } reg)
+        {
+            if (!await Shell.Confirm(() => Loc.T("cl.delete.title"), () => Ui.Wrap(Loc.T("cl.reg.delete.body", reg.ProgramName)), "delete", danger: true)) return;
+            Data.DeleteRegBackup(reg.Id);
+            await Refresh();
+            return;
+        }
         if (Batch is not { } b) return;
         var (count, bytes) = (b.Count, b.Bytes);
         if (!await Shell.Confirm(() => Loc.T("cl.delete.title"), () => Ui.Wrap(Loc.T("cl.delete.body", Loc.Number(count), Loc.Bytes(bytes)) + "\n\n" + BatchRows.Row(b).Title), "delete", danger: true)) return;
         await Operate(count, (p, ct) => new Batches(Data.Env).DeleteAsync(b.Id, count, bytes, p, ct), Summary);
+        if (LinkedReg(b) is { } linked) Data.DeleteRegBackup(linked.Id);
         await Refresh();
     }
 

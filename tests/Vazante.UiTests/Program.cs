@@ -306,6 +306,7 @@ static class Program
         await RedesignChecks(temp);
         await LightThemeChecks(temp);
         await FiltersAndDeepUninstallChecks(temp);
+        await RecoveryV32UiChecks(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
     }
@@ -551,6 +552,71 @@ static class Program
         Measured(rec, "3.1.0 recuperacao com filtros de estado");
         Shot(rec, "v310-recuperacao-filtros");
         rec.Close();
+    }
+
+    /// <summary>Regressao 3.2.0: TRIM, copias de sombra, carving, filtro por categoria, previa em memoria e backup de registro na quarentena.</summary>
+    static async Task RecoveryV32UiChecks(string temp)
+    {
+        Loc.Set("pt-BR");
+        AppTheme.Apply(false);
+
+        // 1. Recuperacao: categorias, TRIM, assinatura, copia de sombra, coluna Alterado e previa segura em memoria
+        var recData = Fakes.Make(Path.Combine(temp, "v320-rec"), "normal");
+        var rec = await Open(recData, StartMode.Recovery);
+        var recScreen = (RecoveryScreen)rec.Current;
+        var now = new DateTime(2026, 12, 8, 15, 30, 0, DateTimeKind.Utc);
+        recScreen.found =
+        [
+            new(1, "relatorio-trim.pdf", @"Documentos\2026", 120_000, 120_000, now, null, [], Recoverability.Good, TrimZeroed: true, SourceKind: RecoverySource.Ntfs),
+            new(2, "instalador-app.exe", @"_assinaturas\Programas", 14_500_000, 14_500_000, null, null, [], Recoverability.Good, SourceKind: RecoverySource.Carved),
+            new(3, "contrato-vss.txt", @"_copia-de-sombra\HarddiskVolumeShadowCopy1\Docs", 48, 48, now, "Conteudo recuperado com seguranca na memoria."u8.ToArray(), [], Recoverability.Good, SourceKind: RecoverySource.ShadowCopy),
+            new(4, "foto-ferias.jpg", @"Fotos\2026", 3_800_000, 3_800_000, now, null, [], Recoverability.Partial, SourceKind: RecoverySource.Ntfs),
+        ];
+        recScreen.Render();
+        await Idle();
+
+        var rcList = MainList(rec);
+        var rows = rcList.Items.Cast<Row>().ToList();
+        Check("3.2.0 recuperacao: mostra TRIM zerado", rows.Any(r => r.Info == Loc.T("rc.trimzero")));
+        Check("3.2.0 recuperacao: mostra assinatura e copia de sombra", rows.Any(r => r.Info == Loc.T("rc.carved")) && rows.Any(r => r.Info == Loc.T("rc.shadow")));
+        Check("3.2.0 recuperacao: mostra data modificado", rows.Any(r => r.Extra.Length > 0));
+        Measured(rec, "3.2.0 recuperacao completa");
+        Shot(rec, "v320-recuperacao-completa");
+
+        // Filtra categoria Programas pelo menu Tipo
+        var typeBtn = (Button)Find(rec, "rc.type");
+        typeBtn.ContextMenu!.Items.Cast<MenuItem>().Single(m => (string)m.Tag == "programs").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Idle();
+        Check("3.2.0 recuperacao: filtro por categoria Programas acha .exe", rcList.Items.Count == 1 && ((Row)rcList.Items[0]).Title == "instalador-app.exe");
+        typeBtn.ContextMenu!.Items.Cast<MenuItem>().Single(m => (string)m.Tag == "").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Idle();
+
+        // Seleciona texto residente -> Previa abre modal seguro em memoria
+        rcList.SelectedItem = rcList.Items.Cast<Row>().Single(r => r.Title == "contrato-vss.txt");
+        await Idle();
+        Check("3.2.0 recuperacao: botao Previa ativo para texto recuperavel", Find(rec, "rc.preview") is Button { IsEnabled: true });
+        var prevTask = recScreen.ShowPreview();
+        await Until(() => rec.DialogOpen, "modal de previa");
+        Measured(rec, "3.2.0 modal previa em memoria");
+        Shot(rec, "v320-recuperacao-previa");
+        await Click(rec, "keep");
+        await prevTask;
+        rec.Close();
+
+        // 2. Quarentena: exibe backup de registro de desinstalacao profunda
+        var clData = Fakes.Make(Path.Combine(temp, "v320-cl"), "normal");
+        var regRec = RegBackup.SaveSnapshot(clData.Env, "Aurora Studio", null, [
+            new RegKeyBackup(@"HKEY_CURRENT_USER\Software\AuroraStudio", [new RegValueBackup("Opt", Microsoft.Win32.RegistryValueKind.String, "1", null, null, null)]),
+        ]);
+        clData.RegBackups = () => [regRec];
+        var shell = await Open(clData);
+        await Go(shell, "cleanup");
+        await Click(shell, "cl.quarantine");
+        var qRows = MainList(shell).Items.Cast<Row>().ToList();
+        Check("3.2.0 quarentena: lista backup de registro da limpeza profunda", qRows.Any(r => r.Title == Loc.T("cl.reg.title", "Aurora Studio")));
+        Measured(shell, "3.2.0 quarentena com backup de registro");
+        Shot(shell, "v320-quarentena-registro");
+        shell.Close();
     }
 
     /// <summary>O gancho de verdade do app: erro nao tratado vira log limpo e um unico dialogo.</summary>

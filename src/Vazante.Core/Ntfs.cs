@@ -9,8 +9,11 @@ public readonly record struct Run(long Lcn, long Clusters);
 
 public enum Recoverability { Good, Partial, Lost }
 
+public enum RecoverySource { Ntfs, Carved, Fat32, ExFat, ShadowCopy }
+
 public sealed record DeletedFile(long Record, string Name, string Folder, long Size, long Initialized, DateTime? ModifiedUtc,
-    byte[]? Resident, IReadOnlyList<Run> Runs, Recoverability State);
+    byte[]? Resident, IReadOnlyList<Run> Runs, Recoverability State,
+    bool TrimZeroed = false, RecoverySource SourceKind = RecoverySource.Ntfs, string? DirectPath = null);
 
 /// <summary>Leitura alinhada em setor (exigencia do volume bruto) sobre qualquer stream.</summary>
 public sealed class AlignedStream(Stream inner, int sector = 4096) : Stream
@@ -66,13 +69,13 @@ public sealed class AlignedStream(Stream inner, int sector = 4096) : Stream
 
 /// <summary>
 /// Parser NTFS somente leitura sobre um stream (volume bruto ou imagem). Tudo que vem do disco e tratado como hostil.
-/// ponytail: nao segue $ATTRIBUTE_LIST (arquivo muito fragmentado sai como parcial/perdido, e de um $MFT assim
-/// so o primeiro trecho e lido); seguir os registros de extensao se isso aparecer na pratica.
+/// Segue $ATTRIBUTE_LIST (0x20) para $MFT e arquivos fragmentados em registros de extensao (com teto de seguranca),
+/// e detecta primeiro cluster totalmente zerado (sinal tipico de TRIM em SSD).
 /// </summary>
-public sealed class NtfsParser
+public sealed class NtfsParser : IVolumeParser
 {
-    const uint StandardInfo = 0x10, FileName = 0x30, Data = 0x80;
-    const int Stride = 512;
+    const uint StandardInfo = 0x10, AttributeList = 0x20, FileName = 0x30, Data = 0x80;
+    const int Stride = 512, MaxExtensions = 64;
 
     readonly Stream volume;
     readonly int recordSize;
@@ -82,18 +85,28 @@ public sealed class NtfsParser
     DataAttribute? bitmap;
 
     public int ClusterSize { get; }
+    public long TotalClusters => totalClusters;
+
+    public static bool IsNtfsBoot(ReadOnlySpan<byte> boot) =>
+        boot.Length >= 11 && boot[3] == (byte)'N' && boot[4] == (byte)'T' && boot[5] == (byte)'F' && boot[6] == (byte)'S'
+        && boot[7] == (byte)' ' && boot[8] == (byte)' ' && boot[9] == (byte)' ' && boot[10] == (byte)' ';
 
     sealed record DataAttribute(byte[]? Resident, List<Run> Runs, long StartVcn, long Size, long Initialized, ushort Flags);
 
     sealed class MftRecord
     {
         public ushort Sequence, Flags;
+        public long BaseRecord;
         public long ParentRecord;
         public ushort ParentSequence;
         public string? Name;
         public int NameRank;
         public DateTime? Modified;
         public DataAttribute? Data;
+        public List<DataAttribute>? ExtraData;
+        public byte[]? AttrListResident;
+        public List<Run>? AttrListRuns;
+        public long AttrListSize;
         public bool InUse => (Flags & 1) != 0;
         public bool IsDirectory => (Flags & 2) != 0;
     }
@@ -221,7 +234,7 @@ public sealed class NtfsParser
         return runs;
     }
 
-    MftRecord? ParseRecord(byte[] r)
+    MftRecord? ParseRecord(byte[] r, bool allowExtension = false)
     {
         if (r[0] != 'F' || r[1] != 'I' || r[2] != 'L' || r[3] != 'E') return null;
         int usaOffset = U16(r, 4), usaCount = U16(r, 6);
@@ -233,8 +246,9 @@ public sealed class NtfsParser
             r[end] = r[usaOffset + 2 * i];
             r[end + 1] = r[usaOffset + 2 * i + 1];
         }
-        if (I64(r, 0x20) != 0) return null; // registro de extensao
-        var record = new MftRecord { Sequence = U16(r, 0x10), Flags = U16(r, 0x16) };
+        var baseRef = I64(r, 0x20) & 0xFFFFFFFFFFFF;
+        if (!allowExtension && baseRef != 0) return null; // registro de extensao
+        var record = new MftRecord { Sequence = U16(r, 0x10), Flags = U16(r, 0x16), BaseRecord = baseRef };
         for (int p = U16(r, 0x14); p + 24 <= recordSize;)
         {
             var type = U32(r, p);
@@ -246,6 +260,24 @@ public sealed class NtfsParser
             var value = resident ? p + U16(r, p + 0x14) : 0;
             var valid = !resident || value + valueLength <= p + length;
             if (type == StandardInfo && resident && valid && valueLength >= 16) record.Modified = Time(I64(r, value + 8));
+            else if (type == AttributeList && valid)
+            {
+                if (resident && valueLength <= 65536)
+                {
+                    record.AttrListResident = r.AsSpan(value, (int)valueLength).ToArray();
+                    record.AttrListSize = valueLength;
+                }
+                else if (!resident && length >= 0x40)
+                {
+                    int runsAt = U16(r, p + 0x20);
+                    long size = I64(r, p + 0x30);
+                    if (runsAt < length && size is > 0 and <= 65536)
+                    {
+                        record.AttrListRuns = DecodeRuns(r, p + runsAt, p + length);
+                        record.AttrListSize = size;
+                    }
+                }
+            }
             else if (type == FileName && resident && valid && valueLength >= 0x42 && 0x42 + r[value + 0x40] * 2 <= valueLength)
             {
                 // Win32 (1) e Win32+DOS (3) ganham de POSIX (0), que ganha do nome curto DOS (2).
@@ -262,20 +294,102 @@ public sealed class NtfsParser
             else if (type == Data && !named && valid)
             {
                 var flags = U16(r, p + 12);
+                DataAttribute? attr = null;
                 if (resident)
-                    record.Data = new(r.AsSpan(value, (int)valueLength).ToArray(), [], 0, valueLength, valueLength, flags);
+                    attr = new(r.AsSpan(value, (int)valueLength).ToArray(), [], 0, valueLength, valueLength, flags);
                 else if (length >= 0x40)
                 {
                     var startVcn = I64(r, p + 0x10);
                     int runsAt = U16(r, p + 0x20);
                     long size = I64(r, p + 0x30), initialized = I64(r, p + 0x38);
                     if (runsAt < length && size >= 0)
-                        record.Data = new(null, DecodeRuns(r, p + runsAt, p + length), startVcn, size, Math.Clamp(initialized, 0, size), flags);
+                        attr = new(null, DecodeRuns(r, p + runsAt, p + length), startVcn, size, Math.Clamp(initialized, 0, size), flags);
+                }
+                if (attr is not null)
+                {
+                    if (record.Data is null) record.Data = attr;
+                    else (record.ExtraData ??= []).Add(attr);
                 }
             }
             p += length;
         }
         return record;
+    }
+
+    byte[]? ReadAttributeListBytes(MftRecord record)
+    {
+        if (record.AttrListResident is not null) return record.AttrListResident;
+        if (record.AttrListRuns is null || record.AttrListSize <= 0 || record.AttrListSize > 65536) return null;
+        var buf = new byte[(int)record.AttrListSize];
+        return ReadRuns(record.AttrListRuns, 0, buf, buf.Length) ? buf : null;
+    }
+
+    static List<long> ParseDataExtensions(byte[] listBytes, long ownerRecord)
+    {
+        var refs = new List<long>();
+        var seen = new HashSet<long> { ownerRecord };
+        for (var pos = 0; pos + 26 <= listBytes.Length;)
+        {
+            var type = U32(listBytes, pos);
+            var recLen = U16(listBytes, pos + 4);
+            if (recLen < 26 || pos + recLen > listBytes.Length) break;
+            var nameLen = listBytes[pos + 6];
+            if (type == Data && nameLen == 0)
+            {
+                var fileRef = I64(listBytes, pos + 16) & 0xFFFFFFFFFFFF;
+                if (fileRef > 0 && seen.Add(fileRef))
+                {
+                    refs.Add(fileRef);
+                    if (refs.Count >= MaxExtensions) break;
+                }
+            }
+            pos += recLen;
+        }
+        return refs;
+    }
+
+    DataAttribute? ResolveData(IReadOnlyList<Run> mft, long mftRecords, long ownerNumber, MftRecord record)
+    {
+        var extents = new List<DataAttribute>();
+        if (record.Data is not null) extents.Add(record.Data);
+        if (record.ExtraData is not null) extents.AddRange(record.ExtraData);
+
+        if (ReadAttributeListBytes(record) is { } listBytes)
+        {
+            var extBuf = new byte[recordSize];
+            foreach (var extNum in ParseDataExtensions(listBytes, ownerNumber))
+            {
+                if (extNum >= mftRecords) continue;
+                if (!ReadRuns(mft, extNum * recordSize, extBuf, recordSize)) continue;
+                if (ParseRecord(extBuf, allowExtension: true) is not { } ext || ext.BaseRecord != ownerNumber) continue;
+                if (ext.Data is not null) extents.Add(ext.Data);
+                if (ext.ExtraData is not null) extents.AddRange(ext.ExtraData);
+            }
+        }
+
+        if (extents.Count == 0) return null;
+        if (extents.Count == 1) return extents[0];
+        if (extents.Any(e => e.Resident is not null)) return extents.First(e => e.Resident is not null);
+
+        extents.Sort((a, b) => a.StartVcn.CompareTo(b.StartVcn));
+        var primary = extents[0];
+        var merged = new List<Run>();
+        long expectedVcn = primary.StartVcn;
+        ushort flags = primary.Flags;
+        foreach (var e in extents)
+        {
+            flags |= e.Flags;
+            if (e.StartVcn > expectedVcn)
+            {
+                // Lacuna entre extensoes: nao inventa clusters; mantem parcial via cobertura menor.
+                merged.Add(new(-1, e.StartVcn - expectedVcn));
+                expectedVcn = e.StartVcn;
+            }
+            else if (e.StartVcn < expectedVcn) continue;
+            merged.AddRange(e.Runs);
+            expectedVcn += e.Runs.Sum(r => r.Clusters);
+        }
+        return new(null, merged, primary.StartVcn, primary.Size, primary.Initialized, flags);
     }
 
     MftRecord? ReadRecord(IReadOnlyList<Run> mft, long number)
@@ -289,8 +403,15 @@ public sealed class NtfsParser
     {
         var first = new byte[recordSize];
         ReadRuns([new(mftLcn, Math.Min(totalClusters - mftLcn, (recordSize + ClusterSize - 1) / ClusterSize))], 0, first, recordSize);
-        var mftData = ParseRecord(first)?.Data;
-        if (mftData is null || mftData.Runs.Count == 0) throw new InvalidDataException("$MFT ilegivel");
+        var mftRecord = ParseRecord(first);
+        var mftData = mftRecord?.Data;
+        if (mftRecord is null || mftData is null || mftData.Runs.Count == 0) throw new InvalidDataException("$MFT ilegivel");
+        // Se a propria $MFT usa $ATTRIBUTE_LIST, completa os demais fragmentos antes de varrer.
+        if (mftRecord.AttrListResident is not null || mftRecord.AttrListRuns is not null)
+        {
+            var initialCap = Math.Clamp(mftData.Runs.Sum(r => r.Clusters) * ClusterSize / recordSize, 1, 1 << 24);
+            mftData = ResolveData(mftData.Runs, initialCap, 0, mftRecord) ?? mftData;
+        }
         var mft = mftData.Runs;
         // Teto contra imagem hostil: 16 milhoes de registros ja sao 16 GB de $MFT.
         var records = Math.Clamp(Math.Min(mftData.Size, mft.Sum(r => r.Clusters) * ClusterSize) / recordSize, 0, 1 << 24);
@@ -317,10 +438,11 @@ public sealed class NtfsParser
             progress?.Report(number);
         }
 
-        return deleted.Select(x => Describe(x.Number, x.Record, directories)).ToList();
+        var probe = new byte[ClusterSize];
+        return deleted.Select(x => Describe(x.Number, x.Record, directories, mft, records, probe)).ToList();
     }
 
-    DeletedFile Describe(long number, MftRecord r, Dictionary<long, MftRecord> directories)
+    DeletedFile Describe(long number, MftRecord r, Dictionary<long, MftRecord> directories, IReadOnlyList<Run> mft, long records, byte[] probe)
     {
         var parts = new List<string>();
         var (parent, sequence) = (r.ParentRecord, r.ParentSequence);
@@ -336,9 +458,24 @@ public sealed class NtfsParser
             (parent, sequence) = (d.ParentRecord, d.ParentSequence);
         }
         parts.Reverse();
-        var data = r.Data;
+        var data = (r.AttrListResident is not null || r.AttrListRuns is not null || r.ExtraData is not null)
+            ? ResolveData(mft, records, number, r)
+            : r.Data;
+        var state = Assess(data);
+        var trimZeroed = state != Recoverability.Lost && IsFirstClusterZeroed(data, probe);
         return new(number, r.Name!, string.Join('\\', parts), data?.Size ?? 0, data?.Initialized ?? 0, r.Modified,
-            data?.Resident, data?.Runs ?? [], Assess(data));
+            data?.Resident, data?.Runs ?? [], state, TrimZeroed: trimZeroed, SourceKind: RecoverySource.Ntfs);
+    }
+
+    bool IsFirstClusterZeroed(DataAttribute? data, byte[] probe)
+    {
+        if (data is null || data.Resident is not null || data.Size == 0 || data.Initialized == 0) return false;
+        var first = data.Runs.FirstOrDefault(r => r.Lcn >= 0 && r.Clusters > 0);
+        if (first.Clusters == 0 || !ReadCluster(first.Lcn, probe)) return false;
+        var check = (int)Math.Min(probe.Length, Math.Min(data.Size, data.Initialized));
+        for (var i = 0; i < check; i++)
+            if (probe[i] != 0) return false;
+        return check > 0;
     }
 
     Recoverability Assess(DataAttribute? data)
