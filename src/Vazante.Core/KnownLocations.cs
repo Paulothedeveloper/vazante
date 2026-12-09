@@ -68,6 +68,23 @@ public static class KnownLocations
         ]);
     }
 
+    /// <summary>Raizes reais para varredura profunda de sobras apos desinstalacao.</summary>
+    public static DeepScanRoots DeepScanRoots() => new(
+        new[]
+        {
+            GetFolderPath(SpecialFolder.LocalApplicationData),
+            GetFolderPath(SpecialFolder.ApplicationData),
+            GetFolderPath(SpecialFolder.CommonApplicationData),
+            GetFolderPath(SpecialFolder.ProgramFiles),
+            GetFolderPath(SpecialFolder.ProgramFilesX86),
+        }.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+        new[]
+        {
+            Path.Combine(GetFolderPath(SpecialFolder.ApplicationData), @"Microsoft\Windows\Start Menu\Programs"),
+            GetFolderPath(SpecialFolder.DesktopDirectory),
+        }.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+        IncludeRegistry: true);
+
     /// <summary>Inicia o desinstalador oficial.</summary>
     public static Task StartProcess(ProcessStartInfo info)
     {

@@ -14,6 +14,7 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
     IReadOnlyList<PlannedMove> plan = [];
     IReadOnlyList<Batch> batches = [];
     bool history;
+    string filter = "";
     // (categoria, idioma) -> pasta que sera usada de verdade.
     Dictionary<(string, string), string> into = [];
 
@@ -78,6 +79,9 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
             if (batches.Count == 0) yield break;
             yield return undo = Ui.Button("or.undo", Loc.T("or.undo"), () => { _ = Undo(); });
             undo.Offer(false);
+            var hbox = Ui.Search(Loc.T("filter.list"), filter, text => { filter = text; if (list is not null) list.Items.Filter = Matches; });
+            hbox.Width = 200;
+            yield return hbox;
             yield break;
         }
         if (folder is null || blocked is not null || plan.Count == 0) yield break;
@@ -85,6 +89,9 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
         move.Offer(!Shell.Busy);
         yield return move;
         yield return Picker();
+        var box = Ui.Search(Loc.T("filter.list"), filter, text => { filter = text; if (list is not null) list.Items.Filter = Matches; });
+        box.Width = 200;
+        yield return box;
     }
 
     void Switch(bool value)
@@ -93,6 +100,10 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
         Shell.Dispatcher.BeginInvoke(Swap);
     }
 
+    bool Matches(object item) => string.IsNullOrWhiteSpace(filter)
+        || (item is Row r && (r.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
+            || r.Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase)));
+
     protected override UIElement Body()
     {
         if (history)
@@ -100,6 +111,7 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
             if (batches.Count == 0) return Ui.Empty(Loc.T("or.nohistory"), Ui.Button("or.see", Loc.T("or.see"), () => Switch(false), "Primario"));
             list = Ui.List(Loc.T("nav.organize"), batches.Select(BatchRows.Row).ToList(), BatchRows.Columns);
             var current = list;
+            current.Items.Filter = Matches;
             current.SelectionChanged += (_, _) => undo!.Offer(BatchRows.Actionable((current.SelectedItem as Row)?.Tag as Batch) && !Shell.Busy);
             current.SelectedIndex = 0;
             return current;
@@ -116,6 +128,7 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
             Value = Loc.Bytes(m.Size),
             SortValue = m.Size,
         }).ToList(), new Cols("col.name", detail: ("col.folder", 192), value: ("col.size", 120)));
+        list.Items.Filter = Matches;
         return Ui.Fill(where.Dock(Dock.Top), list);
     }
 

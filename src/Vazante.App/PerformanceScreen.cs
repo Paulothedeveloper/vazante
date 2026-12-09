@@ -9,6 +9,8 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
     public override string Id => "performance";
 
     (MemoryInfo Memory, IReadOnlyList<ProcessInfo> Processes)? data;
+    string filter = "";
+    ListBox? list;
 
     public override void Shown() { if (!Loading) _ = Refresh(); }
 
@@ -17,7 +19,18 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
     Button Again(string? style = null) => Ui.Button("refresh", Loc.T("refresh"), () => { _ = Refresh(); }, style);
 
     bool Any => data is { Processes.Count: > 0 };
-    protected override IEnumerable<UIElement> Toolbar() => Any ? [Again()] : [];
+    protected override IEnumerable<UIElement> Toolbar()
+    {
+        if (!Any) yield break;
+        var box = Ui.Search(Loc.T("pf.search"), filter, text => { filter = text; if (list is not null) list.Items.Filter = Matches; });
+        box.Width = 220;
+        yield return box;
+        yield return Again();
+    }
+
+    bool Matches(object item) => string.IsNullOrWhiteSpace(filter)
+        || (item is Row r && (r.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
+            || r.Info.Contains(filter, StringComparison.CurrentCultureIgnoreCase)));
 
     protected override UIElement Body()
     {
@@ -31,7 +44,7 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
         var head = new StackPanel();
         head.Children.Add(caption);
         head.Children.Add(bar);
-        var list = Ui.List(Loc.T("nav.performance"), d.Processes.Select(p => new Row
+        list = Ui.List(Loc.T("nav.performance"), d.Processes.Select(p => new Row
         {
             Title = p.Name,
             Info = p.Id.ToString(),
@@ -40,6 +53,7 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
             SortInfo = p.Id,
             SortValue = p.WorkingSet,
         }).ToList(), new Cols("col.process", info: ("col.pid", 120), value: ("col.memory", 136)));
+        list.Items.Filter = Matches;
         return Ui.Fill(head.Dock(Dock.Top), list);
     }
 }

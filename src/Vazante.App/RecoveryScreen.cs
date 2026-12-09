@@ -15,6 +15,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     IReadOnlyList<Disk> volumes = [];
     bool volumesRead;
     string filter = "";
+    Recoverability? stateFilter;
 
     public override void Shown()
     {
@@ -32,6 +33,22 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 
     Button[] Volumes(string? style = null) => volumes
         .Select(disk => Ui.Button("scan." + disk.Root, Loc.T("rc.scan", disk.Root), () => { _ = Scan(disk.Root[0]); }, style, !Shell.Busy)).ToArray();
+
+    protected override IEnumerable<UIElement> Tabs()
+    {
+        if (Shell.Mode != StartMode.Recovery || found is not { Count: > 0 }) yield break;
+        yield return Ui.Tab("rc.f.all", Loc.T("filter.all"), "rcf", stateFilter is null, () => SetState(null), "Modo");
+        yield return Ui.Tab("rc.f.good", Loc.T("rc.good"), "rcf", stateFilter == Recoverability.Good, () => SetState(Recoverability.Good), "Modo");
+        yield return Ui.Tab("rc.f.partial", Loc.T("rc.partialstate"), "rcf", stateFilter == Recoverability.Partial, () => SetState(Recoverability.Partial), "Modo");
+        yield return Ui.Tab("rc.f.lost", Loc.T("rc.lost"), "rcf", stateFilter == Recoverability.Lost, () => SetState(Recoverability.Lost), "Modo");
+    }
+
+    void SetState(Recoverability? next)
+    {
+        if (stateFilter == next) return;
+        stateFilter = next;
+        if (list is not null) list.Items.Filter = Matches;
+    }
 
     protected override IEnumerable<UIElement> Toolbar()
     {
@@ -56,8 +73,14 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         else list.SelectAll();
     }
 
-    bool Matches(object row) => ((Row)row).Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
-        || ((Row)row).Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase);
+    bool Matches(object item)
+    {
+        if (item is not Row { Tag: DeletedFile f } row) return false;
+        if (stateFilter is { } st && f.State != st) return false;
+        return string.IsNullOrWhiteSpace(filter)
+            || row.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
+            || row.Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase);
+    }
 
     protected override UIElement Body()
     {

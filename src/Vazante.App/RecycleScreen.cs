@@ -10,6 +10,7 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
     public override string Id => "recycle";
 
     IReadOnlyList<RecycleItem> items = [];
+    string filter = "";
 
     public override void Shown()
     {
@@ -29,6 +30,9 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
         yield return Again();
         yield return toggle = Ui.Button("rb.toggle", Loc.T("sel.all"), ToggleAll);
         yield return Ui.Button("rb.empty_all", Loc.T("rb.empty_all"), () => { _ = Act(items, restoring: false); }, enabled: !Shell.Busy);
+        var box = Ui.Search(Loc.T("filter.list"), filter, text => { filter = text; if (list is not null) list.Items.Filter = Matches; });
+        box.Width = 200;
+        yield return box;
         yield return restore = Ui.Button("rb.restore", Loc.T("rb.restore"), () => { _ = Act(Chosen, restoring: true); }, "Primario");
         yield return delete = Ui.Button("rb.delete", Loc.T("rb.delete"), () => { _ = Act(Chosen, restoring: false); }, "Perigo");
         restore.Offer(false);
@@ -43,6 +47,10 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
     }
 
     List<RecycleItem> Chosen => list?.Selected<RecycleItem>().ToList() ?? [];
+
+    bool Matches(object item) => string.IsNullOrWhiteSpace(filter)
+        || (item is Row r && (r.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
+            || r.Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase)));
 
     protected override UIElement Body()
     {
@@ -61,6 +69,7 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
             Tag = i,
         }).ToList(), new Cols("col.name", detail: ("col.folder", 0), extra: ("col.deleted", 160), value: ("col.size", 120), checks: true));
         var shown = list;
+        shown.Items.Filter = Matches;
         shown.SelectionChanged += (_, _) =>
         {
             var can = shown.SelectedItems.Count > 0 && !Shell.Busy;

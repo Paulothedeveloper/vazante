@@ -305,6 +305,7 @@ static class Program
         await Stale(temp);
         await RedesignChecks(temp);
         await LightThemeChecks(temp);
+        await FiltersAndDeepUninstallChecks(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
     }
@@ -454,6 +455,102 @@ static class Program
         await Idle();
         Check("botao volta para tema escuro e grava preferencia", !AppTheme.IsLight && !Settings.LoadTheme(data.Env));
         shell.Close();
+    }
+
+    /// <summary>Regressao 3.1.0: filtros em abas/listas, icones em Programas e limpeza profunda de sobras em sandbox.</summary>
+    static async Task FiltersAndDeepUninstallChecks(string temp)
+    {
+        Loc.Set("pt-BR");
+        AppTheme.Apply(false);
+        var data = Fakes.Make(Path.Combine(temp, "filtros-deep"), "normal");
+        var leftoverDir = Path.Combine(data.Sandbox!, "programas", "Compactador Brisa");
+        Directory.CreateDirectory(leftoverDir);
+        var leftoverFile = Path.Combine(leftoverDir, "sobra.dat");
+        File.WriteAllText(leftoverFile, "conteudo-sobra");
+        var progRoots = new DeepScanRoots([Path.Combine(data.Sandbox!, "programas")], [Path.Combine(data.Sandbox!, "atalhos")], IncludeRegistry: false);
+        data.ScanLeftovers = (p, ct) => DeepUninstall.ScanAsync(p, progRoots, ct);
+
+        var shell = await Open(data);
+
+        // 1. Programas: icones em todas as linhas + filtros por aba e fabricante + limpeza profunda de sobras
+        await Go(shell, "programs");
+        var pgList = MainList(shell);
+        var allRows = pgList.Items.Cast<Row>().ToList();
+        Check("programas: todas as linhas exibem icone", allRows.Count == 8 && allRows.All(r => r.Icon is not null));
+        await Click(shell, "pg.f.uninst");
+        Check("programas: filtro Com desinstalador remove sem desinstalador", pgList.Items.Count == 7, pgList.Items.Count.ToString());
+        await Click(shell, "pg.f.large");
+        Check("programas: filtro Grandes (>= 100 MB) filtra corretamente", pgList.Items.Count == 6, pgList.Items.Count.ToString());
+        await Click(shell, "pg.f.all");
+        var search = (TextBox)Find(shell, "search");
+        search.Text = "Aurora Labs";
+        await Idle();
+        Check("programas: busca filtra tambem por fabricante", pgList.Items.Count == 1 && ((Row)pgList.Items[0]).Title.Contains("Aurora"));
+        search.Text = "";
+        await Idle();
+        Measured(shell, "3.1.0 programas com icones e filtros");
+        Shot(shell, "v310-programas-icones-filtros");
+
+        // Seleciona Compactador Brisa -> Limpar sobras... -> modal marcavel (foco Manter) -> confirma -> vai para quarentena
+        pgList.SelectedItem = pgList.Items.Cast<Row>().Single(r => r.Title == "Compactador Brisa");
+        await Idle();
+        var deepBtn = Find(shell, "pg.deep");
+        Check("programas: botao Limpar sobras visivel ao selecionar", deepBtn is Button { IsEnabled: true });
+        var deepTask = ((ProgramsScreen)shell.Current).DeepScanAndClean((InstalledProgram)((Row)pgList.SelectedItem).Tag!);
+        await Until(() => shell.DialogOpen, "modal de sobras");
+        Check("limpeza profunda: foco inicial em Manter", Keyboard.FocusedElement is Button b && AutomationProperties.GetAutomationId(b) == "keep");
+        Measured(shell, "3.1.0 modal sobras desinstalacao profunda");
+        Shot(shell, "v310-modal-sobras-profunda");
+        await Click(shell, "go");
+        await deepTask;
+        await Settle(shell);
+        Check("limpeza profunda: remove sobra para quarentena", !File.Exists(leftoverFile) && Directory.Exists(Path.Combine(data.Sandbox!, Env.QuarantineName)));
+
+        // 2. Atividade: filtro por area
+        await Go(shell, "activity");
+        var acList = MainList(shell);
+        var acTotal = acList.Items.Count;
+        await Click(shell, "ac.f.programas");
+        Check("atividade: filtro por area Programas reduz lista", acList.Items.Count > 0 && acList.Items.Count < acTotal, $"{acList.Items.Count}/{acTotal}");
+        await Click(shell, "ac.f.all");
+        Measured(shell, "3.1.0 atividade com filtros");
+        Shot(shell, "v310-atividade-filtros");
+
+        // 3. Limpeza / Lixeira / Desempenho: busca instantanea nas listas
+        await Go(shell, "cleanup");
+        var clSearch = (TextBox)Find(shell, "search");
+        clSearch.Text = "npm";
+        await Idle();
+        Check("limpeza: filtro de texto filtra caches", MainList(shell).Items.Count == 1);
+        clSearch.Text = "";
+        await Idle();
+
+        await Go(shell, "performance");
+        var pfSearch = (TextBox)Find(shell, "search");
+        pfSearch.Text = "1000";
+        await Idle();
+        Check("desempenho: busca filtra por PID", MainList(shell).Items.Count == 1);
+        pfSearch.Text = "";
+        await Idle();
+        shell.Close();
+
+        // 4. Recuperacao: filtros por estado (recuperavel / parcial / irrecuperavel)
+        var rec = await Open(Fakes.Make(Path.Combine(temp, "filtros-rec"), "normal"), StartMode.Recovery);
+        var recScreen = (RecoveryScreen)rec.Current;
+        recScreen.found = Fakes.Deleted(false);
+        recScreen.Render();
+        await Idle();
+        var rcList = MainList(rec);
+        var rcAll = rcList.Items.Count;
+        await Click(rec, "rc.f.good");
+        var rcGood = rcList.Items.Count;
+        await Click(rec, "rc.f.lost");
+        var rcLost = rcList.Items.Count;
+        await Click(rec, "rc.f.all");
+        Check("recuperacao: filtros por estado funcionam", rcGood > 0 && rcLost > 0 && rcGood < rcAll && rcList.Items.Count == rcAll, $"{rcGood}/{rcLost}/{rcAll}");
+        Measured(rec, "3.1.0 recuperacao com filtros de estado");
+        Shot(rec, "v310-recuperacao-filtros");
+        rec.Close();
     }
 
     /// <summary>O gancho de verdade do app: erro nao tratado vira log limpo e um unico dialogo.</summary>

@@ -15,6 +15,8 @@ namespace Vazante.App;
 internal sealed class Row
 {
     public required string Title { get; init; }
+    public ImageSource? Icon { get; init; }
+    public Visibility IconVis => Icon is null ? Visibility.Collapsed : Visibility.Visible;
     public string Detail { get; init; } = "";
     public string Info { get; init; } = "";
     public string Extra { get; init; } = "";

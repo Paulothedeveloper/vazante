@@ -23,6 +23,10 @@ internal sealed class Data
     public Func<MemoryInfo> Memory { get; set; } = SystemInfo.Memory;
     public Func<IReadOnlyList<ProcessInfo>> Processes { get; set; } = SystemInfo.Processes;
     public Func<Task<IReadOnlyList<InstalledProgram>>> Programs { get; set; } = Core.Programs.ListAsync;
+    public Func<InstalledProgram, CancellationToken, Task<IReadOnlyList<LeftoverItem>>> ScanLeftovers { get; set; } =
+        (p, ct) => DeepUninstall.ScanAsync(p, KnownLocations.DeepScanRoots(), ct);
+    public Func<InstalledProgram, IReadOnlyList<LeftoverItem>, IProgress<int>?, CancellationToken, Task<DeepCleanResult>> CleanLeftovers { get; set; } =
+        (_, _, _, _) => Task.FromResult(new DeepCleanResult(0, 0, 0, []));
     public required Func<CancellationToken, Task<IReadOnlyList<CachePreview>>> Caches { get; set; }
     public required Func<IReadOnlyList<Batch>> Batches { get; set; }
     public required Func<CancellationToken, Task<IReadOnlyList<RecycleItem>>> Recycled { get; set; }
@@ -49,6 +53,7 @@ internal sealed class Data
             Onboarding = true,
         };
         data.Activity = () => env.Activity.Read();
+        data.CleanLeftovers = (p, items, progress, ct) => DeepUninstall.CleanAsync(env, p, items, progress, ct);
         data.OpenRecovery = letter => RecoverySession.ForVolume(env, letter, KnownLocations.OrganizeRules().Zones);
         return data;
     }
@@ -82,6 +87,9 @@ internal sealed class Data
             Roots = () => [root],
         };
         data.Activity = () => env.Activity.Read();
+        var progDirs = new DeepScanRoots([Path.Combine(root, "programas"), Path.Combine(root, "appdata")], [Path.Combine(root, "atalhos")], IncludeRegistry: false);
+        data.ScanLeftovers = (p, ct) => DeepUninstall.ScanAsync(p, progDirs, ct);
+        data.CleanLeftovers = (p, items, progress, ct) => DeepUninstall.CleanAsync(env, p, items, progress, ct);
         // A "unidade" do modo de teste e a propria pasta: a Visao geral nao varre disco real.
         data.Disks = () =>
         {

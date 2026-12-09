@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.0 (2026-12-09)
+
+- **Desinstalação profunda de sobras (estilo Geek Uninstaller, com segurança Vazante):** após o desinstalador oficial terminar (ou sob demanda via botão **Limpar sobras...**, inclusive para apps sem desinstalador), varre `InstallLocation`, `AppData\Local`/`Roaming`, `ProgramData`, `Program Files`, atalhos `.lnk` do Menu Iniciar/Área de Trabalho, chaves órfãs `Uninstall`/`HKCU\Software`/`HKLM\SOFTWARE` (64 e 32 bits) e entradas `Run` ligadas ao app. Exibe modal revisável e marcável (foco em `Manter`), envia arquivos/pastas/atalhos para a **Quarentena reversível** e remove apenas chaves de registro dentro de allowlist estrita (bloqueando pastas de sistema, nomes genéricos, junctions/reparse points e chaves críticas do Windows/Microsoft/Vazante).
+- **Ícones reais dos programas:** extração nativa via `shell32.dll` (`ExtractIconExW` + `DestroyIcon`, cache congelado de `BitmapSource`, sem `System.Drawing`) exibida à esquerda do nome em Programas, com fallback em monograma alinhado ao tema quando não há ícone no disco.
+- **Filtros em abas e busca instantânea nas listas:** abas de filtro em **Programas** (`Todos` / `Com desinstalador` / `Grandes >= 100 MB` + busca por nome ou fabricante), **Recuperação** (`Todos` / `recuperável` / `parcial` / `irrecuperável` + busca) e **Atividade** (`Todos` / `Arquivos` / `Lixeira` / `Programas` / `Recuperação` + busca), além de filtro instantâneo de texto em **Armazenamento**, **Limpeza**, **Lixeira**, **Organizar** e **Desempenho** (nome ou PID).
+
 ## 3.0.0 (2026-12-09)
 
 - **Sistema de design *Atlas de Marés* (Escuro e Claro):** chassi azul-marinho quase neutro (`#121720`) no Escuro, branco-refúgio (`#F1F3F7`) no Claro e acento framboesa contido (`#FDA3BE` / `#94234A`), com contraste verificado em sRGB em todos os pares (`>= 5,91:1` em estados e `>= 7,27:1` nos 12 blocos do mapa).
