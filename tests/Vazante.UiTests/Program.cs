@@ -149,6 +149,7 @@ static class Program
         await Motion(temp);
         await Stale(temp);
         await RedesignChecks(temp);
+        await LightThemeChecks(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
     }
@@ -244,6 +245,60 @@ static class Program
                 if (FindProgressBar(VisualTreeHelper.GetChild(node, i)) is { } found) return found;
             return null;
         }
+    }
+
+    /// <summary>Alternancia ao vivo para Tema Claro, contraste >= 4,5:1 nas 9 areas, dialogo de perigo, recuperacao e persistencia.</summary>
+    static async Task LightThemeChecks(string temp)
+    {
+        Loc.Set("pt-BR");
+        AppTheme.Apply(false);
+        var data = Fakes.Make(Path.Combine(temp, "tema-claro"), "normal");
+        var shell = await Open(data);
+        Check("comeca em tema escuro", !AppTheme.IsLight);
+
+        await Click(shell, "theme");
+        await Idle();
+        shell.UpdateLayout();
+        Check("botao alterna para tema claro e grava preferencia", AppTheme.IsLight && Settings.LoadTheme(data.Env));
+
+        foreach (var area in Shell.Areas)
+        {
+            await Go(shell, area);
+            Measured(shell, "tema-claro " + area);
+            if (area is "overview" or "cleanup" or "storage") Shot(shell, $"{area}-claro-1280x800");
+        }
+
+        // Testa dialogo de perigo (botao vermelho SobrePerigo) no tema claro
+        await Go(shell, "cleanup");
+        await Click(shell, "cl.quarantine");
+        var confirm = shell.Confirm(() => Loc.T("cl.delete.title"), () => Ui.Wrap(Loc.T("cl.delete.body", "10", "50 MB")), "delete", danger: true);
+        await Idle();
+        Measured(shell, "tema-claro dialogo-perigo");
+        Shot(shell, "dialogo-claro");
+        await Click(shell, "keep");
+        await confirm;
+
+        // Testa janela de Recuperacao no tema claro (3 estados semanticos)
+        var rec = await Open(Fakes.Make(Path.Combine(temp, "tema-claro-rec"), "normal"), StartMode.Recovery);
+        var recScreen = (RecoveryScreen)rec.Current;
+        recScreen.found = Fakes.Deleted(false);
+        recScreen.Render();
+        await Idle();
+        Measured(rec, "tema-claro recuperacao");
+        Shot(rec, "recuperacao-claro");
+        rec.Close();
+
+        // Testa troca de idioma no tema claro (alemao = textos mais longos)
+        await Language(shell, "de");
+        await Go(shell, "overview");
+        Measured(shell, "tema-claro overview de");
+        await Language(shell, "pt-BR");
+
+        // Volta ao tema escuro e confirma persistencia
+        await Click(shell, "theme");
+        await Idle();
+        Check("botao volta para tema escuro e grava preferencia", !AppTheme.IsLight && !Settings.LoadTheme(data.Env));
+        shell.Close();
     }
 
     /// <summary>O gancho de verdade do app: erro nao tratado vira log limpo e um unico dialogo.</summary>

@@ -21,8 +21,10 @@ internal static class Program
                 if (!args.Contains("--silent"))
                 {
                     var setupApp = CreateApplication();
-                    Loc.Set(Settings.LoadLanguage(KnownLocations.Env()));
-                    CrashLog.Hook(setupApp, KnownLocations.Env());
+                    var env = KnownLocations.Env();
+                    Loc.Set(Settings.LoadLanguage(env));
+                    AppTheme.Apply(Settings.LoadTheme(env), notify: false);
+                    CrashLog.Hook(setupApp, env);
                     var window = SetupWindow.Real(args.Contains("--uninstall"));
                     setupApp.Run(window);
                     return window.ExitCode;
@@ -46,6 +48,7 @@ internal static class Program
         var mode = Startup.Decide(data.Env.Elevated, args);
         var app = CreateApplication();
         Loc.Set(Settings.LoadLanguage(data.Env));
+        AppTheme.Apply(Settings.LoadTheme(data.Env), notify: false);
         CrashLog.Hook(app, data.Env);
 
         // A elevada nao disputa a trava da comum (seria barrada por ela).
@@ -98,6 +101,7 @@ internal static class Program
         foreach (var value in theme.Values)
             if (value is System.Windows.Freezable f && f.CanFreeze && !f.IsFrozen) f.Freeze();
         app.Resources.MergedDictionaries.Add(theme);
+        AppTheme.Apply(AppTheme.IsLight, notify: false);
         return app;
     }
 }
@@ -145,6 +149,25 @@ internal static class Settings
         {
             Directory.CreateDirectory(env.DataDir);
             File.WriteAllText(File_(env), language);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    static string ThemeFile(Env env) => Path.Combine(env.DataDir, "tema.txt");
+
+    public static bool LoadTheme(Env env)
+    {
+        try { return File.Exists(ThemeFile(env)) && File.ReadAllText(ThemeFile(env)).Trim().Equals("light", StringComparison.OrdinalIgnoreCase); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    public static void SaveTheme(Env env, bool light)
+    {
+        if (env.Elevated) return;
+        try
+        {
+            Directory.CreateDirectory(env.DataDir);
+            File.WriteAllText(ThemeFile(env), light ? "light" : "dark");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }

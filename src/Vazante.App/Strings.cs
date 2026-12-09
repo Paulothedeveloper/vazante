@@ -10,6 +10,9 @@ internal static class Strings
         ["win.close"] = ["Fechar", "Close", "Cerrar", "Fermer", "Schließen"],
         ["sandbox"] = ["Modo de teste: ações limitadas à pasta de teste. Desinstalar e elevar estão desligados.", "Test mode: actions are limited to the test folder. Uninstall and elevation are off.", "Modo de prueba: las acciones se limitan a la carpeta de prueba. Desinstalar y elevar están desactivados.", "Mode test : les actions sont limitées au dossier de test. Désinstallation et élévation désactivées.", "Testmodus: Aktionen nur im Testordner. Deinstallation und Rechteerhöhung sind aus."],
         ["lang"] = ["Idioma", "Language", "Idioma", "Langue", "Sprache"],
+        ["theme"] = ["Tema", "Theme", "Tema", "Thème", "Design"],
+        ["theme.dark"] = ["Escuro", "Dark", "Oscuro", "Sombre", "Dunkel"],
+        ["theme.light"] = ["Claro", "Light", "Claro", "Clair", "Hell"],
 
         ["nav.overview"] = ["Visão geral", "Overview", "Resumen", "Vue d’ensemble", "Übersicht"],
         ["nav.storage"] = ["Armazenamento", "Storage", "Almacenamiento", "Stockage", "Speicher"],

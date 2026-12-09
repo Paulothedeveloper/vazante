@@ -48,7 +48,12 @@ internal sealed partial class Shell
         }
         bar.Children.Add(buttons.Dock(Dock.Right));
         WindowChrome.SetIsHitTestVisibleInChrome(language, true);
-        if (Mode == StartMode.Normal) bar.Children.Add(language.Dock(Dock.Right));
+        WindowChrome.SetIsHitTestVisibleInChrome(theme, true);
+        if (Mode == StartMode.Normal)
+        {
+            bar.Children.Add(language.Dock(Dock.Right));
+            bar.Children.Add(theme.Dock(Dock.Right));
+        }
         // Nas janelas sem menu (elevadas) a marca fica na barra de titulo.
         if (Mode != StartMode.Normal)
         {
@@ -62,13 +67,24 @@ internal sealed partial class Shell
 
     static Path Icon_(string data) => new() { Data = Geometry.Parse(data), Stroke = Ui.Brush("Texto"), StrokeThickness = 1.5, Width = 10, Height = 10 };
 
-    /// <summary>Reconstroi o que tem texto (inicio e troca de idioma).</summary>
+    /// <summary>Reconstroi o que tem texto ou cor (inicio, idioma e tema).</summary>
     void Rebuild()
     {
+        Background = Ui.Brush("Fundo");
+        Foreground = Ui.Brush("Texto");
         foreach (var (key, button) in captions)
         {
             AutomationProperties.SetName(button, Loc.T(key));
             button.ToolTip = Loc.T(key);
+            if (button.Content is Path p) p.Stroke = Ui.Brush("Texto");
+        }
+        // Atualiza a marca no topo do trilho (ou na barra elevada) para acompanhar o tema.
+        if (Mode == StartMode.Normal && body.Children[0] is Border side && side.Child is DockPanel dp && dp.Children[0] is StackPanel)
+        {
+            var mark = Brand(32);
+            mark.Margin = new(24, 0, 12, 16);
+            dp.Children.RemoveAt(0);
+            dp.Children.Insert(0, mark.Dock(Dock.Top));
         }
 
         banner.Children.Clear();
@@ -78,6 +94,7 @@ internal sealed partial class Shell
             banner.Children.Add(Strip(Loc.T("alerts"), "Painel", "Texto", () => { alerts = false; Rebuild(); }));
 
         rail.Children.Clear();
+        theme.Content = Ui.ThemeToggle(ToggleTheme);
         language.Content = Ui.Language(SetLanguage);
         foreach (var area in Areas)
         {

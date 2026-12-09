@@ -29,7 +29,7 @@ Paleta Coolors "Olive Garden Feast"; exclusão definitiva em "Fiery Ocean". CMYK
 | Capim | #89954F | 137, 149, 79 | 70, 31%, 45% | 8, 0, 47, 42 | Áudio | derivada |
 | Barro | #D08A45 | 208, 138, 69 | 30, 60%, 54% | 0, 34, 67, 18 | Compactados | derivada |
 
-Nenhum texto abaixo de 4,5:1 (medido na árvore visual). Só tema escuro.
+Nenhum texto abaixo de 4,5:1 (medido na árvore visual). Suporta **Tema Escuro** (padrão, tabela acima) e **Tema Claro** (pergaminho quente `#F6F2E4`, painel `#EAE3CD`, texto `#1E2712`, secundário `#4A5433`, âmbar-cobre `#9A5212`, vermelho `#B5121F` com texto `#FEFAE0`, alternância ao vivo na barra de título em `AppTheme.cs`, persistida em `tema.txt`, todos os pares `>= 4,9:1`).
 
 ## Tipografia
 Schibsted Grotesk (OFL), TTFs estáticos embutidos: 400, 600, 700, 800.

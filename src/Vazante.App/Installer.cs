@@ -83,7 +83,7 @@ internal static class Installer
             try { File.Delete(path); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
-        foreach (var name in new[] { "idioma.txt", "dicas.txt", "atividade.jsonl", "vazante.log" })
+        foreach (var name in new[] { "idioma.txt", "tema.txt", "dicas.txt", "atividade.jsonl", "vazante.log" })
             Delete(Path.Combine(env.DataDir, name));
         if (!Directory.Exists(env.JournalDir)) return;
         string[] journals;
