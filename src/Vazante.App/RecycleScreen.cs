@@ -19,7 +19,7 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
     Task Refresh() => Load(ct => Data.Recycled(ct), r => items = r);
 
     ListBox? list;
-    Button? restore, delete;
+    Button? toggle, restore, delete;
 
     Button Again(string? style = null) => Ui.Button("refresh", Loc.T("refresh"), () => { Notice = null; _ = Refresh(); }, style);
 
@@ -27,11 +27,19 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
     {
         if (items.Count == 0) yield break;
         yield return Again();
+        yield return toggle = Ui.Button("rb.toggle", Loc.T("sel.all"), ToggleAll);
         yield return Ui.Button("rb.empty_all", Loc.T("rb.empty_all"), () => { _ = Act(items, restoring: false); }, enabled: !Shell.Busy);
         yield return restore = Ui.Button("rb.restore", Loc.T("rb.restore"), () => { _ = Act(Chosen, restoring: true); }, "Primario");
         yield return delete = Ui.Button("rb.delete", Loc.T("rb.delete"), () => { _ = Act(Chosen, restoring: false); }, "Perigo");
         restore.Offer(false);
         delete.Offer(false);
+    }
+
+    void ToggleAll()
+    {
+        if (list is null) return;
+        if (list.SelectedItems.Count == list.Items.Count) list.UnselectAll();
+        else list.SelectAll();
     }
 
     List<RecycleItem> Chosen => list?.Selected<RecycleItem>().ToList() ?? [];
@@ -40,22 +48,32 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
     {
         list = null;
         if (items.Count == 0) return Ui.Empty(Loc.T("rb.empty"), Again("Primario"));
+        var summary = Ui.Line(Loc.T("rb.summary", Loc.Bytes(items.Sum(i => i.Size)), Loc.Number(items.Count)), Ui.Small, "Texto2");
+        summary.Margin = new(0, 0, 0, 8);
         list = Ui.List(Loc.T("nav.recycle"), items.Select(i => new Row
         {
             Title = Path.GetFileName(i.OriginalPath),
             Detail = Path.GetDirectoryName(i.OriginalPath) ?? "",
             Extra = Loc.Date(i.DeletedUtc),
             Value = Loc.Bytes(i.Size),
+            SortExtra = i.DeletedUtc.Ticks,
+            SortValue = i.Size,
             Tag = i,
-        }).ToList(), new Cols("col.name", detail: ("col.folder", 0), extra: ("col.deleted", 152), value: ("col.size", 112), checks: true));
+        }).ToList(), new Cols("col.name", detail: ("col.folder", 0), extra: ("col.deleted", 160), value: ("col.size", 120), checks: true));
         var shown = list;
         shown.SelectionChanged += (_, _) =>
         {
             var can = shown.SelectedItems.Count > 0 && !Shell.Busy;
             restore!.Offer(can);
             delete!.Offer(can);
+            if (toggle is not null)
+            {
+                var label = Loc.T(shown.SelectedItems.Count == shown.Items.Count ? "sel.none" : "sel.all");
+                toggle.Content = label;
+                System.Windows.Automation.AutomationProperties.SetName(toggle, label);
+            }
         };
-        return list;
+        return Ui.Fill(summary.Dock(Dock.Top), list);
     }
 
     /// <summary>Age somente sobre a lista confirmada; "esvaziar" e a lista inteira, item a item.</summary>

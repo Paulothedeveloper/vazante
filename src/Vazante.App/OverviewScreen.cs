@@ -159,6 +159,12 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         var result = scans.GetValueOrDefault(selected);
         var busy = scanning == selected;
         var used = Math.Max(disk.Total - disk.Free, 0);
+        var pct = disk.Total > 0 ? (int)Math.Round(used * 100.0 / disk.Total) : 0;
+
+        var capText = Ui.Line(Loc.T("ov.capacity", Loc.Bytes(used), Loc.Bytes(disk.Total), Loc.Bytes(disk.Free), pct), Ui.Small, "Texto2");
+        capText.Margin = new(0, 0, 0, 4);
+        var capBar = new ProgressBar { Value = disk.Total > 0 ? (double)used / disk.Total : 0, Height = 6, Margin = new(0, 0, 0, 8) };
+        System.Windows.Automation.AutomationProperties.SetName(capBar, capText.Text);
 
         var line = busy ? Progressing()
             : result is null ? Loc.T("ov.notscanned")
@@ -175,6 +181,8 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         bar.Margin = new(0, 0, 0, 8);
         var top = new StackPanel();
         top.Children.Add(chooser);
+        top.Children.Add(capText);
+        top.Children.Add(capBar);
         top.Children.Add(bar);
         if (busy)
         {
@@ -205,7 +213,7 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         if (disks.Count == 0) return null;
         long? Sum(Func<string, bool> match) => caches?.Where(p => match(p.Def.Id)).Sum(p => p.Bytes);
         static bool Temp(string id) => id is "temp" or "crashdumps";
-        static bool Browser(string id) => id.StartsWith("chrome-") || id.StartsWith("edge-");
+        static bool Browser(string id) => id.StartsWith("chrome-", StringComparison.Ordinal) || id.StartsWith("edge-", StringComparison.Ordinal);
         static bool Shader(string id) => id is "d3d" or "nvidia";
         (string Key, long? Bytes, string Area)[] all =
         [
@@ -260,5 +268,16 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
             Padding = new(16),
             Child = Ui.Fill(title.Dock(Dock.Top), foot.Dock(Dock.Bottom), list),
         };
+    }
+
+    public override void Dispose()
+    {
+        sides?.Cancel();
+        sides?.Dispose();
+        sides = null;
+        scan?.Cancel();
+        scan?.Dispose();
+        scan = null;
+        base.Dispose();
     }
 }

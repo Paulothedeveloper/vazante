@@ -68,8 +68,13 @@ internal sealed partial class Shell
     /// <summary>Saida animada do dialogo: some e so depois sai da arvore.</summary>
     void Dismiss()
     {
+        var finished = false;
+        System.Windows.Threading.DispatcherTimer? guard = null;
         void Gone()
         {
+            if (finished) return;
+            finished = true;
+            guard?.Stop();
             if (dialog is not null) return; // outro dialogo abriu no meio da saida
             overlay.Visibility = Visibility.Collapsed;
             overlay.Children.Clear();
@@ -80,6 +85,9 @@ internal sealed partial class Shell
         foreach (var child in overlay.Children.OfType<UIElement>()) child.IsEnabled = false;
         var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(120)) { EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseIn } };
         fade.Completed += (_, _) => Gone();
+        guard = new() { Interval = TimeSpan.FromMilliseconds(150) };
+        guard.Tick += (_, _) => Gone();
+        guard.Start();
         overlay.BeginAnimation(OpacityProperty, fade);
     }
 
@@ -94,6 +102,8 @@ internal sealed partial class Shell
         var frame = new Border
         {
             Background = Ui.Brush("Painel"),
+            BorderBrush = Ui.Brush("Borda"),
+            BorderThickness = new(1.5),
             CornerRadius = new(8),
             Padding = new(24),
             Width = 600,

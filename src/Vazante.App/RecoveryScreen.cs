@@ -6,7 +6,7 @@ using Vazante.Core;
 
 namespace Vazante.App;
 
-internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
+internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 {
     public override string Id => "recovery";
 
@@ -28,7 +28,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
     });
 
     ListBox? list;
-    Button? recover;
+    Button? toggle, recover;
 
     Button[] Volumes(string? style = null) => volumes
         .Select(disk => Ui.Button("scan." + disk.Root, Loc.T("rc.scan", disk.Root), () => { _ = Scan(disk.Root[0]); }, style, !Shell.Busy)).ToArray();
@@ -44,8 +44,16 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
             filter = text;
             if (list is not null) list.Items.Filter = Matches;
         });
+        yield return toggle = Ui.Button("rc.toggle", Loc.T("sel.all"), ToggleAll);
         yield return recover = Ui.Button("rc.recover", Loc.T("rc.recover", Loc.Number(0)), () => { _ = Recover(); }, "Primario");
         recover.Offer(false);
+    }
+
+    void ToggleAll()
+    {
+        if (list is null) return;
+        if (list.SelectedItems.Count == list.Items.Count) list.UnselectAll();
+        else list.SelectAll();
     }
 
     bool Matches(object row) => ((Row)row).Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
@@ -65,9 +73,13 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
             Title = f.Name,
             Detail = f.Folder,
             Info = State(f.State),
+            InfoForeground = Ui.Brush(f.State switch { Recoverability.Good => "Folha", Recoverability.Partial => "Areia", _ => "Texto2" }),
+            InfoWeight = f.State == Recoverability.Lost ? FontWeights.Normal : FontWeights.SemiBold,
             Value = Loc.Bytes(f.Size),
+            SortInfo = (long)f.State,
+            SortValue = f.Size,
             Tag = f,
-        }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.state", 136), value: ("col.size", 112), checks: true));
+        }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.state", 144), value: ("col.size", 120), checks: true));
         list.Items.Filter = Matches;
         var current = list;
         current.SelectionChanged += (_, _) =>
@@ -75,6 +87,12 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
             recover!.Content = Loc.T("rc.recover", Loc.Number(current.SelectedItems.Count));
             System.Windows.Automation.AutomationProperties.SetName(recover, (string)recover.Content);
             recover.Offer(current.SelectedItems.Count > 0 && !Shell.Busy);
+            if (toggle is not null)
+            {
+                var label = Loc.T(current.Items.Count > 0 && current.SelectedItems.Count == current.Items.Count ? "sel.none" : "sel.all");
+                toggle.Content = label;
+                System.Windows.Automation.AutomationProperties.SetName(toggle, label);
+            }
         };
         return current;
     }
@@ -171,5 +189,10 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell), IDisposable
             r.Error is not null);
     }
 
-    public void Dispose() => session?.Dispose();
+    public override void Dispose()
+    {
+        session?.Dispose();
+        session = null;
+        base.Dispose();
+    }
 }

@@ -4,16 +4,25 @@
 
 Windows utility (WPF, .NET 8) to see and free disk space, in Brazilian Portuguese, English, Spanish, French and German.
 
+![Vazante overview](docs/screenshots/visao-geral.png)
+
 ## What it does
 
-- Overview: block map of a drive by category (background scan, cancellable) and what can be freed.
-- Storage: folders and largest files of a drive or folder (read only).
+- Overview: block map of a drive by category with capacity bar (background scan, cancellable) and what can be freed.
+- Storage: folders with clickable breadcrumbs, largest files, and the "Other" block broken down by file type (read only).
 - Cleanup: moves known caches to a quarantine on the same drive; restore or permanently delete later.
-- Organize: moves loose files into subfolders by type, with undo. Subfolder names are in Portuguese.
+- Organize: moves loose files into subfolders by type in the current language (reusing existing category folders), with undo.
 - Programs: opens each program's official uninstaller.
 - Recycle Bin: restores or deletes only the listed items.
 - Recovery: finds deleted files on NTFS drives and copies them to another drive.
 - Performance and Activity: memory, processes and what Vazante has done.
+- Sortable table headers and quick select-all / clear controls on checkable lists.
+
+### Screenshots
+
+| Other by type | Cleanup | Recovery |
+|---|---|---|
+| ![Other by type](docs/screenshots/outros-por-tipo.png) | ![Cleanup](docs/screenshots/limpeza.png) | ![Recovery](docs/screenshots/recuperacao.png) |
 
 ## Limits
 

@@ -18,7 +18,12 @@ public static class Journal
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public static string PathOf(Env env, string lote) => Path.Combine(env.JournalDir, lote + ".jsonl");
+    public static string PathOf(Env env, string lote)
+    {
+        if (string.IsNullOrWhiteSpace(lote) || lote is "." or ".." || lote.Contains('\\') || lote.Contains('/') || lote.Contains(':') || lote.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new InvalidOperationException("lote invalido");
+        return Path.Combine(env.JournalDir, lote + ".jsonl");
+    }
 
     /// <summary>
     /// Rabo sem quebra de linha = escrita interrompida, descartado.

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 
@@ -18,22 +19,28 @@ public sealed class AlignedStream(Stream inner, int sector = 4096) : Stream
 
     public override int Read(byte[] buffer, int offset, int count)
     {
+        if (count <= 0 || position < 0) return 0;
         var start = position / sector * sector;
         var length = (int)((position + count + sector - 1) / sector * sector - start);
-        var block = new byte[length];
-        inner.Position = start;
-        var got = 0;
-        // Cada pedido ao volume continua alinhado, mesmo apos uma leitura curta.
-        while (got < length && inner.Read(block, got, length - got) is var n and > 0)
+        if (length <= 0) return 0;
+        var block = ArrayPool<byte>.Shared.Rent(length);
+        try
         {
-            got += n;
-            if (n % sector != 0) break;
+            inner.Position = start;
+            var got = 0;
+            // Cada pedido ao volume continua alinhado, mesmo apos uma leitura curta.
+            while (got < length && inner.Read(block, got, length - got) is var n and > 0)
+            {
+                got += n;
+                if (n % sector != 0) break;
+            }
+            var skip = (int)(position - start);
+            var usable = Math.Clamp(got - skip, 0, count);
+            Array.Copy(block, skip, buffer, offset, usable);
+            position += usable;
+            return usable;
         }
-        var skip = (int)(position - start);
-        var usable = Math.Clamp(got - skip, 0, count);
-        Array.Copy(block, skip, buffer, offset, usable);
-        position += usable;
-        return usable;
+        finally { ArrayPool<byte>.Shared.Return(block); }
     }
 
     public override long Position { get => position; set => position = value; }

@@ -36,7 +36,7 @@ internal sealed partial class Shell
         foreach (var (key, icon, click) in new (string, string, Action)[]
         {
             ("win.min", "M1,5 H9", () => SystemCommands.MinimizeWindow(this)),
-            ("win.max", "M1,1 H9 V9 H1 Z", () => { if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this); else SystemCommands.MaximizeWindow(this); }),
+            ("win.max", "M1,1 H9 V9 H1 Z", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized),
             ("win.close", "M1,1 L9,9 M9,1 L1,9", Close),
         })
         {
@@ -81,7 +81,7 @@ internal sealed partial class Shell
         language.Content = Ui.Language(SetLanguage);
         foreach (var area in Areas)
         {
-            var tab = Ui.Tab("nav." + area, Loc.T("nav." + area), "nav", Current.Id == area, () => Go(area), "Trilho");
+            var tab = Ui.NavTab("nav." + area, area, Loc.T("nav." + area), Current.Id == area, () => Go(area));
             // Grupos separados so por espaco: ver, liberar, recuperar, acompanhar.
             if (area is "cleanup" or "recovery" or "performance") tab.Margin = new(12, 20, 12, 4);
             rail.Children.Add(tab);

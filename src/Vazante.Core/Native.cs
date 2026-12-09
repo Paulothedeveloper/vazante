@@ -1,5 +1,5 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
-using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace Vazante.Core;
@@ -28,7 +28,7 @@ public static class Native
     static extern bool GetFileInformationByHandle(SafeFileHandle h, out HandleInfo info);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, StringBuilder path, uint size, uint flags);
+    static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, [Out] char[] path, uint size, uint flags);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool MoveFileExW(string from, string to, uint flags);
@@ -36,7 +36,7 @@ public static class Native
     static string Long(string path)
     {
         var full = Path.GetFullPath(path);
-        return full.StartsWith(@"\\") ? full : @"\\?\" + full;
+        return full.StartsWith(@"\\", StringComparison.Ordinal) ? full : @"\\?\" + full;
     }
 
     static SafeFileHandle OpenMeta(string path, uint extra) =>
@@ -59,11 +59,23 @@ public static class Native
 
     static string? FinalPathOf(SafeFileHandle h)
     {
-        var sb = new StringBuilder(32768);
-        if (GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0) == 0) return null;
-        var s = sb.ToString();
-        if (s.StartsWith(@"\\?\UNC\")) return @"\\" + s[8..];
-        return s.StartsWith(@"\\?\") ? s[4..] : s;
+        var buffer = ArrayPool<char>.Shared.Rent(1024);
+        try
+        {
+            var len = GetFinalPathNameByHandleW(h, buffer, (uint)buffer.Length, 0);
+            if (len == 0) return null;
+            if (len >= buffer.Length)
+            {
+                ArrayPool<char>.Shared.Return(buffer);
+                buffer = ArrayPool<char>.Shared.Rent((int)len + 1);
+                len = GetFinalPathNameByHandleW(h, buffer, (uint)buffer.Length, 0);
+                if (len == 0 || len >= buffer.Length) return null;
+            }
+            ReadOnlySpan<char> span = buffer.AsSpan(0, (int)len);
+            if (span.StartsWith(@"\\?\UNC\", StringComparison.Ordinal)) return string.Concat(@"\\", span[8..]);
+            return span.StartsWith(@"\\?\", StringComparison.Ordinal) ? new string(span[4..]) : new string(span);
+        }
+        finally { ArrayPool<char>.Shared.Return(buffer); }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]

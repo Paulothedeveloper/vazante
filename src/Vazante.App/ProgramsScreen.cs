@@ -55,6 +55,7 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
                 : p.Publisher ?? "",
             Info = p.Version ?? "",
             Value = p.Bytes is { } b ? Loc.Bytes(b) : "",
+            SortValue = p.Bytes ?? -1,
             Tag = p,
         }).ToList(), new Cols("col.name", detail: ("col.publisher", 0), info: ("col.version", 144), value: ("col.size", 112)));
         list.Items.Filter = Matches;
@@ -90,6 +91,16 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
         }
         catch (BusyException) { Notice = new(() => Loc.T("busy"), Failed: true); }
         waiting = null;
+        stop?.Dispose();
+        stop = null;
         if (Shell.Current == this) Render();
+    }
+
+    public override void Dispose()
+    {
+        stop?.Cancel();
+        stop?.Dispose();
+        stop = null;
+        base.Dispose();
     }
 }

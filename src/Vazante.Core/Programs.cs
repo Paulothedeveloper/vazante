@@ -54,17 +54,20 @@ public static class Programs
             var end = ends.Count > 0 ? ends.FirstOrDefault(n => exists(command[..n]), ends[0]) : space < 0 ? command.Length : space;
             (exe, args) = (command[..end], command[end..].Trim());
         }
-        if (exe.Length == 0) return null;
+        if (exe.Length == 0 || exe.Any(c => c < ' ') || exe.Contains("://", StringComparison.Ordinal)) return null;
+        if (exe.StartsWith(@"\\", StringComparison.Ordinal) || exe.StartsWith("//", StringComparison.Ordinal)) return null;
         if (!Path.IsPathFullyQualified(exe))
         {
             // Nome solto (MsiExec, powershell, winget) so vale destas pastas, para nao executar um impostor da pasta atual.
-            if (exe.Contains('\\') || exe.Contains('/')) return null;
+            if (exe.Contains('\\') || exe.Contains('/') || exe.Contains(':')) return null;
             var file = Path.HasExtension(exe) ? exe : exe + ".exe";
             var system = Environment.SystemDirectory;
             string[] trusted = [system, Path.Combine(system, "WindowsPowerShell", "v1.0"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps")];
             exe = trusted.Select(d => Path.Combine(d, file)).FirstOrDefault(exists, Path.Combine(system, file));
         }
+        else if (exe.Length < 3 || !char.IsAsciiLetter(exe[0]) || exe[1] != ':' || exe[2] is not ('\\' or '/'))
+            return null;
         return (exe, args);
     }
 }

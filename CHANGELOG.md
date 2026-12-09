@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0 (2026-12-09)
+
+- Bloco "Outros" aberto por tipo de arquivo em Armazenamento (soma exata, sem extensão separada, teto de 40 tipos + Demais tipos).
+- Menu lateral com 9 ícones vetoriais lineares (estilo Fluent System Icons, MIT, embutidos em `Theme.xaml`) e marca refinada (`LogoPequeno` ativo em 16–24 px, `vazante.ico` em 7 resoluções e `splash.png` realinhado).
+- Visão geral com faixa de capacidade da unidade (usado, total, livre e barra sólida proporcional).
+- Armazenamento com breadcrumb clicável em subpastas e abas de modo distintas das pílulas de unidade.
+- Cabeçalhos de tabela clicáveis para ordenação em todas as listas, "Marcar tudo / Desmarcar" em Limpeza, Lixeira e Recuperação, resumos de totais em Quarentena e Lixeira, e diferenciação visual de estado em Recuperação.
+- Seletor de idioma com chevron vetorial; diálogos modais com contorno sutil.
+- Maximização síncrona da janela (DPI 125% sem atraso) e saída/entrada determinística de avisos e diálogos animados.
+- Otimização para PCs fracos: `ArrayPool` em `Native.FinalPathOf` e `AlignedStream`, `Freeze()` de recursos WPF no startup e descarte (`IDisposable`) de `CancellationTokenSource` nas telas.
+- Endurecimento de segurança e Release: bloqueio de UNC/URI/controle em `Programs.Split`, bloqueio de path traversal em `Journal.PathOf`, build `Release` determinístico sem PDB nem caminhos locais embutidos.
+- README em pt-BR e inglês atualizado com capturas de caminho neutro.
+
 ## 1.2.0 (2026-12-07)
 
 - Tela com erro de releitura não oferece mais ações sobre a lista antiga.
