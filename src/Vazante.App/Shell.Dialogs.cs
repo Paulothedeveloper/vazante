@@ -28,7 +28,7 @@ internal sealed partial class Shell
         overlay.BeginAnimation(OpacityProperty, null);
         overlay.IsHitTestVisible = true;
         overlay.Children.Clear();
-        overlay.Children.Add(new Rectangle { Fill = Ui.Brush("Fundo"), Opacity = 0.86 });
+        overlay.Children.Add(new Rectangle { Fill = Ui.Brush("Scrim") });
         overlay.Children.Add(content);
         overlay.Visibility = Visibility.Visible;
         if (opening)
@@ -93,26 +93,32 @@ internal sealed partial class Shell
         overlay.BeginAnimation(OpacityProperty, fade);
     }
 
-    static Border Frame(string title, UIElement content, params Button[] buttons)
+    static Border Frame(string title, UIElement content, params Button[] buttons) => Frame(title, content, danger: false, buttons);
+
+    static Border Frame(string title, UIElement content, bool danger, params Button[] buttons)
     {
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 16, -8, -8) };
         foreach (var b in buttons) actions.Children.Add(b);
         var heading = Ui.Wrap(title, Ui.Block);
         heading.FontWeight = FontWeights.ExtraBold;
         heading.Margin = new(0, 0, 0, 16);
-        var panel = Ui.Fill(heading.Dock(Dock.Top), actions.Dock(Dock.Bottom), content);
+        var panel = danger
+            ? Ui.Fill(new Border { Height = 4, Background = Ui.Brush("Vermelho"), Margin = new(-24, -24, -24, 20) }.Dock(Dock.Top),
+                heading.Dock(Dock.Top), actions.Dock(Dock.Bottom), content)
+            : Ui.Fill(heading.Dock(Dock.Top), actions.Dock(Dock.Bottom), content);
         var frame = new Border
         {
             Background = Ui.Brush("Painel"),
-            BorderBrush = Ui.Brush("Borda"),
-            BorderThickness = new(1.5),
-            CornerRadius = new(8),
+            BorderBrush = Ui.Brush(danger ? "Vermelho" : "Borda"),
+            BorderThickness = new(danger ? 2 : 1.5),
+            CornerRadius = new(2),
             Padding = new(24),
             Width = 600,
             MaxHeight = 520,
             Margin = new(24),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
+            SnapsToDevicePixels = true,
             Child = panel,
         };
         KeyboardNavigation.SetTabNavigation(frame, KeyboardNavigationMode.Cycle);
@@ -126,7 +132,7 @@ internal sealed partial class Shell
 
     /// <summary>Confirmacao. O foco inicial e sempre "Manter"; Esc tambem mantem.</summary>
     public Task<bool> Confirm(Func<string> title, Func<UIElement> content, string goKey, bool danger = false) => Open(() =>
-        Frame(title(), Scroll(content()),
+        Frame(title(), Scroll(content()), danger,
             Ui.Button("keep", Loc.T("keep"), () => Answer(false)),
             Ui.Button("go", Loc.T(goKey), () => Answer(true), danger ? "Perigo" : "Primario")), "keep");
 
@@ -140,7 +146,7 @@ internal sealed partial class Shell
         string? at = roots.Count == 1 ? roots[0] : null;
         var ok = await Open(() =>
         {
-            var path = Ui.Line("", Ui.Small, "Texto2");
+            var path = Ui.MonoLine("", Ui.Small, "Texto2");
             var list = new ListBox { Height = 216, Tag = new Cols() };
             AutomationProperties.SetAutomationId(list, "list");
             AutomationProperties.SetName(list, Loc.T("pick.title"));
@@ -178,7 +184,7 @@ internal sealed partial class Shell
             Show();
             path.Margin = new(0, 0, 0, 8);
             // As linhas tem a cor do painel: dentro do dialogo elas assentam sobre o fundo.
-            var well = new Border { Background = Ui.Brush("Fundo"), CornerRadius = new(8), Padding = new(4), Child = list };
+            var well = new Border { Background = Ui.Brush("Fundo"), BorderBrush = Ui.Brush("Borda"), BorderThickness = new(1), CornerRadius = new(2), Padding = new(4), Child = list };
             var content = Ui.Fill(path.Dock(Dock.Top), none.Dock(Dock.Bottom), well);
             return Frame(Loc.T("pick.title"), content, up, Ui.Button("keep", Loc.T("cancel"), () => Answer(false)), use);
         }, "list");

@@ -87,9 +87,17 @@ internal sealed partial class Shell : Window
 
         body.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        var mark = Brand(32);
-        mark.Margin = new(24, 0, 12, 16);
-        var side = new Border { Width = 232, Child = Ui.Fill(mark.Dock(Dock.Top), rail) };
+        var mark = Brand(28);
+        mark.Margin = new(20, 14, 12, 16);
+        var side = new Border
+        {
+            Width = 248,
+            Background = Ui.Brush("Painel"),
+            BorderBrush = Ui.Brush("Borda"),
+            BorderThickness = new(0, 0, 1, 0),
+            SnapsToDevicePixels = true,
+            Child = Ui.Fill(mark.Dock(Dock.Top), rail),
+        };
         if (mode != StartMode.Normal) side.Visibility = Visibility.Collapsed;
         body.Children.Add(side);
         Grid.SetColumn(host, 1);
@@ -208,9 +216,9 @@ internal sealed partial class Shell : Window
         if (!Data.Onboarding || Mode != StartMode.Normal || !Strings.All.ContainsKey("hint." + area) || Settings.HintSeen(Data.Env, area)) return null;
         var ok = Ui.Button("hint.ok", Loc.T("ok"), () => { Settings.SeeHint(Data.Env, area); Current.Render(); });
         ok.Margin = new(12, 0, 0, 0);
-        var text = Ui.Wrap(Loc.T("hint." + area), Ui.Small, "Tinta");
+        var text = Ui.Wrap(Loc.T("hint." + area), Ui.Small, "Texto");
         text.VerticalAlignment = VerticalAlignment.Center;
-        return new Border { Background = Ui.Brush("Folha"), CornerRadius = new(8), Padding = new(12, 8, 12, 8), Margin = new(0, 0, 0, 12), Child = Ui.Fill(ok.Dock(Dock.Right), text) };
+        return new Border { Background = Ui.Brush("Painel"), BorderBrush = Ui.Brush("Ambar"), BorderThickness = new(1), CornerRadius = new(2), Padding = new(12, 8, 12, 8), Margin = new(0, 0, 0, 12), Child = Ui.Fill(ok.Dock(Dock.Right), text) };
     }
 
     /// <summary>Quantas operacoes que mudam o disco ja terminaram.</summary>

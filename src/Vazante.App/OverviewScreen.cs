@@ -1,22 +1,27 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
+using System.Windows.Controls.Primitives;
 using Vazante.Core;
 
 namespace Vazante.App;
 
-/// <summary>Onde esta o peso: mapa de blocos da unidade e, ao lado, o que da para liberar.</summary>
+/// <summary>Onde esta o peso: mapa de blocos em largura total e dock inferior horizontal "Da para liberar".</summary>
 internal sealed class OverviewScreen(Shell shell) : Screen(shell)
 {
     public override string Id => "overview";
 
-    /// <summary>Cor do bloco e da tinta por categoria; a ordem e a de <see cref="Category"/>.</summary>
+    /// <summary>Cor do bloco e da tinta por categoria (Cartografo Industrial); a ordem e a de <see cref="Category"/>.</summary>
     static readonly (string Key, string Color, string Ink)[] Kinds =
     [
-        ("system", "Texto", "Painel"), ("programs", "Musgo", "Texto"), ("games", "Cobre", "Tinta"),
-        ("videos", "Ambar", "Tinta"), ("images", "Areia", "Tinta"), ("documents", "Folha", "Tinta"),
-        ("audio", "Capim", "Tinta"), ("archives", "Barro", "Tinta"), ("other", "Salvia", "Tinta"),
+        ("system",    "CatSystem",    "Tinta"),
+        ("programs",  "CatPrograms",  "Tinta"),
+        ("games",     "CatGames",     "Tinta"),
+        ("videos",    "CatVideos",    "Tinta"),
+        ("images",    "CatImages",    "Tinta"),
+        ("documents", "CatDocuments", "Tinta"),
+        ("audio",     "CatAudio",     "Tinta"),
+        ("archives",  "CatArchives",  "Tinta"),
+        ("other",     "CatOther",     "Texto"),
     ];
 
     IReadOnlyList<Disk> disks = [];
@@ -161,9 +166,9 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         var used = Math.Max(disk.Total - disk.Free, 0);
         var pct = disk.Total > 0 ? (int)Math.Round(used * 100.0 / disk.Total) : 0;
 
-        var capText = Ui.Line(Loc.T("ov.capacity", Loc.Bytes(used), Loc.Bytes(disk.Total), Loc.Bytes(disk.Free), pct), Ui.Small, "Texto2");
+        var capText = Ui.MonoLine(Loc.T("ov.capacity", Loc.Bytes(used), Loc.Bytes(disk.Total), Loc.Bytes(disk.Free), pct), Ui.Small, "Texto2");
         capText.Margin = new(0, 0, 0, 4);
-        var capBar = new ProgressBar { Value = disk.Total > 0 ? (double)used / disk.Total : 0, Height = 6, Margin = new(0, 0, 0, 8) };
+        var capBar = new ProgressBar { Value = disk.Total > 0 ? (double)used / disk.Total : 0, Height = 8, Margin = new(0, 0, 0, 6) };
         System.Windows.Automation.AutomationProperties.SetName(capBar, capText.Text);
 
         var line = busy ? Progressing()
@@ -171,7 +176,7 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
             : result.Cancelled ? Loc.T("ov.partial")
             : result.Unreadable > 0 ? Loc.T("ov.unreadable", Loc.Number(result.Unreadable))
             : Loc.T("ov.scanned", Loc.Number(result.Root.Files), Loc.Bytes(result.Categories.Sum()));
-        status = Ui.Line(line, Ui.Small, "Texto2");
+        status = Ui.MonoLine(line, Ui.Small, "Texto2");
         status.VerticalAlignment = VerticalAlignment.Center;
         var action = busy
             ? Ui.Button("ov.cancel", Loc.T("cancel"), () => scan?.Cancel())
@@ -200,17 +205,17 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
                 tiles.Add(new("map." + Kinds[i].Key, Loc.T("kind." + Kinds[i].Key), result.Categories[i], Kinds[i].Color, Kinds[i].Ink,
                     i == (int)Category.Other ? () => Inspect(disk.Root, other: true) : Click));
             // O que o disco diz que esta ocupado e a varredura nao somou aparece como tal.
-            tiles.Add(new("map.unread", Loc.T(result.Cancelled ? "kind.pending" : "kind.unread"), used - result.Categories.Sum(), "Borda", "Texto", Click));
+            tiles.Add(new("map.unread", Loc.T(result.Cancelled ? "kind.pending" : "kind.unread"), used - result.Categories.Sum(), "CatUnread", "Texto2", Click));
         }
         tiles.Add(new("map.free", Loc.T("kind.free"), disk.Free, null, "Texto", Click));
         var map = new Treemap(tiles, Loc.T("st.map", Ui.DiskLabel(disk)));
-        // Aviso com detalhes ocupa o lugar das unidades: o mapa nao pode ficar espremido.
-        return Notice?.Details is null ? Ui.Fill(top.Dock(Dock.Top), map) : map;
+        // Aviso com detalhes ocupa o lugar dos controles e do dock: o mapa nao pode ficar espremido.
+        return Notice?.Details is null ? Ui.Fill(top.Dock(Dock.Top), ReleaseDock().Dock(Dock.Bottom), map) : map;
     }
 
-    protected override UIElement? Aside()
+    /// <summary>Dock inferior horizontal (Hibrido 1+3): elimina o vazio de 400px e devolve largura total ao Treemap.</summary>
+    UIElement ReleaseDock()
     {
-        if (disks.Count == 0) return null;
         long? Sum(Func<string, bool> match) => caches?.Where(p => match(p.Def.Id)).Sum(p => p.Bytes);
         static bool Temp(string id) => id is "temp" or "crashdumps";
         static bool Browser(string id) => id.StartsWith("chrome-", StringComparison.Ordinal) || id.StartsWith("edge-", StringComparison.Ordinal);
@@ -225,48 +230,79 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
             ("quarantine", quarantine, "cleanup"),
         ];
 
-        var rows = new StackPanel();
-        foreach (var item in all.Where(i => !measured || i.Bytes is null or > 0))
+        var visible = all.Where(i => !measured || i.Bytes is null or > 0).ToList();
+        UIElement itemsArea;
+        if (visible.Count == 0)
         {
-            var value = item.Bytes is { } b ? Loc.Bytes(b) : Loc.T(measured ? "ov.unreadshort" : "ov.measuring");
-            var name = Loc.T("free." + item.Key);
-            var number = Ui.Line(value, Ui.Body, "Texto", FontWeights.Bold);
-            number.Margin = new(12, 0, 0, 0);
-            var area = item.Area;
-            var row = Ui.Button("free." + item.Key, name, () => Shell.Go(area), "Item");
-            row.Content = Ui.Fill(number.Dock(Dock.Right), Ui.Line(name));
-            row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            row.Margin = new(0, 0, 8, 0);
-            System.Windows.Automation.AutomationProperties.SetName(row, $"{name}, {value}");
-            rows.Children.Add(row);
+            itemsArea = Ui.Wrap(Loc.T("ov.nothing"), Ui.Small, "Texto2");
         }
-        if (rows.Children.Count == 0) rows.Children.Add(Ui.Wrap(Loc.T("ov.nothing"), Ui.Body, "Texto2"));
+        else
+        {
+            var gridItems = new UniformGrid { Columns = 2, VerticalAlignment = VerticalAlignment.Top };
+            foreach (var item in visible)
+            {
+                var value = item.Bytes is { } b ? Loc.Bytes(b) : Loc.T(measured ? "ov.unreadshort" : "ov.measuring");
+                var name = Loc.T("free." + item.Key);
+                var number = Ui.MonoLine(value, Ui.Small, "Texto", FontWeights.Bold);
+                number.Margin = new(8, 0, 0, 0);
+                var label = Ui.Line(name, Ui.Small, "Texto", FontWeights.SemiBold);
+                var area = item.Area;
+                var row = Ui.Button("free." + item.Key, name, () => Shell.Go(area), "Item");
+                row.Content = Ui.Fill(number.Dock(Dock.Right), label);
+                row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                row.Margin = new(0, 0, 6, 4);
+                System.Windows.Automation.AutomationProperties.SetName(row, $"{name}, {value}");
+                gridItems.Children.Add(row);
+            }
+            itemsArea = gridItems;
+        }
+
+        var leftTitle = Ui.Line(Loc.T("ov.canfree"), Ui.Body, "Texto", FontWeights.ExtraBold);
+        leftTitle.Margin = new(0, 0, 0, 6);
+        var leftCol = Ui.Fill(leftTitle.Dock(Dock.Top), itemsArea);
 
         var total = (recycle ?? 0) + (quarantine ?? 0) + (caches?.Sum(p => p.Bytes) ?? 0);
-        var title = Ui.Line(Loc.T("ov.canfree"), Ui.Lead, "Texto", FontWeights.ExtraBold);
-        title.Margin = new(8, 0, 0, 16);
-
-        var sum = Ui.Line(measured ? Loc.Bytes(total) : Loc.T("ov.measuring"), Ui.Lead, "Ambar", FontWeights.ExtraBold);
-        sum.Margin = new(12, 0, 0, 0);
-        var line = Ui.Fill(sum.Dock(Dock.Right), Ui.Line(Loc.T("ov.total"), Ui.Lead, "Texto", FontWeights.SemiBold));
-        line.Margin = new(8, 16, 8, 8);
-        var review = Ui.Button("ov.review", Loc.T("ov.review"), () => Shell.Go("cleanup"), "Primario");
-        review.MinHeight = 48;
-        review.Margin = new(0);
+        var sum = Ui.MonoLine(measured ? Loc.Bytes(total) : Loc.T("ov.measuring"), Ui.Lead, "Ambar", FontWeights.Bold);
+        sum.Margin = new(8, 0, 0, 0);
+        var totalRow = Ui.Fill(sum.Dock(Dock.Right), Ui.Line(Loc.T("ov.total"), Ui.Body, "Texto2", FontWeights.SemiBold));
+        totalRow.Margin = new(0, 0, 0, 4);
         var caveat = Ui.Wrap(Loc.T("ov.caveat"), Ui.Small, "Texto2");
-        caveat.Margin = new(8, 0, 8, 12);
-        var foot = new StackPanel();
-        foot.Children.Add(line);
-        foot.Children.Add(caveat);
-        foot.Children.Add(review);
+        caveat.Margin = new(0, 0, 0, 8);
+        var review = Ui.Button("ov.review", Loc.T("ov.review"), () => Shell.Go("cleanup"), "Primario");
+        review.MinHeight = 40;
+        review.Margin = new(0);
+        var rightStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        rightStack.Children.Add(totalRow);
+        rightStack.Children.Add(caveat);
+        rightStack.Children.Add(review);
 
-        var list = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        var rightPane = new Border
+        {
+            BorderBrush = Ui.Brush("Borda"),
+            BorderThickness = new(1, 0, 0, 0),
+            Margin = new(8, 0, 0, 0),
+            Padding = new(14, 0, 0, 0),
+            SnapsToDevicePixels = true,
+            Child = rightStack,
+        };
+
+        var layout = new Grid();
+        layout.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        layout.ColumnDefinitions.Add(new() { Width = new GridLength(276) });
+        layout.Children.Add(leftCol);
+        Grid.SetColumn(rightPane, 1);
+        layout.Children.Add(rightPane);
+
         return new Border
         {
             Background = Ui.Brush("Painel"),
-            CornerRadius = new(8, 0, 0, 0),
-            Padding = new(16),
-            Child = Ui.Fill(title.Dock(Dock.Top), foot.Dock(Dock.Bottom), list),
+            BorderBrush = Ui.Brush("Borda"),
+            BorderThickness = new(1),
+            CornerRadius = new(2),
+            Padding = new(12, 8, 12, 8),
+            Margin = new(0, 8, 0, 0),
+            SnapsToDevicePixels = true,
+            Child = layout,
         };
     }
 

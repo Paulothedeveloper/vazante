@@ -73,7 +73,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             Title = f.Name,
             Detail = f.Folder,
             Info = State(f.State),
-            InfoForeground = Ui.Brush(f.State switch { Recoverability.Good => "Folha", Recoverability.Partial => "Areia", _ => "Texto2" }),
+            InfoForeground = Ui.Brush(f.State switch { Recoverability.Good => "RecGood", Recoverability.Partial => "RecPartial", _ => "Texto2" }),
             InfoWeight = f.State == Recoverability.Lost ? FontWeights.Normal : FontWeights.SemiBold,
             Value = Loc.Bytes(f.Size),
             SortInfo = (long)f.State,

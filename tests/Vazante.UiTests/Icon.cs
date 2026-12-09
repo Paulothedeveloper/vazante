@@ -5,7 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 /// <summary>
-/// Gera o .ico, o splash e o kit de marca a partir do mesmo vetor do XAML:
+/// Gera o .ico, o splash e o kit de marca 2.0 (Cartografo Industrial) a partir do mesmo vetor do XAML:
 /// --icon src\Vazante.App\vazante.ico   |   --brand pasta-do-kit
 /// </summary>
 static class Icon
@@ -40,28 +40,28 @@ static class Icon
         File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "splash.png"), Splash());
     }
 
-    /// <summary>Ate 32 px: duas linhas grossas. Acima disso: as tres mares.</summary>
+    /// <summary>Ate 32 px: duas barras chanfradas. Acima disso: as tres barras em degrau de vazante.</summary>
     static byte[] Mark(int size) => Png(size, size, dc =>
     {
-        var radius = size * 0.2;
-        dc.DrawRoundedRectangle(Brush("Painel"), null, new Rect(0, 0, size, size), radius, radius);
+        var radius = Math.Max(1.0, size * 0.08);
+        var border = size >= 32 ? new Pen(Brush("Borda"), Math.Max(1.0, size / 32.0)) : null;
+        var inset = border is null ? 0 : border.Thickness / 2;
+        dc.DrawRoundedRectangle(Brush("Painel"), border, new Rect(inset, inset, size - inset * 2, size - inset * 2), radius, radius);
         var small = size <= 32;
         dc.PushTransform(new ScaleTransform(size / 32.0, size / 32.0));
-        if (!small) dc.PushTransform(new MatrixTransform(0.82, 0, 0, 0.82, 2.9, 2.9));
-        dc.DrawGeometry(null, Pen(Brush("Ambar"), small ? 5.5 : 4.2), Shape(small ? "LogoPequeno" : "Logo"));
+        dc.PushTransform(new MatrixTransform(0.76, 0, 0, 0.76, 3.84, 3.84));
+        dc.DrawGeometry(Brush("Ambar"), null, Shape(small ? "LogoPequeno" : "Logo"));
     });
 
     static byte[] Splash() => Png(480, 280, dc =>
     {
-        dc.DrawRectangle(Brush("Fundo"), null, new Rect(0, 0, 480, 280));
-        dc.PushTransform(new MatrixTransform(3, 0, 0, 3, 192, 52));
-        dc.DrawGeometry(null, Pen(Brush("Ambar"), 4.5), Shape("Logo"));
+        dc.DrawRectangle(Brush("Fundo"), new Pen(Brush("Borda"), 1), new Rect(0.5, 0.5, 479, 279));
+        dc.PushTransform(new MatrixTransform(2.8, 0, 0, 2.8, 195.2, 54));
+        dc.DrawGeometry(Brush("Ambar"), null, Shape("Logo"));
         dc.Pop();
-        var name = Text("Vazante", 48, Brush("Ambar"));
-        dc.DrawText(name, new Point((480 - name.Width) / 2, 172));
+        var name = Text("Vazante", 48, Brush("Texto"));
+        dc.DrawText(name, new Point((480 - name.Width) / 2, 168));
     });
-
-    static Pen Pen(Brush brush, double width) => new(brush, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
 
     static FormattedText Text(string text, double size, Brush brush) =>
         new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Heavy, size, brush, 1);
@@ -95,11 +95,10 @@ static class Icon
         var box = word.Bounds;
         var letters = word.ToString(CultureInfo.InvariantCulture);
         if (letters.StartsWith('F')) letters = letters[2..];
-        var strokes = Shape("Logo").ToString(CultureInfo.InvariantCulture);
-        string[] marks = ["M4 8q6-4 12 0t12 0", "M4 17q5-3 9 0t8 0", "M4 26q4-2.5 8 0"];
+        const string bars = "M2,5 H30 L26,10.5 H2 Z M2,13.25 H22 L18,18.75 H2 Z M2,21.5 H14 L10,27 H2 Z";
 
-        string Symbol(string color, string at) =>
-            $"""<g transform="{at}" fill="none" stroke="{color}" stroke-width="4.5" stroke-linecap="round"><path d="{marks[0]}"/><path d="{marks[1]}"/><path d="{marks[2]}"/></g>""";
+        static string Symbol(string color, string at) =>
+            $"""<g transform="{at}"><path fill="{color}" d="{bars}"/></g>""";
         string Word(string color, double x, double y) =>
             FormattableString.Invariant($"""<path transform="translate({x - box.X:0.##} {y - box.Y:0.##})" fill="{color}" fill-rule="nonzero" d="{letters}"/>""");
         void Svg(string path, double width, double height, string? background, string body)
@@ -113,16 +112,16 @@ static class Icon
         [
             ("", null, Hex("Ambar"), Hex("Ambar")),
             ("Versoes/Fundo-Escuro", Hex("Fundo"), Hex("Ambar"), Hex("Texto")),
-            ("Versoes/Fundo-Claro", Hex("Texto"), Hex("Painel"), Hex("Painel")),
+            ("Versoes/Fundo-Claro", "#F5F6F7", "#B83B08", "#0D1117"),
             ("Versoes/Monocromatico", null, "#000000", "#000000"),
         ];
         foreach (var v in versions)
         {
             var to = Path.Combine(logo, v.Folder);
-            Svg(Path.Combine(to, "simbolo.svg"), 48, 48, v.Back, Symbol(v.Mark, "translate(8 7)"));
+            Svg(Path.Combine(to, "simbolo.svg"), 48, 48, v.Back, Symbol(v.Mark, "translate(8 8)"));
             var w = box.Width;
             Svg(Path.Combine(to, "logotipo-horizontal.svg"), 8 + 48 + 12 + w + 12, 56, v.Back,
-                Symbol(v.Mark, "translate(8 7) scale(1.4)") + Word(v.Name, 68, (56 - box.Height) / 2));
+                Symbol(v.Mark, "translate(8 7) scale(1.35)") + Word(v.Name, 68, (56 - box.Height) / 2));
             var side = Math.Max(w, 64) + 32;
             Svg(Path.Combine(to, "logotipo-vertical.svg"), side, 84 + box.Height + 16, v.Back,
                 Symbol(v.Mark, FormattableString.Invariant($"translate({(side - 64) / 2:0.##} 10) scale(2)")) + Word(v.Name, (side - w) / 2, 84));
