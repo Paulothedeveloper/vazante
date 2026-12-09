@@ -34,6 +34,7 @@ internal sealed partial class Shell : Window
     readonly Grid root = new();
     readonly Grid body = new();
     readonly Grid overlay = new() { Visibility = Visibility.Collapsed };
+    readonly Border side = new();
     readonly StackPanel rail = new();
     readonly ContentControl theme = new() { Focusable = false };
     readonly ContentControl language = new() { Focusable = false };
@@ -87,17 +88,21 @@ internal sealed partial class Shell : Window
 
         body.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        var mark = Brand(28);
-        mark.Margin = new(20, 14, 12, 16);
-        var side = new Border
+        var mark = Brand(26);
+        mark.Margin = new(16, 14, 12, 14);
+        var navScroll = new ScrollViewer
         {
-            Width = 248,
-            Background = Ui.Brush("Painel"),
-            BorderBrush = Ui.Brush("Borda"),
-            BorderThickness = new(0, 0, 1, 0),
-            SnapsToDevicePixels = true,
-            Child = Ui.Fill(mark.Dock(Dock.Top), rail),
+            Content = rail,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false,
         };
+        side.Width = SidebarWidth(Width);
+        side.Background = Ui.Brush("Painel");
+        side.BorderBrush = Ui.Brush("Borda");
+        side.BorderThickness = new(0, 0, 1, 0);
+        side.SnapsToDevicePixels = true;
+        side.Child = Ui.Fill(mark.Dock(Dock.Top), navScroll);
         if (mode != StartMode.Normal) side.Visibility = Visibility.Collapsed;
         body.Children.Add(side);
         Grid.SetColumn(host, 1);
@@ -116,7 +121,7 @@ internal sealed partial class Shell : Window
             AppTheme.Changed -= Rebuild;
             foreach (var s in Screens.Values.OfType<IDisposable>()) s.Dispose();
         };
-        SizeChanged += (_, _) => FitMaximized();
+        SizeChanged += (_, _) => { FitMaximized(); UpdateSidebarWidth(); };
         PreviewKeyDown += OnKey;
         Closing += async (_, e) =>
         {
@@ -218,7 +223,7 @@ internal sealed partial class Shell : Window
         ok.Margin = new(12, 0, 0, 0);
         var text = Ui.Wrap(Loc.T("hint." + area), Ui.Small, "Texto");
         text.VerticalAlignment = VerticalAlignment.Center;
-        return new Border { Background = Ui.Brush("Painel"), BorderBrush = Ui.Brush("Ambar"), BorderThickness = new(1), CornerRadius = new(2), Padding = new(12, 8, 12, 8), Margin = new(0, 0, 0, 12), Child = Ui.Fill(ok.Dock(Dock.Right), text) };
+        return new Border { Background = Ui.Brush("Painel"), BorderBrush = Ui.Brush("Ambar"), BorderThickness = new(1), CornerRadius = new(8), Padding = new(12, 8, 12, 8), Margin = new(0, 0, 0, 12), Child = Ui.Fill(ok.Dock(Dock.Right), text) };
     }
 
     /// <summary>Quantas operacoes que mudam o disco ja terminaram.</summary>

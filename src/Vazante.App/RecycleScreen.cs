@@ -48,7 +48,7 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
     {
         list = null;
         if (items.Count == 0) return Ui.Empty(Loc.T("rb.empty"), Again("Primario"));
-        var summary = Ui.Line(Loc.T("rb.summary", Loc.Bytes(items.Sum(i => i.Size)), Loc.Number(items.Count)), Ui.Small, "Texto2");
+        var summary = Ui.MonoLine(Loc.T("rb.summary", Loc.Bytes(items.Sum(i => i.Size)), Loc.Number(items.Count)), Ui.Small, "Texto2", FontWeights.Medium);
         summary.Margin = new(0, 0, 0, 8);
         list = Ui.List(Loc.T("nav.recycle"), items.Select(i => new Row
         {

@@ -114,6 +114,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
                 Title = Name(p.Def),
                 Detail = p.Def.Dir,
                 Info = Loc.Number(p.Files.Count),
+                InfoFont = Ui.Mono,
                 Value = Loc.Bytes(p.Bytes),
                 SortInfo = p.Files.Count,
                 SortValue = p.Bytes,
@@ -138,7 +139,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             if (list is null) body = Ui.Empty(Loc.T("cl.noquarantine"), Ui.Button("cl.see", Loc.T("cl.see"), () => Switch(false), "Primario"));
             else
             {
-                var sum = Ui.Line(Loc.T("cl.qsummary", Loc.Bytes(batches.Sum(b => b.Bytes)), Loc.Number(batches.Count)), Ui.Small, "Texto2");
+                var sum = Ui.MonoLine(Loc.T("cl.qsummary", Loc.Bytes(batches.Sum(b => b.Bytes)), Loc.Number(batches.Count)), Ui.Small, "Texto2", FontWeights.Medium);
                 sum.Margin = new(0, 0, 0, 8);
                 body = Ui.Fill(sum.Dock(Dock.Top), list);
             }

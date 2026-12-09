@@ -3,7 +3,7 @@ using System.Windows.Media;
 
 namespace Vazante.App;
 
-/// <summary>Paletas Escuro (padrao) e Claro do sistema Cartografo Industrial (todos >= 4,8:1).</summary>
+/// <summary>Paletas Escuro (padrao) e Claro do sistema Atlas de Mares (todos os pares verificados em sRGB >= 4,5:1).</summary>
 internal static class AppTheme
 {
     public static bool IsLight { get; private set; }
@@ -11,32 +11,41 @@ internal static class AppTheme
 
     static readonly (string Key, string Dark, string Light)[] Palette =
     [
-        ("Fundo",        "#0F1114", "#F5F6F7"),
-        ("Painel",       "#171A1F", "#EAECEF"),
-        ("Realce",       "#232830", "#DCE0E5"),
-        ("Musgo",        "#2E3540", "#C7D0DC"),
-        ("Borda",        "#3A424F", "#B4BDC9"),
-        ("Texto",        "#F4F6F8", "#0D1117"),
-        ("Texto2",       "#A9B3C1", "#424B57"),
-        ("Ambar",        "#FF6B1A", "#B83B08"),
-        ("Cobre",        "#D98A6C", "#9A3412"),
-        ("Vermelho",     "#D91E2A", "#B91C1C"),
-        ("SobrePerigo",  "#FFFFFF", "#FFFFFF"),
-        ("Tinta",        "#0B0D10", "#FFFFFF"),
-        ("Scrim",        "#DC050608", "#A60D1117"),
-        ("CatVideos",    "#FF7A2F", "#B83B08"),
-        ("CatGames",     "#58A6FF", "#1D4ED8"),
-        ("CatPrograms",  "#E5E7EB", "#1E293B"),
-        ("CatSystem",    "#9CA3AF", "#475569"),
-        ("CatImages",    "#F2C94C", "#854D0E"),
-        ("CatAudio",     "#5EC2A6", "#0F766E"),
-        ("CatDocuments", "#C4CEDB", "#334155"),
-        ("CatArchives",  "#D98A6C", "#9A3412"),
-        ("CatOther",     "#323842", "#CFD6DF"),
-        ("CatSmall",     "#232830", "#DCE2EA"),
-        ("CatUnread",    "#1B1F26", "#E7EBF0"),
-        ("RecGood",      "#4ADE80", "#15633A"),
-        ("RecPartial",   "#F2C94C", "#9A4A08"),
+        ("Fundo",            "#121720", "#F1F3F7"),
+        ("Painel",           "#1B222E", "#FFFFFF"),
+        ("Realce",           "#272F3E", "#E3E8F1"),
+        ("Musgo",            "#415970", "#D9E5EF"),
+        ("Borda",            "#394456", "#BBC4D2"),
+        ("BordaControle",    "#8594A9", "#556579"),
+        ("Scrim",            "#A6000000", "#990D1420"),
+        ("Texto",            "#F4F6FA", "#151D2A"),
+        ("Texto2",           "#B9C4D3", "#465365"),
+        ("Ambar",            "#FDA3BE", "#94234A"),
+        ("Tinta",            "#24111A", "#FFFFFF"),
+        ("Cobre",            "#7C4453", "#F0D0D5"),
+        ("Vermelho",         "#B22139", "#A81935"),
+        ("SobrePerigo",      "#FFFFFF", "#FFFFFF"),
+        ("CorFoco",          "#FDA3BE", "#94234A"),
+        ("CapacidadeTrilho", "#374559", "#CED7E5"),
+        ("CapacidadeUso",    "#FDA3BE", "#94234A"),
+        ("LivreFundo",       "#283449", "#E9EEF6"),
+        ("LivreLinha",       "#647389", "#A0AEC1"),
+        ("CatInkOnDark",     "#FFFFFF", "#101820"),
+        ("CatInkOnLight",    "#101820", "#101820"),
+        ("CatSystem",        "#384863", "#D2DBF0"),
+        ("CatPrograms",      "#415970", "#D9E5EF"),
+        ("CatGames",         "#614970", "#EBDDF2"),
+        ("CatVideos",        "#9DC7D7", "#AAD6E4"),
+        ("CatImages",        "#A8D8BE", "#BCE3C8"),
+        ("CatDocuments",     "#D5BF94", "#F1D9A7"),
+        ("CatAudio",         "#CBB5E4", "#E2CDF0"),
+        ("CatArchives",      "#7C4453", "#F0D0D5"),
+        ("CatOther",         "#404C53", "#D6DFE2"),
+        ("CatSmall",         "#545568", "#DDE0EF"),
+        ("CatUnread",        "#D6AA8F", "#F5D7C3"),
+        ("RecGood",          "#93DEAC", "#18603B"),
+        ("RecPartial",       "#F9D186", "#745000"),
+        ("RecBad",           "#FF9BAA", "#A81935"),
     ];
 
     static readonly Dictionary<string, Brush> DarkBrushes = Build(light: false);
@@ -51,27 +60,25 @@ internal static class AppTheme
             brush.Freeze();
             map[key] = brush;
         }
-        map["HachuraLivre"] = BuildHatch(light ? "#7094A0B0" : "#663A424F");
+        map["HachuraLivre"] = BuildWaterlines(light ? "#A0AEC1" : "#647389");
         return map;
     }
 
-    static DrawingBrush BuildHatch(string strokeHex)
+    /// <summary>Linhas horizontais esparsas de 1 DIP em passo de 8 DIP (marcas deixadas pela agua no bloco Livre).</summary>
+    static DrawingBrush BuildWaterlines(string strokeHex)
     {
         var pen = new Pen(new SolidColorBrush((Color)ColorConverter.ConvertFromString(strokeHex)), 1);
         pen.Freeze();
-        var group = new GeometryGroup();
-        group.Children.Add(new LineGeometry(new Point(0, 10), new Point(10, 0)));
-        group.Children.Add(new LineGeometry(new Point(-2, 2), new Point(2, -2)));
-        group.Children.Add(new LineGeometry(new Point(8, 12), new Point(12, 8)));
-        group.Freeze();
-        var drawing = new GeometryDrawing(null, pen, group);
+        var line = new LineGeometry(new Point(0, 4), new Point(8, 4));
+        line.Freeze();
+        var drawing = new GeometryDrawing(null, pen, line);
         drawing.Freeze();
         var brush = new DrawingBrush(drawing)
         {
             TileMode = TileMode.Tile,
-            Viewport = new Rect(0, 0, 10, 10),
+            Viewport = new Rect(0, 0, 8, 8),
             ViewportUnits = BrushMappingMode.Absolute,
-            Viewbox = new Rect(0, 0, 10, 10),
+            Viewbox = new Rect(0, 0, 8, 8),
             ViewboxUnits = BrushMappingMode.Absolute,
         };
         brush.Freeze();

@@ -86,8 +86,8 @@ internal abstract partial class Screen(Shell shell) : IDisposable
         if (!string.IsNullOrEmpty(focusId)) keepFocus = focusId;
         else if (focused is not null && !ReferenceEquals(focused, Shell)) keepFocus = null;
 
-        var heading = Ui.Line(Title, Ui.Title, weight: FontWeights.ExtraBold);
-        heading.Margin = new(0, 0, 0, 12);
+        var heading = Ui.Line(Title, Ui.Title, weight: FontWeights.Bold);
+        heading.Margin = new(0, 0, 0, 8);
         var panel = Ui.Fill(heading.Dock(Dock.Top));
         // Aviso com detalhes ocupa o lugar da descricao: a lista nao pode ficar espremida.
         if (Description is { } text && Notice?.Details is null)
@@ -118,7 +118,7 @@ internal abstract partial class Screen(Shell shell) : IDisposable
         content = busy ? LoadingView() : Error is not null ? ErrorView() : Body();
         content.IsEnabled = !silent;
         panel.Children.Add(content);
-        panel.Margin = new(24, 8, 24, 16);
+        panel.Margin = new(24, 10, 24, 16);
 
         UIElement view = panel;
         if (!busy && Error is null && Aside() is { } aside)
@@ -189,7 +189,7 @@ internal abstract partial class Screen(Shell shell) : IDisposable
             Background = Ui.Brush("Painel"),
             BorderBrush = Ui.Brush(notice.Failed ? "Vermelho" : "Borda"),
             BorderThickness = new(1.5),
-            CornerRadius = new(2),
+            CornerRadius = new(8),
             Padding = new(12, 8, 8, 8),
             Margin = new(0, 0, 0, 12),
         };

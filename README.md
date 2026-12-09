@@ -8,8 +8,8 @@ Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR,
 
 ## O que faz
 
-- Visão geral: mapa de blocos panorâmico da unidade por categoria (com percentual e hachura no espaço livre), barra de capacidade e dock inferior com o que dá para liberar.
-- Tema Escuro e Tema Claro com alternância ao vivo na barra de título (tipografia `Schibsted Grotesk` + `IBM Plex Mono`).
+- Visão geral: mapa de blocos contíguo da unidade por categoria (com linhas d'água no espaço livre), barra de capacidade e dock inferior com o que dá para liberar.
+- Tema Escuro e Tema Claro (*Atlas de Marés*) com alternância ao vivo na barra de título (tipografia `Schibsted Grotesk` + `IBM Plex Mono`).
 - Armazenamento: pastas com navegação por breadcrumb, maiores arquivos e bloco "Outros" aberto por tipo de arquivo (somente leitura).
 - Limpeza: move caches conhecidos para uma quarentena na mesma unidade; restaurar ou excluir de vez depois.
 - Organizar: move arquivos soltos para subpastas por tipo no idioma atual (reaproveitando pastas existentes), com desfazer.

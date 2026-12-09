@@ -54,6 +54,7 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
                 ? string.Join(", ", new[] { Loc.T("pg.none"), p.Publisher }.Where(t => !string.IsNullOrWhiteSpace(t)))
                 : p.Publisher ?? "",
             Info = p.Version ?? "",
+            InfoFont = Ui.Mono,
             Value = p.Bytes is { } b ? Loc.Bytes(b) : "",
             SortValue = p.Bytes ?? -1,
             Tag = p,

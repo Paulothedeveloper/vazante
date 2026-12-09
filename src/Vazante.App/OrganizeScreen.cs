@@ -107,7 +107,7 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
         if (folder is null) return Ui.Empty(Loc.T("or.empty"), Picker("Primario"));
         if (blocked is not null) return Ui.Empty(Loc.T("or.blocked", Loc.Reason(blocked)), Picker("Primario"));
         if (plan.Count == 0) return Ui.Empty(Loc.T("or.nothing", folder), Picker("Primario"));
-        var where = Ui.Line(folder, Ui.Small, "Texto2");
+        var where = Ui.MonoLine(folder, Ui.Small, "Texto2", FontWeights.Medium);
         where.Margin = new(0, 0, 0, 8);
         list = Ui.List(Loc.T("or.plan"), plan.Select(m => new Row
         {

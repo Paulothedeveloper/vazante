@@ -51,7 +51,13 @@ static class Program
         var code = 1;
         app.Dispatcher.InvokeAsync(async () =>
         {
-            try { await (args is ["--readme"] ? Readme(temp) : Run(temp)); }
+            try
+            {
+                if (args is ["--readme"]) await Readme(temp);
+                else if (args is ["--compare", var outDir]) await Compare(temp, outDir);
+                else if (args is ["--lote2", var l2Dir]) await Lote2(temp, l2Dir);
+                else await Run(temp);
+            }
             catch (Exception e) { Fail("harness", e.ToString()); }
             code = Failures.Count == 0 ? 0 : 1;
             app.Shutdown();
@@ -127,6 +133,155 @@ static class Program
         screen.Render();
         await Photo(recovery, "recuperacao");
         recovery.Close();
+    }
+
+    /// <summary>
+    /// --compare pasta: gera capturas determinísticas na mesma unidade e dados para comparação antes/depois
+    /// (1280x800 pt-BR Escuro/Claro, 1024x640 de Escuro/Claro) e testa o clique no Treemap -> Armazenamento.
+    /// </summary>
+    static async Task Compare(string temp, string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        const long GB = 1L << 30;
+        var data = Fakes.Make(Path.Combine(temp, "compare"), "normal");
+        data.Disks = () => [new("C:\\", "Exemplo", "NTFS", DriveType.Fixed, 953 * GB, 212 * GB), new("D:\\", "Arquivos", "NTFS", DriveType.Fixed, 1863 * GB, 1320 * GB)];
+
+        static FrameworkElement? FindStrip(DependencyObject node)
+        {
+            if (node is Panel panel)
+                foreach (FrameworkElement child in panel.Children)
+                    if (child is not Panel && Texts(child).FirstOrDefault() == Loc.T("sandbox")) return child;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                if (FindStrip(VisualTreeHelper.GetChild(node, i)) is { } found) return found;
+            return null;
+        }
+
+        async Task Snap(Shell shell, string lang, bool light, int w, int h, string file)
+        {
+            Loc.Set(lang);
+            AppTheme.Apply(light);
+            await Idle();
+            if (FindStrip((DependencyObject)shell.Content) is { } strip) strip.Visibility = Visibility.Collapsed;
+            await Resize(shell, w, h);
+            Measured(shell, $"compare {file}");
+            Measure.Png((FrameworkElement)shell.Content, Path.Combine(outDir, file + ".png"));
+        }
+
+        var shell = await Open(data);
+        await Snap(shell, "pt-BR", false, 1280, 800, "overview-pt-1280x800-escuro");
+        await Snap(shell, "pt-BR", true, 1280, 800, "overview-pt-1280x800-claro");
+        await Snap(shell, "de", false, 1024, 640, "overview-de-1024x640-escuro");
+        await Snap(shell, "de", true, 1024, 640, "overview-de-1024x640-claro");
+
+        // Clique em bloco normal do Treemap -> Armazenamento (Pastas)
+        Loc.Set("pt-BR");
+        AppTheme.Apply(false);
+        await Idle();
+        if (FindStrip((DependencyObject)shell.Content) is { } s2) s2.Visibility = Visibility.Collapsed;
+        await Resize(shell, 1280, 800);
+        await Click(shell, "map.videos");
+        await Settle(shell);
+        Check("clique em Videos abre Armazenamento em Pastas", shell.Current.Id == "storage" && Find(shell, "st.tree") is RadioButton { IsChecked: true });
+        Measured(shell, "compare storage-pos-clique-videos");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(outDir, "storage-pos-clique-videos.png"));
+
+        // Clique no bloco Outros -> Armazenamento (Outros por tipo)
+        await Go(shell, "overview");
+        if (FindStrip((DependencyObject)shell.Content) is { } s3) s3.Visibility = Visibility.Collapsed;
+        await Click(shell, "map.other");
+        await Settle(shell);
+        Check("clique em Outros abre Armazenamento em Outros por tipo", shell.Current.Id == "storage" && Find(shell, "st.other") is RadioButton { IsChecked: true });
+        Measured(shell, "compare storage-pos-clique-outros");
+        shell.Close();
+        AppTheme.Apply(false);
+        Loc.Set("pt-BR");
+    }
+
+    /// <summary>--lote2 pasta: captura as 8 telas restantes em 1280x800 Escuro e Claro + dialogo destrutivo no Claro.</summary>
+    static async Task Lote2(string temp, string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        const long GB = 1L << 30;
+        var data = Fakes.Make(Path.Combine(temp, "lote2"), "normal");
+        data.Disks = () => [new("C:\\", "Exemplo", "NTFS", DriveType.Fixed, 953 * GB, 212 * GB), new("D:\\", "Arquivos", "NTFS", DriveType.Fixed, 1863 * GB, 1320 * GB)];
+
+        static FrameworkElement? FindStrip(DependencyObject node)
+        {
+            if (node is Panel panel)
+                foreach (FrameworkElement child in panel.Children)
+                    if (child is not Panel && Texts(child).FirstOrDefault() == Loc.T("sandbox")) return child;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                if (FindStrip(VisualTreeHelper.GetChild(node, i)) is { } found) return found;
+            return null;
+        }
+
+        async Task Snap(Shell shell, bool light, string name)
+        {
+            Loc.Set("pt-BR");
+            AppTheme.Apply(light);
+            await Idle();
+            if (FindStrip((DependencyObject)shell.Content) is { } strip) strip.Visibility = Visibility.Collapsed;
+            await Resize(shell, 1280, 800);
+            Measured(shell, $"lote2 {name}-{(light ? "claro" : "escuro")}");
+            Measure.Png((FrameworkElement)shell.Content, Path.Combine(outDir, $"{name}-{(light ? "claro" : "escuro")}.png"));
+        }
+
+        var shell = await Open(data);
+        await Click(shell, "map.other");
+        await Settle(shell);
+        await Snap(shell, false, "armazenamento-outros");
+        await Snap(shell, true, "armazenamento-outros");
+
+        await Go(shell, "cleanup");
+        await Snap(shell, false, "limpeza");
+        await Snap(shell, true, "limpeza");
+
+        await Go(shell, "recycle");
+        await Snap(shell, false, "lixeira");
+        await Snap(shell, true, "lixeira");
+
+        await Go(shell, "organize");
+        await Plan(shell, data, "normal");
+        await Snap(shell, false, "organizar");
+        await Snap(shell, true, "organizar");
+
+        await Go(shell, "programs");
+        await Snap(shell, false, "programas");
+        await Snap(shell, true, "programas");
+
+        await Go(shell, "performance");
+        await Snap(shell, false, "desempenho");
+        await Snap(shell, true, "desempenho");
+
+        await Go(shell, "activity");
+        await Snap(shell, false, "atividade");
+        await Snap(shell, true, "atividade");
+
+        // Dialogo destrutivo no Claro
+        await Go(shell, "cleanup");
+        AppTheme.Apply(true);
+        await Idle();
+        if (FindStrip((DependencyObject)shell.Content) is { } s2) s2.Visibility = Visibility.Collapsed;
+        var confirm = shell.Confirm(() => Loc.T("cl.delete.title"), () => Ui.Wrap(Loc.T("cl.delete.body", "10", "50 MB")), "delete", danger: true);
+        await Idle();
+        Measured(shell, "lote2 dialogo-destrutivo-claro");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(outDir, "dialogo-destrutivo-claro.png"));
+        await Click(shell, "keep");
+        await confirm;
+        shell.Close();
+
+        // Recuperacao elevada com os 3 estados (RecGood, RecPartial, RecBad)
+        var rec = await Open(Fakes.Make(Path.Combine(temp, "lote2-rec"), "normal"), StartMode.Recovery);
+        var recScreen = (RecoveryScreen)rec.Current;
+        recScreen.found = Fakes.Deleted(false);
+        recScreen.Render();
+        await Idle();
+        await Snap(rec, false, "recuperacao");
+        await Snap(rec, true, "recuperacao");
+        rec.Close();
+
+        AppTheme.Apply(false);
+        Loc.Set("pt-BR");
     }
 
     static async Task Run(string temp)
@@ -389,19 +544,19 @@ static class Program
     {
         var family = (FontFamily)Application.Current.Resources["Fonte"];
         var files = new List<string>();
-        foreach (var weight in new[] { FontWeights.Normal, FontWeights.SemiBold, FontWeights.Bold, FontWeights.ExtraBold })
+        foreach (var weight in new[] { FontWeights.Normal, FontWeights.Medium, FontWeights.SemiBold, FontWeights.Bold, FontWeights.ExtraBold })
         {
             if (new Typeface(family, FontStyles.Normal, weight, FontStretches.Normal).TryGetGlyphTypeface(out var glyphs)) files.Add(glyphs.FontUri.ToString());
         }
         // So vale se o glifo vier de dentro do assembly (nao de uma fonte instalada).
-        Check("Schibsted Grotesk embutida (4 pesos)", files.Distinct().Count() == 4 && files.All(f => f.StartsWith("pack:", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", files));
+        Check("Schibsted Grotesk embutida (5 pesos)", files.Distinct().Count() == 5 && files.All(f => f.StartsWith("pack:", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", files));
         var mono = (FontFamily)Application.Current.Resources["FonteMono"];
         var monoFiles = new List<string>();
-        foreach (var weight in new[] { FontWeights.Normal, FontWeights.Bold })
+        foreach (var weight in new[] { FontWeights.Normal, FontWeights.Medium, FontWeights.Bold })
         {
             if (new Typeface(mono, FontStyles.Normal, weight, FontStretches.Normal).TryGetGlyphTypeface(out var glyphs)) monoFiles.Add(glyphs.FontUri.ToString());
         }
-        Check("IBM Plex Mono embutida (2 pesos)", monoFiles.Distinct().Count() == 2 && monoFiles.All(f => f.StartsWith("pack:", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", monoFiles));
+        Check("IBM Plex Mono embutida (3 pesos)", monoFiles.Distinct().Count() == 3 && monoFiles.All(f => f.StartsWith("pack:", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", monoFiles));
         Check("licenca OFL embutida", Application.GetResourceStream(new Uri("pack://application:,,,/Vazante;component/fonts/ofl.txt")) is not null);
     }
 
