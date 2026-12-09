@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.3.0 (2026-12-09)
+
+- **Desempenho acionável e diagnóstico detalhado de processos (`ProcessControl.cs`, `PerformanceScreen.cs`):**
+  - Cada processo exibe seu **ícone real** (`shell32.dll` + monograma fallback) e **descrição + fabricante** (via `QueryFullProcessImageNameW` + cache de `FileVersionInfo`), deixando claro o que é cada processo em execução.
+  - Abas de filtro (`Todos` / `Aplicativos` / `Pesados >= 100 MB` / `Sistema`), busca por nome/descrição/fabricante/janela/PID, resumo de processos pesados e memória livre, e botão **Ao vivo** (atualização automática a cada 3 s, pausável).
+  - Ações reais ao selecionar um processo: **Detalhes** (ou clique duplo: o que é, janela ativa, caminho do executável, PID/RAM/Threads/CPU/Prioridade, hora de início e veredito de segurança), **Encerrar…** (tenta fechamento gracioso antes de forçar), **Encerrar árvore…**, **Prioridade** (`Baixa`, `Abaixo do normal`, `Normal`, `Acima do normal`, bloqueando `RealTime`), **Liberar RAM** (`EmptyWorkingSet`) e **Abrir pasta** no Explorer.
+  - Proteção contra BSOD e auto-encerramento: processos críticos do Windows (`System`, `lsass`, `csrss`, `dwm`, `svchost`, PID <= 4, etc.) e o próprio Vazante ficam bloqueados contra encerramento ou alteração de prioridade.
+- **Atividade como Central de Auditoria (`ActivityScreen.cs`, `Activity.cs`):**
+  - Barra dinâmica de impacto (`ações`, `itens`, `tamanho movimentado`), nova aba **Desempenho** registrando encerramentos/prioridade/liberação de RAM, modal **Detalhes** (com estado atual e arquivos do lote vinculado quando houver `BatchId`), botão **Abrir área**, **Exportar CSV…** (UTF-8 com BOM e proteção contra *formula injection*) e **Limpar histórico…** com confirmação segura (mantendo Quarentena e diários intactos).
+
 ## 3.2.0 (2026-12-09)
 
 - **Recuperação NTFS avançada (`$ATTRIBUTE_LIST` + detecção TRIM + data + prévia):** o motor NTFS agora costura extensões de `$ATTRIBUTE_LIST` (`0x20`) tanto da `$MFT` quanto de arquivos grandes fragmentados, sinaliza arquivos cujo primeiro cluster foi zerado por TRIM (`zerado (TRIM)` em destaque), exibe a coluna **Alterado** (`ModifiedUtc`), filtra por categoria (`Imagens`, `Vídeos`, `Documentos`, `Programas`, `Compactados`, `Áudio`, `Outros`) e oferece **Prévia** segura em memória para imagens e textos pequenos antes de gravar no disco.

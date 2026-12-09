@@ -6,7 +6,12 @@ public sealed record Disk(string Root, string Label, string Format, DriveType Ty
 
 public sealed record MemoryInfo(long Total, long Available, int LoadPercent);
 
-public sealed record ProcessInfo(int Id, string Name, long WorkingSet);
+public sealed record ProcessInfo(
+    int Id, string Name, long WorkingSet,
+    string? Description = null, string? ExecutablePath = null, string? Publisher = null,
+    int Threads = 0, double CpuSeconds = 0, DateTime? StartedUtc = null,
+    string? WindowTitle = null, bool IsSystem = false, bool IsSelf = false,
+    string Priority = "Normal", bool Elevated = false);
 
 public sealed class DirNode(string name, string path, DirNode? parent)
 {
@@ -49,13 +54,58 @@ public static class SystemInfo
         return new((long)m.TotalPhys, (long)m.AvailPhys, (int)m.Load);
     }
 
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string? Desc, string? Pub)> FileMetaCache = new(StringComparer.OrdinalIgnoreCase);
+
     public static IReadOnlyList<ProcessInfo> Processes()
     {
+        var selfId = Environment.ProcessId;
+        var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         var list = new List<ProcessInfo>();
         foreach (var p in Process.GetProcesses())
             using (p)
             {
-                try { list.Add(new(p.Id, p.ProcessName, p.WorkingSet64)); }
+                try
+                {
+                    var id = p.Id;
+                    var name = p.ProcessName;
+                    var ws = p.WorkingSet64;
+                    var path = ProcessControl.TryGetExecutablePath(id);
+                    string? desc = null, pub = null;
+                    if (!string.IsNullOrEmpty(path))
+                    {
+                        var meta = FileMetaCache.GetOrAdd(path, static f =>
+                        {
+                            try
+                            {
+                                var vi = FileVersionInfo.GetVersionInfo(f);
+                                var d = string.IsNullOrWhiteSpace(vi.FileDescription) ? null : vi.FileDescription.Trim();
+                                var c = string.IsNullOrWhiteSpace(vi.CompanyName) ? null : vi.CompanyName.Trim();
+                                return (d, c);
+                            }
+                            catch (Exception) { return (null, null); }
+                        });
+                        desc = meta.Desc;
+                        pub = meta.Pub;
+                    }
+
+                    int threads = 0;
+                    double cpu = 0;
+                    DateTime? started = null;
+                    string? title = null;
+                    string prio = "Normal";
+                    bool elevated = false;
+                    try { threads = p.Threads.Count; } catch (Exception) { }
+                    try { title = string.IsNullOrWhiteSpace(p.MainWindowTitle) ? null : p.MainWindowTitle.Trim(); } catch (Exception) { }
+                    try { cpu = p.TotalProcessorTime.TotalSeconds; } catch (Exception) { elevated = true; }
+                    try { started = p.StartTime.ToUniversalTime(); } catch (Exception) { }
+                    try { prio = p.PriorityClass.ToString(); } catch (Exception) { }
+
+                    var inWin = !string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(winDir)
+                        && PathUtil.IsInside(path, winDir);
+                    var isSys = ProcessControl.IsCriticalSystemName(name, id) || (inWin && title is null);
+
+                    list.Add(new(id, name, ws, desc, path, pub, threads, cpu, started, title, isSys, id == selfId, prio, elevated));
+                }
                 catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             }
         return list.OrderByDescending(p => p.WorkingSet).ToList();
