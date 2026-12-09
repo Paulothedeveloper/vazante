@@ -16,7 +16,7 @@ Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR,
 - Programas: exibe o ícone de cada aplicativo, filtra por desinstalador/tamanho/fabricante, abre o desinstalador oficial e varre sobras pós-desinstalação (pastas, atalhos e registro em allowlist), enviando arquivos para a quarentena reversível com backup automático `.reg` para restauração completa.
 - Lixeira: restaura ou apaga somente os itens listados.
 - Recuperação: procura arquivos apagados em unidades **NTFS** (com `$ATTRIBUTE_LIST` e detecção de clusters zerados por TRIM), **exFAT** e **FAT32**, realiza **varredura profunda por assinatura** (*File Carving*) e lê **Cópias de Sombra do Windows (VSS)**, com filtros por estado e categoria, data de modificação e prévia segura em memória antes de copiar para outra unidade.
-- Desempenho e Atividade: memória, processos (com busca por nome/PID) e histórico filtrável por área do que o Vazante já fez.
+- Desempenho e Atividade: diagnóstico de memória e processos com ícone, descrição/fabricante, filtros (`Aplicativos`, `Pesados`, `Sistema`), modo **Ao vivo**, modal de **Detalhes** com veredito de segurança, ações para **Encerrar / Encerrar árvore / Prioridade / Liberar RAM / Abrir pasta** (protegendo processos críticos do Windows) e central de **Atividade** com resumo de impacto, inspeção de lotes, exportação CSV e limpeza do histórico.
 - Tabelas ordenáveis pelos cabeçalhos, filtros instantâneos nas abas e listas, e seleção em lote nas listas marcáveis.
 
 ### Telas

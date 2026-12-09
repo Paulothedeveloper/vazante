@@ -307,6 +307,7 @@ static class Program
         await LightThemeChecks(temp);
         await FiltersAndDeepUninstallChecks(temp);
         await RecoveryV32UiChecks(temp);
+        await PerformanceAndActivityV33Checks(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
     }
@@ -616,6 +617,98 @@ static class Program
         Check("3.2.0 quarentena: lista backup de registro da limpeza profunda", qRows.Any(r => r.Title == Loc.T("cl.reg.title", "Aurora Studio")));
         Measured(shell, "3.2.0 quarentena com backup de registro");
         Shot(shell, "v320-quarentena-registro");
+        shell.Close();
+    }
+
+    /// <summary>Regressao 3.3.0: Desempenho acionavel (abas, icones, detalhes, seguranca) e Atividade auditavel (resumo, detalhes de lote, aba Desempenho, limpar).</summary>
+    static async Task PerformanceAndActivityV33Checks(string temp)
+    {
+        Loc.Set("pt-BR");
+        AppTheme.Apply(false);
+
+        var data = Fakes.Make(Path.Combine(temp, "v330-pf-ac"), "normal");
+        var now = new DateTime(2026, 12, 9, 14, 0, 0, DateTimeKind.Utc);
+        data.Processes = () =>
+        [
+            new(2040, "chrome", 840L << 20, "Google Chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google LLC", 48, 132.4, now, "Vazante - GitHub", false, false, "Normal", false),
+            new(4120, "Code", 520L << 20, "Visual Studio Code", @"C:\Program Files\Microsoft VS Code\Code.exe", "Microsoft Corporation", 36, 84.1, now, "Vazante.sln", false, false, "Normal", false),
+            new(1800, "spotify", 185L << 20, "Spotify", @"C:\Users\App\Spotify\Spotify.exe", "Spotify AB", 24, 19.5, now, "Spotify", false, false, "Normal", false),
+            new(512, "dwm", 95L << 20, "Desktop Window Manager", @"C:\Windows\System32\dwm.exe", "Microsoft Corporation", 18, 420.0, now, null, true, false, "High", true),
+            new(4, "System", 24L << 20, "NT Kernel & System", null, "Microsoft Corporation", 210, 910.2, now, null, true, false, "Normal", true),
+            new(Environment.ProcessId, "Vazante", 64L << 20, "Vazante", null, "Vazante", 14, 3.2, now, "Vazante", false, true, "Normal", false),
+        ];
+
+        var cleared = false;
+        var activities = new List<ActivityRecord>
+        {
+            new(now, "desempenho", "encerrar processo: chrome", 1, 0, 840L << 20, null),
+            new(now.AddMinutes(-5), "desempenho", "liberar ram: Code", 1, 0, 140L << 20, null),
+            new(now.AddMinutes(-10), "lote", "quarentena", 12, 0, 42L << 20, "lote-teste-1"),
+            new(now.AddMinutes(-20), "programas", "limpeza profunda: Compactador Brisa", 4, 0, 12L << 20, null),
+        };
+        data.Activity = () => cleared ? [] : activities;
+        data.ClearActivity = () => cleared = true;
+
+        var shell = await Open(data);
+
+        // 1. Desempenho: abas, icones, detalhes e guarda de sandbox
+        await Go(shell, "performance");
+        var pfList = MainList(shell);
+        var allProcs = pfList.Items.Cast<Row>().ToList();
+        Check("3.3.0 desempenho: todos os processos exibem icone", allProcs.Count == 6 && allProcs.All(r => r.Icon is not null));
+        Measured(shell, "3.3.0 desempenho completo");
+        Shot(shell, "v330-desempenho");
+
+        await Click(shell, "pf.f.apps");
+        Check("3.3.0 desempenho: aba Aplicativos filtra fora sistema", pfList.Items.Count == 4, pfList.Items.Count.ToString());
+        await Click(shell, "pf.f.heavy");
+        Check("3.3.0 desempenho: aba Pesados (>= 100 MB) filtra corretamente", pfList.Items.Count == 3, pfList.Items.Count.ToString());
+        await Click(shell, "pf.f.system");
+        Check("3.3.0 desempenho: aba Sistema mostra apenas sistema", pfList.Items.Count == 2, pfList.Items.Count.ToString());
+        await Click(shell, "pf.f.all");
+
+        pfList.SelectedIndex = 0;
+        await Idle();
+        Check("3.3.0 desempenho: Detalhes ativo ao selecionar e Encerrar bloqueado em sandbox",
+            Find(shell, "pf.details") is Button { IsEnabled: true }
+            && Shell.Find((DependencyObject)shell.Content, "pf.kill") is null);
+        var pfDet = ((PerformanceScreen)shell.Current).ShowDetails();
+        await Until(() => shell.DialogOpen, "modal detalhes processo");
+        Measured(shell, "3.3.0 modal detalhes processo");
+        Shot(shell, "v330-desempenho-detalhes");
+        await Click(shell, "keep");
+        await pfDet;
+
+        // 2. Atividade: resumo de impacto, aba Desempenho, detalhes e limpar historico
+        await Go(shell, "activity");
+        var acList = MainList(shell);
+        Check("3.3.0 atividade: exibe resumo de impacto", Texts((DependencyObject)shell.Content).Any(t => t.Contains("ações")));
+        Measured(shell, "3.3.0 atividade completa");
+        Shot(shell, "v330-atividade");
+
+        await Click(shell, "ac.f.desempenho");
+        Check("3.3.0 atividade: aba Desempenho filtra acoes de processo", acList.Items.Count == 2, acList.Items.Count.ToString());
+        await Click(shell, "ac.f.all");
+
+        acList.SelectedIndex = 0;
+        await Idle();
+        Check("3.3.0 atividade: Detalhes e Abrir area visiveis ao selecionar",
+            Find(shell, "ac.details") is Button { IsEnabled: true } && Find(shell, "ac.goto") is Button { IsEnabled: true });
+        var acDet = ((ActivityScreen)shell.Current).ShowDetails();
+        await Until(() => shell.DialogOpen, "modal detalhes atividade");
+        Measured(shell, "3.3.0 modal detalhes atividade");
+        Shot(shell, "v330-atividade-detalhes");
+        await Click(shell, "keep");
+        await acDet;
+
+        // Limpar historico pede confirmacao (foco em Manter) e limpa ao confirmar
+        await Click(shell, "ac.clear");
+        await Until(() => shell.DialogOpen, "confirmacao limpar historico");
+        Check("3.3.0 atividade: limpar historico foca em Manter", Keyboard.FocusedElement is Button b && AutomationProperties.GetAutomationId(b) == "keep");
+        await Click(shell, "go");
+        await Settle(shell);
+        Check("3.3.0 atividade: limpar esvazia historico", cleared && MainListOrNull(shell) is null);
+
         shell.Close();
     }
 

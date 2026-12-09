@@ -26,6 +26,12 @@ internal static class ProgramIcons
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool DestroyIcon(IntPtr handle);
 
+    public static ImageSource ForExecutable(string name, string? exePath, bool allowDisk)
+    {
+        if (allowDisk && !string.IsNullOrWhiteSpace(exePath) && TryFromFile(exePath, 0) is { } icon) return icon;
+        return Monogram(name);
+    }
+
     public static ImageSource For(InstalledProgram program, bool allowDisk)
     {
         if (allowDisk)

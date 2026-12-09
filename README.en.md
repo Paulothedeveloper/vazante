@@ -16,7 +16,7 @@ Windows utility (WPF, .NET 8) to see and free disk space, in Brazilian Portugues
 - Programs: shows each app's real icon, filters by uninstaller/size/publisher, runs the official uninstaller and performs deep leftover cleanup (folders, shortcuts and allowlisted registry entries), sending files to reversible quarantine with automatic `.reg` backup for full restoration.
 - Recycle Bin: restores or deletes only the listed items.
 - Recovery: finds deleted files on **NTFS** (with `$ATTRIBUTE_LIST` and TRIM zero-cluster detection), **exFAT** and **FAT32** drives, supports **deep signature scanning** (file carving) and **Windows Volume Shadow Copies (VSS)**, with state/category filters, modified timestamps, and safe in-memory preview before copying to another drive.
-- Performance and Activity: memory, processes (searchable by name/PID) and area-filterable log of what Vazante has done.
+- Performance and Activity: memory and process manager with app icons, description/publisher, filter tabs (`Apps`, `Heavy`, `System`), **Live** 3s refresh, **Details** safety verdict modal, actions to **End task / End tree / Set priority / Trim RAM / Open folder** (protecting critical Windows processes), and an auditable **Activity** log with impact summary, linked batch inspection, CSV export, and log clearing.
 - Sortable table headers, live tab/list filters, and quick select-all / clear controls on checkable lists.
 
 ### Screenshots

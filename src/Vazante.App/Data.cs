@@ -22,6 +22,11 @@ internal sealed class Data
     public bool Onboarding { get; set; }
     public Func<MemoryInfo> Memory { get; set; } = SystemInfo.Memory;
     public Func<IReadOnlyList<ProcessInfo>> Processes { get; set; } = SystemInfo.Processes;
+    public Func<ProcessInfo, bool, ProcessActionResult> KillProcess { get; set; } = (_, _) => new(false, "fora do modo de teste");
+    public Func<ProcessInfo, System.Diagnostics.ProcessPriorityClass, ProcessActionResult> SetProcessPriority { get; set; } = (_, _) => new(false, "fora do modo de teste");
+    public Func<ProcessInfo, ProcessActionResult> TrimProcessRam { get; set; } = _ => new(false, "fora do modo de teste");
+    public Action ClearActivity { get; set; } = () => { };
+    public Func<IReadOnlyList<ActivityRecord>, string, string> ExportActivityCsv { get; set; } = ActivityLog.ExportCsv;
     public Func<Task<IReadOnlyList<InstalledProgram>>> Programs { get; set; } = Core.Programs.ListAsync;
     public Func<InstalledProgram, CancellationToken, Task<IReadOnlyList<LeftoverItem>>> ScanLeftovers { get; set; } =
         (p, ct) => DeepUninstall.ScanAsync(p, KnownLocations.DeepScanRoots(), ct);
@@ -58,6 +63,10 @@ internal sealed class Data
             Onboarding = true,
         };
         data.Activity = () => env.Activity.Read();
+        data.ClearActivity = env.Activity.Clear;
+        data.KillProcess = (p, tree) => ProcessControl.Terminate(env, p, tree);
+        data.SetProcessPriority = (p, prio) => ProcessControl.SetPriority(env, p, prio);
+        data.TrimProcessRam = p => ProcessControl.TrimWorkingSet(env, p);
         data.CleanLeftovers = (p, items, progress, ct) => DeepUninstall.CleanAsync(env, p, items, progress, ct);
         data.RegBackups = () => RegBackup.List(env);
         data.RestoreRegBackup = (id, ct) => RegBackup.RestoreAsync(env, id, ct);
@@ -95,6 +104,7 @@ internal sealed class Data
             Roots = () => [root],
         };
         data.Activity = () => env.Activity.Read();
+        data.ClearActivity = env.Activity.Clear;
         var progDirs = new DeepScanRoots([Path.Combine(root, "programas"), Path.Combine(root, "appdata")], [Path.Combine(root, "atalhos")], IncludeRegistry: false);
         data.ScanLeftovers = (p, ct) => DeepUninstall.ScanAsync(p, progDirs, ct);
         data.CleanLeftovers = (p, items, progress, ct) => DeepUninstall.CleanAsync(env, p, items, progress, ct);

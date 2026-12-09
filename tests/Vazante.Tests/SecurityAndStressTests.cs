@@ -179,5 +179,53 @@ internal static class SecurityAndStressTests
             Assert.True(DeepUninstall.IsSafeRegistryKey(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\MeuApp",
                 @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\MeuApp"), "permite chave Uninstall especifica do proprio programa");
         });
+
+        test("ProcessControl: protege sistema/proprio processo/RealTime e encerra processo filho de teste", s =>
+        {
+            var sys = new ProcessInfo(4, "System", 0, IsSystem: true);
+            var lsass = new ProcessInfo(600, "lsass", 50 << 20);
+            var self = new ProcessInfo(Environment.ProcessId, "Vazante", 100 << 20, IsSelf: true);
+            var user = new ProcessInfo(999999, "MeuApp", 150 << 20);
+
+            Assert.Equal(ProcessSafety.CriticalSystem, ProcessControl.Classify(sys));
+            Assert.Equal(ProcessSafety.CriticalSystem, ProcessControl.Classify(lsass));
+            Assert.Equal(ProcessSafety.Self, ProcessControl.Classify(self));
+            Assert.Equal(ProcessSafety.SafeUser, ProcessControl.Classify(user));
+
+            Assert.True(!ProcessControl.Terminate(s.Env, sys).Ok, "nunca encerra System");
+            Assert.True(!ProcessControl.Terminate(s.Env, self).Ok, "nunca encerra a si mesmo");
+            Assert.True(!ProcessControl.SetPriority(s.Env, user, ProcessPriorityClass.RealTime).Ok, "nunca define RealTime");
+            Assert.True(!ProcessControl.SetPriority(s.Env, lsass, ProcessPriorityClass.Idle).Ok, "nunca muda prioridade de critico");
+
+            // Encerra um processo filho inofensivo criado exclusivamente pelo teste
+            using var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 15 127.0.0.1 >nul")
+                { UseShellExecute = false, CreateNoWindow = true })!;
+            try
+            {
+                var info = new ProcessInfo(child.Id, child.ProcessName, 10 << 20);
+                var res = ProcessControl.Terminate(s.Env, info, entireTree: true);
+                Assert.True(res.Ok && child.HasExited, "processo de teste encerrado");
+                Assert.True(s.Env.Activity.Read().Any(a => a.Area == "desempenho" && a.Action.StartsWith("encerrar arvore: ")), "acao registrada na atividade");
+            }
+            finally { if (!child.HasExited) child.Kill(true); }
+        });
+
+        test("ActivityLog: exporta CSV com defesa contra formula injection e limpa sem tocar quarentena", s =>
+        {
+            var f = s.File(@"cache\a.tmp", "12345");
+            var q = new Batches(s.Env).QuarantineAsync([s.Entry(f)]).GetAwaiter().GetResult();
+            s.Env.Activity.Add(new(DateTime.UtcNow, "programas", "=CMD|'/C calc'!A0", 1, 0, 10, null));
+            s.Env.Activity.Add(new(DateTime.UtcNow, "desempenho", "encerrar processo: App,Teste", 1, 0, 500, null));
+
+            var exported = ActivityLog.ExportCsv(s.Env.Activity.Read(), s.Vol);
+            Assert.True(File.Exists(exported), "csv criado");
+            var csv = File.ReadAllText(exported);
+            Assert.True(csv.Contains("'=CMD|'/C calc'!A0"), "formula injection neutralizada");
+            Assert.True(csv.Contains("\"encerrar processo: App,Teste\""), "virgula escapada no CSV");
+
+            s.Env.Activity.Clear();
+            Assert.Equal(0, s.Env.Activity.Read().Count, "historico limpo");
+            Assert.Equal(1, new Batches(s.Env).List([s.Vol]).Count, "quarentena continua intacta apos limpar historico");
+        });
     }
 }
