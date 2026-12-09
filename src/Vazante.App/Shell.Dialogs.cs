@@ -93,29 +93,28 @@ internal sealed partial class Shell
         overlay.BeginAnimation(OpacityProperty, fade);
     }
 
-    static Border Frame(string title, UIElement content, params Button[] buttons) => Frame(title, content, danger: false, buttons);
+    static Border Frame(string title, UIElement content, params Button[] buttons) => Frame(title, content, danger: false, width: 520, buttons);
 
-    static Border Frame(string title, UIElement content, bool danger, params Button[] buttons)
+    static Border Frame(string title, UIElement content, bool danger, params Button[] buttons) => Frame(title, content, danger, width: 520, buttons);
+
+    static Border Frame(string title, UIElement content, bool danger, double width, params Button[] buttons)
     {
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 16, -8, -8) };
         foreach (var b in buttons) actions.Children.Add(b);
         var heading = Ui.Wrap(title, Ui.Block);
-        heading.FontWeight = FontWeights.ExtraBold;
+        heading.FontWeight = FontWeights.SemiBold;
         heading.Margin = new(0, 0, 0, 16);
-        var panel = danger
-            ? Ui.Fill(new Border { Height = 4, Background = Ui.Brush("Vermelho"), Margin = new(-24, -24, -24, 20) }.Dock(Dock.Top),
-                heading.Dock(Dock.Top), actions.Dock(Dock.Bottom), content)
-            : Ui.Fill(heading.Dock(Dock.Top), actions.Dock(Dock.Bottom), content);
+        var panel = Ui.Fill(heading.Dock(Dock.Top), actions.Dock(Dock.Bottom), content);
         var frame = new Border
         {
             Background = Ui.Brush("Painel"),
-            BorderBrush = Ui.Brush(danger ? "Vermelho" : "Borda"),
-            BorderThickness = new(danger ? 2 : 1.5),
-            CornerRadius = new(2),
+            BorderBrush = Ui.Brush(danger ? "Vermelho" : "BordaControle"),
+            BorderThickness = new(danger ? 2 : 1),
+            CornerRadius = new(12),
             Padding = new(24),
-            Width = 600,
+            Width = width,
             MaxHeight = 520,
-            Margin = new(24),
+            Margin = new(16),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             SnapsToDevicePixels = true,
@@ -184,9 +183,9 @@ internal sealed partial class Shell
             Show();
             path.Margin = new(0, 0, 0, 8);
             // As linhas tem a cor do painel: dentro do dialogo elas assentam sobre o fundo.
-            var well = new Border { Background = Ui.Brush("Fundo"), BorderBrush = Ui.Brush("Borda"), BorderThickness = new(1), CornerRadius = new(2), Padding = new(4), Child = list };
+            var well = new Border { Background = Ui.Brush("Fundo"), BorderBrush = Ui.Brush("Borda"), BorderThickness = new(1), CornerRadius = new(8), Padding = new(4), Child = list };
             var content = Ui.Fill(path.Dock(Dock.Top), none.Dock(Dock.Bottom), well);
-            return Frame(Loc.T("pick.title"), content, up, Ui.Button("keep", Loc.T("cancel"), () => Answer(false)), use);
+            return Frame(Loc.T("pick.title"), content, danger: false, width: 560, up, Ui.Button("keep", Loc.T("cancel"), () => Answer(false)), use);
         }, "list");
         return ok ? at : null;
     }

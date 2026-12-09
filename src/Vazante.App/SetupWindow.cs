@@ -50,7 +50,7 @@ internal sealed class SetupWindow : Window
         FontSize = Ui.Body;
         UseLayoutRounding = true;
         if (Application.GetResourceStream(new Uri("pack://application:,,,/Vazante;component/vazante.ico")) is { } icon) Icon = System.Windows.Media.Imaging.BitmapFrame.Create(icon.Stream);
-        Content = new Border { BorderBrush = Ui.Brush("Borda"), BorderThickness = new(1.5), Padding = new(24), Child = host };
+        Content = new Border { BorderBrush = Ui.Brush("BordaControle"), BorderThickness = new(2), Padding = new(24), Child = host };
         MouseLeftButtonDown += (_, _) => DragMove();
         KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape && state != "busy") Close(); };
         Closing += (_, e) => e.Cancel = state == "busy"; // fechar no meio deixaria a instalacao pela metade
@@ -65,7 +65,7 @@ internal sealed class SetupWindow : Window
         mark.HorizontalAlignment = HorizontalAlignment.Left;
         mark.Margin = new(0, 0, 0, 16);
         var title = Ui.Wrap(Loc.T($"setup.{kind}.{next}"), Ui.Block);
-        title.FontWeight = FontWeights.ExtraBold;
+        title.FontWeight = FontWeights.SemiBold;
         var body = Ui.Wrap(next switch
         {
             "ask" => newer is null ? Loc.T($"setup.{kind}.body", Version) : Loc.T("setup.in.newer", Version, newer),

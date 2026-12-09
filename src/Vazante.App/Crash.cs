@@ -67,8 +67,11 @@ internal sealed class Notify : Window
         Background = Ui.Brush("Fundo");
         FontFamily = (FontFamily)Application.Current.Resources["Fonte"];
         FontSize = Ui.Body;
+        var mark = Ui.Logo(36);
+        mark.HorizontalAlignment = HorizontalAlignment.Left;
+        mark.Margin = new(0, 0, 0, 12);
         var heading = Ui.Wrap(title, Ui.Block);
-        heading.FontWeight = FontWeights.ExtraBold;
+        heading.FontWeight = FontWeights.SemiBold;
         var body = Ui.Wrap(text);
         body.Margin = new(0, 12, 0, 16);
         var ok = Ui.Button("keep", Loc.T("ok"), Close, "Primario");
@@ -76,10 +79,11 @@ internal sealed class Notify : Window
         ok.HorizontalAlignment = HorizontalAlignment.Right;
         ok.Margin = new(0);
         var stack = new StackPanel();
+        stack.Children.Add(mark);
         stack.Children.Add(heading);
         stack.Children.Add(body);
         stack.Children.Add(ok);
-        Content = new Border { BorderBrush = Ui.Brush("Borda"), BorderThickness = new(1.5), Padding = new(24), Child = stack };
+        Content = new Border { BorderBrush = Ui.Brush("BordaControle"), BorderThickness = new(2), Padding = new(24), Child = stack };
         Loaded += (_, _) => { ok.Focus(); Ui.Enter(stack, SystemParameters.ClientAreaAnimation); };
         MouseLeftButtonDown += (_, _) => DragMove();
     }

@@ -18,14 +18,24 @@ namespace Vazante.App;
 /// <summary>Barra de titulo, menu lateral, faixas de aviso e o ajuste da janela maximizada.</summary>
 internal sealed partial class Shell
 {
+    static double SidebarWidth(double windowWidth) => windowWidth < 1152 ? 200 : windowWidth < 1440 ? 216 : 240;
+
+    void UpdateSidebarWidth()
+    {
+        if (Mode != StartMode.Normal) return;
+        var w = ActualWidth > 0 ? ActualWidth : Width;
+        var target = SidebarWidth(w);
+        if (Math.Abs(side.Width - target) > 0.5) side.Width = target;
+    }
+
     static StackPanel Brand(double width)
     {
         var brand = new StackPanel { Orientation = Orientation.Horizontal };
         var mark = Ui.Logo(width);
-        mark.Margin = new(0, 0, 10, 0);
+        mark.Margin = new(0, 0, 8, 0);
         mark.VerticalAlignment = VerticalAlignment.Center;
         brand.Children.Add(mark);
-        brand.Children.Add(new TextBlock { Text = "Vazante", FontSize = width * 0.78, FontWeight = FontWeights.ExtraBold, Foreground = Ui.Brush("Texto"), VerticalAlignment = VerticalAlignment.Center });
+        brand.Children.Add(new TextBlock { Text = "Vazante", FontSize = 20, FontWeight = FontWeights.Bold, Foreground = Ui.Brush("Texto"), VerticalAlignment = VerticalAlignment.Center });
         return brand;
     }
 
@@ -98,12 +108,12 @@ internal sealed partial class Shell
                 tdp.Children.Add(brand);
             }
         }
-        if (Mode == StartMode.Normal && body.Children[0] is Border side && side.Child is DockPanel dp && dp.Children[0] is StackPanel)
+        if (Mode == StartMode.Normal && side.Child is DockPanel dp && dp.Children[0] is StackPanel)
         {
             side.Background = Ui.Brush("Painel");
             side.BorderBrush = Ui.Brush("Borda");
-            var mark = Brand(28);
-            mark.Margin = new(20, 14, 12, 16);
+            var mark = Brand(26);
+            mark.Margin = new(16, 14, 12, 14);
             dp.Children.RemoveAt(0);
             dp.Children.Insert(0, mark.Dock(Dock.Top));
         }
@@ -120,8 +130,8 @@ internal sealed partial class Shell
         foreach (var area in Areas)
         {
             var tab = Ui.NavTab("nav." + area, area, Loc.T("nav." + area), Current.Id == area, () => Go(area));
-            // Grupos separados so por espaco: ver, liberar, recuperar, acompanhar.
-            if (area is "cleanup" or "recovery" or "performance") tab.Margin = new(12, 20, 12, 4);
+            // Grupos separados por 12 DIP: ver, liberar, recuperar, acompanhar.
+            if (area is "cleanup" or "recovery" or "performance") tab.Margin = new(8, 12, 8, 4);
             rail.Children.Add(tab);
         }
 
@@ -143,7 +153,7 @@ internal sealed partial class Shell
         message.FontWeight = FontWeights.SemiBold;
         message.VerticalAlignment = VerticalAlignment.Center;
         panel.Children.Add(message);
-        return new Border { Background = Ui.Brush(back), CornerRadius = new(2), Margin = new(12, 8, 12, 4), Padding = new(12, 8, 12, 8), Child = panel };
+        return new Border { Background = Ui.Brush(back), CornerRadius = new(8), Margin = new(12, 8, 12, 4), Padding = new(12, 8, 12, 8), Child = panel };
     }
 
     // ---- maximizar sem cobrir a barra de tarefas ----

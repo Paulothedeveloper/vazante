@@ -22,6 +22,7 @@ internal sealed class Row
     public object? Tag { get; init; }
     public Brush InfoForeground { get; init; } = Ui.Brush("Texto2");
     public FontWeight InfoWeight { get; init; } = FontWeights.Normal;
+    public FontFamily InfoFont { get; init; } = Ui.Sans;
     public long? SortInfo { get; init; }
     public long? SortExtra { get; init; }
     public long? SortValue { get; init; }
@@ -143,8 +144,8 @@ internal sealed class Cols : INotifyPropertyChanged
 
 internal static class Ui
 {
-    /// <summary>Escala tipografica. Nada abaixo de <see cref="Small"/>.</summary>
-    public const double Small = 16, Body = 17, Lead = 19, Block = 26, Title = 38;
+    /// <summary>Escala tipografica Atlas de Mares. Nada abaixo de 16 DIP.</summary>
+    public const double Small = 16, Body = 16, Lead = 18, Block = 20, Title = 26;
 
     // A dica que so repete o texto visivel nao abre: ela existe para o que foi cortado.
     static Ui() => EventManager.RegisterClassHandler(typeof(TextBlock), FrameworkElement.ToolTipOpeningEvent,
@@ -161,6 +162,7 @@ internal static class Ui
 
     public static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
     public static Style Style(string key) => (Style)Application.Current.Resources[key];
+    public static FontFamily Sans => (FontFamily)Application.Current.Resources["Fonte"];
     public static FontFamily Mono => (FontFamily)Application.Current.Resources["FonteMono"];
 
     /// <summary>Uma linha; se nao couber, reticencias e o texto inteiro na dica.</summary>
@@ -175,7 +177,7 @@ internal static class Ui
     /// <summary>Uma linha em fonte monoespacada (bytes, contagens, percentuais, caminhos).</summary>
     public static TextBlock MonoLine(string text, double size = Small, string? color = "Texto", FontWeight? weight = null)
     {
-        var line = Line(text, size, color, weight);
+        var line = Line(text, size, color, weight ?? FontWeights.Medium);
         line.FontFamily = Mono;
         return line;
     }
@@ -279,10 +281,18 @@ internal static class Ui
         return d.Label.Length > 0 ? $"{name} {d.Label}" : name;
     }
 
-    /// <summary>Pilula de unidade, a mesma na Visao geral e no Armazenamento.</summary>
+    /// <summary>Seletor de unidade delineado com icone de disco, o mesmo na Visao geral e no Armazenamento.</summary>
     public static RadioButton DiskPill(string id, string label, Core.Disk? disk, string group, bool selected, Action select)
     {
-        var pill = Tab(id, label.Length > 18 ? label[..17].TrimEnd() + "…" : label, group, selected, select);
+        var text = label.Length > 18 ? label[..17].TrimEnd() + "…" : label;
+        var pill = Tab(id, text, group, selected, select);
+        var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        var ico = Icon("Icon.storage", 15, 1.6);
+        ico.Margin = new(0, 0, 8, 0);
+        panel.Children.Add(ico);
+        panel.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+        pill.Content = panel;
+        AutomationProperties.SetName(pill, label);
         if (disk is not null) pill.ToolTip = $"{label}: {Loc.T("ov.free", Loc.Bytes(disk.Free), Loc.Bytes(disk.Total))}";
         return pill;
     }
@@ -317,20 +327,16 @@ internal static class Ui
         return button;
     }
 
-    /// <summary>Alterna entre tema escuro e claro na barra de titulo.</summary>
+    /// <summary>Alterna entre tema escuro e claro na barra de titulo (40 DIP com nome acessivel e dica).</summary>
     public static Button ThemeToggle(Action toggle)
     {
         var next = Loc.T(AppTheme.IsLight ? "theme.dark" : "theme.light");
         var button = Button("theme", next, toggle, "Janela");
-        var panel = new StackPanel { Orientation = Orientation.Horizontal };
-        var icon = Icon(AppTheme.IsLight ? "Icon.moon" : "Icon.sun", 16, 1.75);
-        icon.Margin = new(0, 0, 6, 0);
-        panel.Children.Add(icon);
-        panel.Children.Add(new TextBlock { Text = next, VerticalAlignment = VerticalAlignment.Center });
-        button.Content = panel;
-        AutomationProperties.SetName(button, Loc.T("theme") + ": " + next);
-        button.Width = double.NaN;
-        button.Padding = new(10, 0, 10, 0);
+        button.Content = Icon(AppTheme.IsLight ? "Icon.moon" : "Icon.sun", 18, 1.6);
+        var accessible = Loc.T("theme") + ": " + next;
+        AutomationProperties.SetName(button, accessible);
+        button.ToolTip = accessible;
+        button.Width = 40;
         return button;
     }
 
@@ -353,7 +359,7 @@ internal static class Ui
             Data = (Geometry)Application.Current.Resources[geometry ?? (small ? "LogoPequeno" : "Logo")],
             Fill = Brush(color),
             Width = width,
-            Height = width * 0.85,
+            Height = width,
             Stretch = Stretch.Uniform,
         };
     }

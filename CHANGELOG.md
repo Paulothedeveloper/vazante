@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.0.0 (2026-12-09)
+
+- **Sistema de design *Atlas de Marés* (Escuro e Claro):** chassi azul-marinho quase neutro (`#121720`) no Escuro, branco-refúgio (`#F1F3F7`) no Claro e acento framboesa contido (`#FDA3BE` / `#94234A`), com contraste verificado em sRGB em todos os pares (`>= 5,91:1` em estados e `>= 7,27:1` nos 12 blocos do mapa).
+- **Treemap contíguo + bloco `Livre` com linhas horizontais de água:** retângulos encostados (`Gap = 0`) com fronteiras inteiras, rótulos adaptativos (`>= 144×62` nome + bytes, `>= 104×36` só nome, abaixo mudo com tooltip) e placa opaca atrás do texto no espaço livre.
+- **Sidebar responsiva e controles refinados:** largura adaptativa (`200 / 216 / 240 DIP`) com suporte a 2 linhas em alemão e rolagem vertical; seletores de unidade delineados com ícone; abas de modo com fundo `Realce` e sublinhado `2 DIP`; campo de busca com lupa; botão de tema compacto (`40 DIP`); raios calibrados (`6 / 8 / 12` e `0` em linhas/blocos); separadores horizontais `1 DIP` nas tabelas.
+- **Tipografia completa embutida (SIL OFL 1.1):** adicionados pesos `500` (`SchibstedGrotesk-Medium.ttf` e `IBMPlexMono-Medium.ttf`); valores numéricos (`Arquivos`, `PID`, `Versão`, `Itens`, `Tamanho`), caminhos e resumos alinhados em `IBM Plex Mono 16 / 500`.
+- **Todas as 9 telas e janelas auxiliares alinhadas:** `RecBad` dedicado para *irrecuperável* em Recuperação, barra determinada de uso de RAM em Desempenho, dock *"Dá para liberar"* em 3 colunas com alvos `40 DIP`, e janelas `SetupWindow` e `Notify` atualizadas.
+- **Nova marca 3.0 (*Margem revelada*):** símbolo geométrico negativo `32×32` (e variante alinhada a pixels pares para `<= 24 px`), `vazante.ico` em 7 tamanhos, `splash.png` e kit vetorial SVG atualizados.
+
 ## 2.0.0 (2026-12-09)
 
 - **Identidade visual Cartógrafo Industrial (Híbrido 1 + 3):** nova paleta acromática fria no Escuro (`#0F1114`) e papel milimetrado no Claro (`#F5F6F7`) com Laranja Sinalização (`#FF6B1A` / `#B83B08`) e 11 cores cartográficas distintas no mapa de blocos (todos os pares `>= 4,8:1`).

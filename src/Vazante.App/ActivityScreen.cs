@@ -27,6 +27,7 @@ internal sealed class ActivityScreen(Shell shell) : Screen(shell)
             Detail = Loc.T("area." + r.Area),
             // Zero nao e informacao: sem "0 pulados" nem "0 B".
             Info = Loc.Number(r.Done) + (r.Skipped > 0 ? ", " + Loc.T("ac.skipped", Loc.Number(r.Skipped)) : ""),
+            InfoFont = Ui.Mono,
             Extra = Loc.Date(r.Utc),
             Value = r.Bytes > 0 ? Loc.Bytes(r.Bytes) : "",
             SortInfo = r.Done,

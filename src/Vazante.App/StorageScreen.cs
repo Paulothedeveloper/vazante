@@ -165,6 +165,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         {
             Title = c.Name,
             Info = Loc.Number(c.Files),
+            InfoFont = Ui.Mono,
             Value = Loc.Bytes(c.Bytes),
             SortInfo = c.Files,
             SortValue = c.Bytes,
@@ -173,7 +174,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         var loose = node.Bytes - node.Children.Sum(c => c.Bytes);
         var looseFiles = node.Files - node.Children.Sum(c => c.Files);
         if (looseFiles > 0)
-            rows.Add(new Row { Title = Loc.T("st.loose"), Info = Loc.Number(looseFiles), Value = Loc.Bytes(loose), SortInfo = looseFiles, SortValue = loose });
+            rows.Add(new Row { Title = Loc.T("st.loose"), Info = Loc.Number(looseFiles), InfoFont = Ui.Mono, Value = Loc.Bytes(loose), SortInfo = looseFiles, SortValue = loose });
 
         list = Ui.List(Loc.T("st.tree"), rows, new Cols("col.folder", info: ("col.files", 128), value: ("col.size", 120)));
         var current = list;
@@ -214,10 +215,13 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             sep.Margin = new(2, 0, 2, 0);
             bar.Children.Add(sep);
         }
-        var here = Ui.Line($"{node!.Name} ({Loc.Bytes(node.Bytes)}, {Loc.T("files", Loc.Number(node.Files))})", Ui.Small, "Texto", FontWeights.SemiBold);
+        var here = Ui.Line(node!.Name, Ui.Small, "Texto", FontWeights.SemiBold);
         here.VerticalAlignment = VerticalAlignment.Center;
-        here.Margin = new(4, 0, 0, 0);
+        here.Margin = new(4, 0, 8, 0);
         bar.Children.Add(here);
+        var meta = Ui.MonoLine($"({Loc.Bytes(node.Bytes)}, {Loc.T("files", Loc.Number(node.Files))})", Ui.Small, "Texto2", FontWeights.Medium);
+        meta.VerticalAlignment = VerticalAlignment.Center;
+        bar.Children.Add(meta);
         return bar;
     }
 
@@ -233,6 +237,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             Title = t.Extension switch { null => Loc.T("st.moretypes"), "" => Loc.T("st.noext"), var e => e },
             Detail = Path.GetFileName(t.Largest),
             Info = Loc.Number(t.Files),
+            InfoFont = Ui.Mono,
             Value = Loc.Bytes(t.Bytes),
             SortInfo = t.Files,
             SortValue = t.Bytes,

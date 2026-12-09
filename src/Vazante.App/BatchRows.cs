@@ -12,6 +12,7 @@ internal static class BatchRows
         Title = b.OrphanDir ?? CommonFolder(b.Items.Select(i => i.Move.Origem)) ?? b.Id,
         Detail = Loc.T("state." + b.State),
         Info = b.State == BatchState.Orphan ? "" : Loc.Number(b.Count),
+        InfoFont = Ui.Mono,
         Extra = Date(b.Id),
         Value = b.State == BatchState.Orphan ? "" : Loc.Bytes(b.Bytes),
         SortInfo = b.State == BatchState.Orphan ? -1 : b.Count,
