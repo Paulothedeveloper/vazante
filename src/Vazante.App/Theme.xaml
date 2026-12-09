@@ -22,10 +22,25 @@
 
     <FontFamily x:Key="Fonte">pack://application:,,,/Vazante;component/Fonts/#Schibsted Grotesk</FontFamily>
 
-    <!-- Logo: tres linhas de mare que baixam (mesmo vetor do kit de marca) -->
-    <Geometry x:Key="Logo">M4,8 Q10,4 16,8 T28,8 M4,17 Q9,14 13,17 T21,17 M4,26 Q8,23.5 12,26</Geometry>
-    <!-- Variante para 16 a 32 px: duas linhas, traco grosso -->
-    <Geometry x:Key="LogoPequeno">M5,11 Q10.5,6 16,11 T27,11 M5,22 Q9.5,18 14,22 T23,22</Geometry>
+    <!-- Logo: tres linhas de mare que baixam (grade 32x32, comprimentos proporcionais) -->
+    <Geometry x:Key="Logo">M3,7.5 Q9.5,3.5 16,7.5 T29,7.5 M3,16 Q8.5,12.5 14,16 T23,16 M3,24.5 Q8,21.5 13,24.5</Geometry>
+    <!-- Variante para 16 a 24 px: duas linhas, traco grosso -->
+    <Geometry x:Key="LogoPequeno">M4,11 Q10,6.5 16,11 T28,11 M4,21.5 Q8.5,17.5 13,21.5 T20,21.5</Geometry>
+
+    <!-- Icones lineares de interface (grade 20x20, estilo Fluent System Icons / MIT) -->
+    <Geometry x:Key="Icon.overview">M3,3 H9.5 V11 H3 Z M11.5,3 H17 V7.5 H11.5 Z M11.5,9.5 H17 V17 H11.5 Z M3,13 H9.5 V17 H3 Z</Geometry>
+    <Geometry x:Key="Icon.storage">M3,5.5 C3,4.1 4.1,3 5.5,3 H14.5 C15.9,3 17,4.1 17,5.5 V14.5 C17,15.9 15.9,17 14.5,17 H5.5 C4.1,17 3,15.9 3,14.5 Z M3,12 H17 M13,14.5 H14.5</Geometry>
+    <Geometry x:Key="Icon.cleanup">M12.5,3 L10,8.5 M5.5,8.5 H14.5 L16,16.5 H4 Z M8,12.5 V16.5 M12,12.5 V16.5</Geometry>
+    <Geometry x:Key="Icon.recycle">M4,6 H16 M7.5,6 V4.5 C7.5,3.7 8.2,3 9,3 H11 C11.8,3 12.5,3.7 12.5,4.5 V6 M6,6 L6.8,16 C6.9,16.6 7.4,17 8,17 H12 C12.6,17 13.1,16.6 13.2,16 L14,6 M8.8,9.5 V14 M11.2,9.5 V14</Geometry>
+    <Geometry x:Key="Icon.organize">M3,6.5 C3,5.4 3.9,4.5 5,4.5 H8.2 L9.8,6.5 H15 C16.1,6.5 17,7.4 17,8.5 V14.5 C17,15.6 16.1,16.5 15,16.5 H5 C3.9,16.5 3,15.6 3,14.5 Z M7,11.5 H13</Geometry>
+    <Geometry x:Key="Icon.programs">M3.5,3.5 H8.5 V8.5 H3.5 Z M11.5,3.5 H16.5 V8.5 H11.5 Z M3.5,11.5 H8.5 V16.5 H3.5 Z M11.5,11.5 H16.5 V16.5 H11.5 Z</Geometry>
+    <Geometry x:Key="Icon.recovery">M4.5,10 A5.5,5.5 0 1,1 6.2,14 M4.5,10 L2.5,7.5 M4.5,10 L7.2,8.5 M10,7 V10.5 L12.5,12</Geometry>
+    <Geometry x:Key="Icon.performance">M3,11 H6 L8,5.5 L11.5,14.5 L13.5,10 H17</Geometry>
+    <Geometry x:Key="Icon.activity">M4,5.5 H16 M4,10 H16 M4,14.5 H11.5</Geometry>
+    <Geometry x:Key="Icon.chevron">M5,7.5 L10,12.5 L15,7.5</Geometry>
+    <Geometry x:Key="Icon.crumb">M8,5 L13,10 L8,15</Geometry>
+    <Geometry x:Key="Icon.sortAsc">M4,12.5 L10,6.5 L16,12.5</Geometry>
+    <Geometry x:Key="Icon.sortDesc">M4,7.5 L10,13.5 L16,7.5</Geometry>
 
     <Style x:Key="Foco">
         <Setter Property="Control.Template">
@@ -207,7 +222,7 @@
         </Setter>
     </Style>
 
-    <!-- Menu lateral: item ativo em bloco claro -->
+    <!-- Menu lateral: item ativo em bloco claro com icone vetorial via Tag -->
     <Style x:Key="Trilho" TargetType="RadioButton">
         <Setter Property="OverridesDefaultStyle" Value="True"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource Foco}"/>
@@ -219,9 +234,17 @@
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
                     <Border x:Name="b" Background="{StaticResource Fundo}" CornerRadius="8">
-                        <ContentPresenter Margin="12,4,8,4" VerticalAlignment="Center"/>
+                        <DockPanel Margin="12,4,8,4">
+                            <Path x:Name="ico" DockPanel.Dock="Left" Data="{TemplateBinding Tag}" Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,10,0" IsHitTestVisible="False"/>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </DockPanel>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="Tag" Value="{x:Null}">
+                            <Setter TargetName="ico" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="b" Property="Background" Value="{StaticResource Painel}"/>
                         </Trigger>
@@ -256,6 +279,93 @@
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="b" Property="Background" Value="{StaticResource Musgo}"/>
                             <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Musgo}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- Abas de modo (distintas das pilulas de unidade) -->
+    <Style x:Key="Modo" TargetType="RadioButton">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Foco}"/>
+        <Setter Property="Foreground" Value="{StaticResource Texto2}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="MinHeight" Value="40"/>
+        <Setter Property="MinWidth" Value="40"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="b" Background="{StaticResource Painel}" BorderThickness="2" BorderBrush="Transparent" CornerRadius="8" Padding="14,4">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="b" Property="Background" Value="{StaticResource Realce}"/>
+                            <Setter Property="Foreground" Value="{StaticResource Texto}"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="b" Property="Background" Value="{StaticResource Realce}"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Ambar}"/>
+                            <Setter Property="Foreground" Value="{StaticResource Texto}"/>
+                            <Setter Property="FontWeight" Value="Bold"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- Segmento de caminho clicavel (breadcrumb) -->
+    <Style x:Key="Crumb" TargetType="Button">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Foco}"/>
+        <Setter Property="Foreground" Value="{StaticResource Texto2}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="FontSize" Value="16"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="MinWidth" Value="32"/>
+        <Setter Property="Padding" Value="8,2"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="b" Property="Background" Value="{StaticResource Realce}"/>
+                            <Setter Property="Foreground" Value="{StaticResource Texto}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- Cabecalho clicavel de tabela para ordenacao -->
+    <Style x:Key="Cabecalho" TargetType="Button">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Foco}"/>
+        <Setter Property="Foreground" Value="{StaticResource Texto2}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="FontSize" Value="16"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="MinWidth" Value="32"/>
+        <Setter Property="Padding" Value="4,2"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="b" Property="Background" Value="{StaticResource Painel}"/>
+                            <Setter Property="Foreground" Value="{StaticResource Texto}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -371,7 +481,7 @@
             <TextBlock Grid.Column="1" Text="{Binding Detail}" ToolTip="{Binding Detail}" TextTrimming="CharacterEllipsis" FontSize="16"
                        Foreground="{StaticResource Texto2}" VerticalAlignment="Center" Margin="12,0,0,0"/>
             <TextBlock Grid.Column="2" Text="{Binding Info}" ToolTip="{Binding Info}" TextTrimming="CharacterEllipsis" FontSize="16"
-                       Foreground="{StaticResource Texto2}" VerticalAlignment="Center" Margin="12,0,0,0" TextAlignment="Right"/>
+                       Foreground="{Binding InfoForeground}" FontWeight="{Binding InfoWeight}" VerticalAlignment="Center" Margin="12,0,0,0" TextAlignment="Right"/>
             <TextBlock Grid.Column="3" Text="{Binding Extra}" ToolTip="{Binding Extra}" TextTrimming="CharacterEllipsis" FontSize="16"
                        Foreground="{StaticResource Texto2}" VerticalAlignment="Center" Margin="12,0,0,0" TextAlignment="Right"/>
             <TextBlock Grid.Column="4" Text="{Binding Value}" ToolTip="{Binding Value}" TextTrimming="CharacterEllipsis" TextAlignment="Right"
@@ -397,13 +507,13 @@
         <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
         <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
         <Setter Property="VirtualizingPanel.ScrollUnit" Value="Item"/>
-        <Setter Property="KeyboardNavigation.TabNavigation" Value="Once"/>
+        <Setter Property="KeyboardNavigation.TabNavigation" Value="Continue"/>
         <Setter Property="AlternationCount" Value="2"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBox">
                     <DockPanel>
-                        <Grid x:Name="cabecalho" DockPanel.Dock="Top" Margin="{Binding Tag.HeaderMargin, RelativeSource={RelativeSource TemplatedParent}}"
+                        <Grid x:Name="cabecalho" DockPanel.Dock="Top" Height="32" Margin="{Binding Tag.HeaderMargin, RelativeSource={RelativeSource TemplatedParent}}"
                               Visibility="{Binding Tag.Header, RelativeSource={RelativeSource TemplatedParent}, FallbackValue=Collapsed, TargetNullValue=Collapsed}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -412,18 +522,53 @@
                                 <ColumnDefinition Width="{Binding Tag.ExtraWidth, RelativeSource={RelativeSource TemplatedParent}}"/>
                                 <ColumnDefinition Width="{Binding Tag.ValueWidth, RelativeSource={RelativeSource TemplatedParent}}"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="{Binding Tag.TitleHead, RelativeSource={RelativeSource TemplatedParent}}" FontSize="16" FontWeight="SemiBold"
-                                       Foreground="{StaticResource Texto2}" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock Grid.Column="1" Text="{Binding Tag.DetailHead, RelativeSource={RelativeSource TemplatedParent}}" FontSize="16" FontWeight="SemiBold"
-                                       Foreground="{StaticResource Texto2}" TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
-                            <TextBlock Grid.Column="2" Text="{Binding Tag.InfoHead, RelativeSource={RelativeSource TemplatedParent}}" FontSize="16" FontWeight="SemiBold"
-                                       Foreground="{StaticResource Texto2}" TextTrimming="CharacterEllipsis" Margin="12,0,0,0" TextAlignment="Right"/>
-                            <TextBlock Grid.Column="3" Text="{Binding Tag.ExtraHead, RelativeSource={RelativeSource TemplatedParent}}" FontSize="16" FontWeight="SemiBold"
-                                       Foreground="{StaticResource Texto2}" TextTrimming="CharacterEllipsis" Margin="12,0,0,0" TextAlignment="Right"/>
-                            <TextBlock Grid.Column="4" Text="{Binding Tag.ValueHead, RelativeSource={RelativeSource TemplatedParent}}" FontSize="16" FontWeight="SemiBold"
-                                       Foreground="{StaticResource Texto2}" TextTrimming="CharacterEllipsis" Margin="12,0,0,0" TextAlignment="Right"/>
+                            <Button Grid.Column="0" Style="{StaticResource Cabecalho}" Command="{Binding Tag.SortCommand, RelativeSource={RelativeSource TemplatedParent}}" CommandParameter="0"
+                                    Visibility="{Binding Tag.TitleVis, RelativeSource={RelativeSource TemplatedParent}}"
+                                    AutomationProperties.Name="{Binding Tag.TitleSortName, RelativeSource={RelativeSource TemplatedParent}}">
+                                <DockPanel>
+                                    <Path DockPanel.Dock="Right" Data="{Binding Tag.TitleSortGeo, RelativeSource={RelativeSource TemplatedParent}}" Visibility="{Binding Tag.TitleSortVis, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Stroke="{StaticResource Ambar}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" Margin="6,0,0,0" IsHitTestVisible="False"/>
+                                    <TextBlock Text="{Binding Tag.TitleHead, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tag.TitleHead, RelativeSource={RelativeSource TemplatedParent}}"/>
+                                </DockPanel>
+                            </Button>
+                            <Button Grid.Column="1" Style="{StaticResource Cabecalho}" Command="{Binding Tag.SortCommand, RelativeSource={RelativeSource TemplatedParent}}" CommandParameter="1"
+                                    Visibility="{Binding Tag.DetailVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,0,0"
+                                    AutomationProperties.Name="{Binding Tag.DetailSortName, RelativeSource={RelativeSource TemplatedParent}}">
+                                <DockPanel>
+                                    <Path DockPanel.Dock="Right" Data="{Binding Tag.DetailSortGeo, RelativeSource={RelativeSource TemplatedParent}}" Visibility="{Binding Tag.DetailSortVis, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Stroke="{StaticResource Ambar}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" Margin="6,0,0,0" IsHitTestVisible="False"/>
+                                    <TextBlock Text="{Binding Tag.DetailHead, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tag.DetailHead, RelativeSource={RelativeSource TemplatedParent}}"/>
+                                </DockPanel>
+                            </Button>
+                            <Button Grid.Column="2" Style="{StaticResource Cabecalho}" HorizontalContentAlignment="Right" Command="{Binding Tag.SortCommand, RelativeSource={RelativeSource TemplatedParent}}" CommandParameter="2"
+                                    Visibility="{Binding Tag.InfoVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,0,0"
+                                    AutomationProperties.Name="{Binding Tag.InfoSortName, RelativeSource={RelativeSource TemplatedParent}}">
+                                <DockPanel>
+                                    <Path DockPanel.Dock="Left" Data="{Binding Tag.InfoSortGeo, RelativeSource={RelativeSource TemplatedParent}}" Visibility="{Binding Tag.InfoSortVis, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Stroke="{StaticResource Ambar}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,0" IsHitTestVisible="False"/>
+                                    <TextBlock Text="{Binding Tag.InfoHead, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tag.InfoHead, RelativeSource={RelativeSource TemplatedParent}}"/>
+                                </DockPanel>
+                            </Button>
+                            <Button Grid.Column="3" Style="{StaticResource Cabecalho}" HorizontalContentAlignment="Right" Command="{Binding Tag.SortCommand, RelativeSource={RelativeSource TemplatedParent}}" CommandParameter="3"
+                                    Visibility="{Binding Tag.ExtraVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,0,0"
+                                    AutomationProperties.Name="{Binding Tag.ExtraSortName, RelativeSource={RelativeSource TemplatedParent}}">
+                                <DockPanel>
+                                    <Path DockPanel.Dock="Left" Data="{Binding Tag.ExtraSortGeo, RelativeSource={RelativeSource TemplatedParent}}" Visibility="{Binding Tag.ExtraSortVis, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Stroke="{StaticResource Ambar}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,0" IsHitTestVisible="False"/>
+                                    <TextBlock Text="{Binding Tag.ExtraHead, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tag.ExtraHead, RelativeSource={RelativeSource TemplatedParent}}"/>
+                                </DockPanel>
+                            </Button>
+                            <Button Grid.Column="4" Style="{StaticResource Cabecalho}" HorizontalContentAlignment="Right" Command="{Binding Tag.SortCommand, RelativeSource={RelativeSource TemplatedParent}}" CommandParameter="4"
+                                    Visibility="{Binding Tag.ValueVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,0,0"
+                                    AutomationProperties.Name="{Binding Tag.ValueSortName, RelativeSource={RelativeSource TemplatedParent}}">
+                                <DockPanel>
+                                    <Path DockPanel.Dock="Left" Data="{Binding Tag.ValueSortGeo, RelativeSource={RelativeSource TemplatedParent}}" Visibility="{Binding Tag.ValueSortVis, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Stroke="{StaticResource Ambar}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,0" IsHitTestVisible="False"/>
+                                    <TextBlock Text="{Binding Tag.ValueHead, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tag.ValueHead, RelativeSource={RelativeSource TemplatedParent}}"/>
+                                </DockPanel>
+                            </Button>
                         </Grid>
-                        <ScrollViewer Focusable="False" CanContentScroll="True" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Visible">
+                        <ScrollViewer Focusable="False" CanContentScroll="True" KeyboardNavigation.TabNavigation="Once" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Visible">
                             <ItemsPresenter Margin="0,0,8,0"/>
                         </ScrollViewer>
                     </DockPanel>

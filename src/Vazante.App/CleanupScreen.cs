@@ -39,8 +39,8 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
 
     protected override IEnumerable<UIElement> Tabs() =>
     [
-        Ui.Tab("cl.caches", Loc.T("cl.caches"), "cl", !quarantine, () => Switch(false)),
-        Ui.Tab("cl.quarantine", Loc.T("cl.quarantine", Loc.Number(batches.Count)), "cl", quarantine, () => Switch(true)),
+        Ui.Tab("cl.caches", Loc.T("cl.caches"), "cl", !quarantine, () => Switch(false), "Modo"),
+        Ui.Tab("cl.quarantine", Loc.T("cl.quarantine", Loc.Number(batches.Count)), "cl", quarantine, () => Switch(true), "Modo"),
     ];
 
     Button Analyze(string? style = null) => Ui.Button("analyze", Loc.T("analyze"), () => { Notice = null; _ = Refresh(); }, style);
@@ -51,6 +51,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         {
             if (caches.Count == 0) yield break;
             yield return move = Ui.Button("cl.move", Loc.T("cl.move", Loc.Bytes(0)), () => { _ = Quarantine(); }, "Primario");
+            yield return toggle = Ui.Button("cl.toggle", Loc.T("sel.none"), ToggleAll);
             yield return Analyze();
             yield break;
         }
@@ -60,7 +61,14 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         yield return open = Ui.Button("cl.open", Loc.T("cl.open"), Explore);
     }
 
-    Button? move, restore, delete, open;
+    Button? move, toggle, restore, delete, open;
+
+    void ToggleAll()
+    {
+        if (list is null) return;
+        if (list.SelectedItems.Count == list.Items.Count) list.UnselectAll();
+        else list.SelectAll();
+    }
 
     void Switch(bool value)
     {
@@ -79,6 +87,12 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             move.Content = Loc.T("cl.move", Loc.Bytes(chosen.Sum(c => c.Bytes)));
             System.Windows.Automation.AutomationProperties.SetName(move, (string)move.Content);
             move.Offer(chosen.Count > 0 && !Shell.Busy);
+            if (toggle is not null && list is not null)
+            {
+                var label = Loc.T(chosen.Count == list.Items.Count ? "sel.none" : "sel.all");
+                toggle.Content = label;
+                System.Windows.Automation.AutomationProperties.SetName(toggle, label);
+            }
         }
         else if (restore is not null)
         {
@@ -101,8 +115,10 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
                 Detail = p.Def.Dir,
                 Info = Loc.Number(p.Files.Count),
                 Value = Loc.Bytes(p.Bytes),
+                SortInfo = p.Files.Count,
+                SortValue = p.Bytes,
                 Tag = p,
-            }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.files", 112), value: ("col.size", 112), checks: true));
+            }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.files", 120), value: ("col.size", 120), checks: true));
             if (list is not null)
             {
                 var shown = list;
@@ -119,7 +135,13 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         else
         {
             list = batches.Count == 0 ? null : Ui.List(Loc.T("nav.cleanup"), batches.Select(BatchRows.Row).ToList(), BatchRows.Columns);
-            body = list ?? Ui.Empty(Loc.T("cl.noquarantine"), Ui.Button("cl.see", Loc.T("cl.see"), () => Switch(false), "Primario"));
+            if (list is null) body = Ui.Empty(Loc.T("cl.noquarantine"), Ui.Button("cl.see", Loc.T("cl.see"), () => Switch(false), "Primario"));
+            else
+            {
+                var sum = Ui.Line(Loc.T("cl.qsummary", Loc.Bytes(batches.Sum(b => b.Bytes)), Loc.Number(batches.Count)), Ui.Small, "Texto2");
+                sum.Margin = new(0, 0, 0, 8);
+                body = Ui.Fill(sum.Dock(Dock.Top), list);
+            }
         }
         if (list is not null) list.SelectionChanged += (_, _) => Update();
         // Quarentena abre com o primeiro lote marcado: as acoes aparecem sem texto explicando.

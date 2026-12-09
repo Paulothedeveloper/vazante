@@ -9,6 +9,7 @@ CleanupTests.Register(Test);
 OrganizeTests.Register(Test);
 OtherTests.Register(Test);
 RecoveryTests.Register(Test);
+SecurityAndStressTests.Register(Test);
 
 var failed = 0;
 foreach (var (name, body) in tests)

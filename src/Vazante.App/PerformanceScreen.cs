@@ -31,7 +31,9 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
             Title = p.Name,
             Info = p.Id.ToString(),
             Value = Loc.Bytes(p.WorkingSet),
-        }).ToList(), new Cols("col.process", info: ("col.pid", 120), value: ("col.memory", 128)));
+            SortInfo = p.Id,
+            SortValue = p.WorkingSet,
+        }).ToList(), new Cols("col.process", info: ("col.pid", 120), value: ("col.memory", 136)));
         return Ui.Fill(caption.Dock(Dock.Top), list);
     }
 }

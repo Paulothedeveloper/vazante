@@ -51,7 +51,7 @@ static class Program
         var code = 1;
         app.Dispatcher.InvokeAsync(async () =>
         {
-            try { await Run(temp); }
+            try { await (args is ["--readme"] ? Readme(temp) : Run(temp)); }
             catch (Exception e) { Fail("harness", e.ToString()); }
             code = Failures.Count == 0 ? 0 : 1;
             app.Shutdown();
@@ -76,6 +76,59 @@ static class Program
         else Fail(name, detail);
     }
 
+    /// <summary>
+    /// --readme grava docs/screenshots: so dados inventados, caminhos neutros e sem a faixa do modo de teste
+    /// (escondida na foto; o modo continua ligado).
+    /// </summary>
+    static async Task Readme(string temp)
+    {
+        Loc.Set("pt-BR");
+        const long GB = 1L << 30;
+        var to = Path.Combine(repo, "docs", "screenshots");
+        Directory.CreateDirectory(to);
+        Data Example(string name)
+        {
+            var data = Fakes.Make(Path.Combine(temp, name), "normal");
+            data.Disks = () => [new("C:\\", "Exemplo", "NTFS", DriveType.Fixed, 953 * GB, 212 * GB), new("D:\\", "Arquivos", "NTFS", DriveType.Fixed, 1863 * GB, 1320 * GB)];
+            return data;
+        }
+        async Task Photo(Shell shell, string name)
+        {
+            var strip = Texts((DependencyObject)shell.Content).Contains(Loc.T("sandbox")) ? Strip((DependencyObject)shell.Content) : null;
+            Check("faixa do modo de teste escondida em " + name, strip is not null);
+            strip!.Visibility = Visibility.Collapsed;
+            await Resize(shell, 1280, 800);
+            Measured(shell, "readme " + name);
+            Measure.Png((FrameworkElement)shell.Content, Path.Combine(to, name + ".png"));
+        }
+        static FrameworkElement? Strip(DependencyObject node)
+        {
+            if (node is Panel panel)
+                foreach (FrameworkElement child in panel.Children)
+                    if (child is not Panel && Texts(child).FirstOrDefault() == Loc.T("sandbox")) return child;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                if (Strip(VisualTreeHelper.GetChild(node, i)) is { } found) return found;
+            return null;
+        }
+
+        var shell = await Open(Example("readme"));
+        await Resize(shell, 1280, 800);
+        await Photo(shell, "visao-geral");
+        await Click(shell, "map.other");
+        await Settle(shell);
+        await Photo(shell, "outros-por-tipo");
+        await Go(shell, "cleanup");
+        await Photo(shell, "limpeza");
+        shell.Close();
+
+        var recovery = await Open(Example("readme-recuperar"), StartMode.Recovery);
+        var screen = (RecoveryScreen)recovery.Current;
+        screen.found = Fakes.Deleted(false);
+        screen.Render();
+        await Photo(recovery, "recuperacao");
+        recovery.Close();
+    }
+
     static async Task Run(string temp)
     {
         Texts();
@@ -95,8 +148,102 @@ static class Program
         Rules(temp);
         await Motion(temp);
         await Stale(temp);
+        await RedesignChecks(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
+    }
+
+    /// <summary>Regressao funcional das novidades: capacidade, breadcrumb, ordenacao, marcar tudo e estados da recuperacao.</summary>
+    static async Task RedesignChecks(string temp)
+    {
+        Loc.Set("pt-BR");
+        var data = Fakes.Make(Path.Combine(temp, "redesign"), "normal");
+        var shell = await Open(data);
+
+        // 1. Visao geral: faixa de capacidade e barra determinada visiveis
+        var ovTexts = Texts((DependencyObject)shell.Content);
+        Check("visao geral mostra faixa de capacidade", ovTexts.Any(t => t.Contains("usados de") && t.Contains("livres")));
+        Check("visao geral tem barra de capacidade determinada", FindProgressBar((DependencyObject)shell.Content) is { IsIndeterminate: false, Value: > 0 and < 1 });
+
+        // 2. Armazenamento: breadcrumb clicavel volta varios niveis direto para a raiz
+        var crumbRoot = Path.Combine(temp, "crumb");
+        var level2 = Path.Combine(crumbRoot, "Nivel1", "Nivel2");
+        Directory.CreateDirectory(level2);
+        File.WriteAllText(Path.Combine(level2, "a.bin"), "conteudo");
+        await Go(shell, "storage");
+        var storage = (StorageScreen)shell.Current;
+        storage.Show(await SystemInfo.ScanAsync(crumbRoot, 10, 4, null, CancellationToken.None));
+        await Idle();
+        var list = (ListBox)Find(shell, "list");
+        list.SelectedIndex = 0;
+        await Idle();
+        await Click(shell, "st.enter");
+        list = (ListBox)Find(shell, "list");
+        list.SelectedIndex = 0;
+        await Idle();
+        await Click(shell, "st.enter");
+        Check("armazenamento mostra breadcrumb de 2 niveis", Shell.Find((DependencyObject)shell.Content, "st.crumb.0") is not null
+            && Shell.Find((DependencyObject)shell.Content, "st.crumb.1") is not null);
+        Measured(shell, "redesign breadcrumb 2 niveis");
+        await Click(shell, "st.crumb.0");
+        Check("breadcrumb volta direto a raiz", Shell.Find((DependencyObject)shell.Content, "st.crumb.0") is null
+            && ((ListBox)Find(shell, "list")).Items.Cast<Row>().First().Title == "Nivel1");
+
+        // 3. Limpeza: Marcar tudo / Desmarcar + ordenacao clicavel de coluna
+        await Go(shell, "cleanup");
+        var caches = (ListBox)Find(shell, "list");
+        var totalCaches = caches.Items.Count;
+        Check("limpeza comeca com caches marcados", caches.SelectedItems.Count == totalCaches && totalCaches >= 2);
+        await Click(shell, "cl.toggle");
+        Check("limpeza: Desmarcar limpa selecao", caches.SelectedItems.Count == 0);
+        await Click(shell, "cl.toggle");
+        Check("limpeza: Marcar tudo marca todos", caches.SelectedItems.Count == totalCaches);
+        var cols = (Cols)caches.Tag;
+        cols.SortCommand.Execute("0");
+        await Idle();
+        var firstAsc = ((Row)caches.Items[0]).Title;
+        cols.SortCommand.Execute("0");
+        await Idle();
+        var firstDesc = ((Row)caches.Items[0]).Title;
+        Check("ordenacao por cabecalho alterna asc/desc", firstAsc != firstDesc && cols.TitleSortVis == Visibility.Visible, $"{firstAsc} vs {firstDesc}");
+
+        // 4. Lixeira: Marcar tudo / Desmarcar e resumo
+        await Go(shell, "recycle");
+        var rb = (ListBox)Find(shell, "list");
+        Check("lixeira mostra resumo de total", Texts((DependencyObject)shell.Content).Any(t => t.StartsWith("Na Lixeira:")));
+        await Click(shell, "rb.toggle");
+        Check("lixeira: Marcar tudo seleciona todos", rb.SelectedItems.Count == rb.Items.Count && rb.Items.Count > 0);
+        await Click(shell, "rb.toggle");
+        Check("lixeira: Desmarcar limpa selecao", rb.SelectedItems.Count == 0);
+        shell.Close();
+
+        // 5. Recuperacao: Marcar tudo e cores semanticas de estado
+        var rec = await Open(Fakes.Make(Path.Combine(temp, "redesign-rec"), "normal"), StartMode.Recovery);
+        var recScreen = (RecoveryScreen)rec.Current;
+        recScreen.found = Fakes.Deleted(false);
+        recScreen.Render();
+        await Idle();
+        var recList = (ListBox)Find(rec, "list");
+        var rows = recList.Items.Cast<Row>().ToList();
+        var goodBrush = rows.First(r => ((DeletedFile)r.Tag!).State == Recoverability.Good).InfoForeground;
+        var partBrush = rows.First(r => ((DeletedFile)r.Tag!).State == Recoverability.Partial).InfoForeground;
+        var lostBrush = rows.First(r => ((DeletedFile)r.Tag!).State == Recoverability.Lost).InfoForeground;
+        Check("recuperacao diferencia cores dos 3 estados",
+            !ReferenceEquals(goodBrush, partBrush) && !ReferenceEquals(partBrush, lostBrush) && !ReferenceEquals(goodBrush, lostBrush));
+        await Click(rec, "rc.toggle");
+        Check("recuperacao: Marcar tudo seleciona todos", recList.SelectedItems.Count == recList.Items.Count && recList.Items.Count > 0);
+        await Click(rec, "rc.toggle");
+        Check("recuperacao: Desmarcar limpa selecao", recList.SelectedItems.Count == 0);
+        Measured(rec, "redesign recuperacao");
+        rec.Close();
+
+        static ProgressBar? FindProgressBar(DependencyObject node)
+        {
+            if (node is ProgressBar pb && pb.IsVisible) return pb;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                if (FindProgressBar(VisualTreeHelper.GetChild(node, i)) is { } found) return found;
+            return null;
+        }
     }
 
     /// <summary>O gancho de verdade do app: erro nao tratado vira log limpo e um unico dialogo.</summary>
@@ -502,9 +649,9 @@ static class Program
         await Task.Delay(300);
         Check("aviso sai depois da animacao", shell.Current.Notice is null && !Has("dismiss"));
         await Go(shell, "overview");
-        await Task.Delay(300);
         var host = (UIElement)VisualTreeHelper.GetParent(shell.Current.View);
         while (host is not ContentControl) host = (UIElement)VisualTreeHelper.GetParent(host);
+        await Until(() => host.Opacity == 1, "entrada opaca");
         Check("tela termina a entrada opaca", host.Opacity == 1, host.Opacity.ToString());
         shell.Close();
     }

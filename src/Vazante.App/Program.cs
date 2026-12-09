@@ -93,7 +93,11 @@ internal static class Program
     public static Application CreateApplication()
     {
         var app = Application.Current ?? new Application();
-        app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Vazante;component/Theme.xaml") });
+        var theme = new ResourceDictionary { Source = new Uri("pack://application:,,,/Vazante;component/Theme.xaml") };
+        // Congela brushes e geometrias uma vez: menos memoria e render mais leve em PCs fracos.
+        foreach (var value in theme.Values)
+            if (value is System.Windows.Freezable f && f.CanFreeze && !f.IsFrozen) f.Freeze();
+        app.Resources.MergedDictionaries.Add(theme);
         return app;
     }
 }

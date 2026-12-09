@@ -88,7 +88,7 @@ internal sealed partial class Shell : Window
         body.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         var mark = Brand(32);
         mark.Margin = new(24, 0, 12, 16);
-        var side = new Border { Width = 216, Child = Ui.Fill(mark.Dock(Dock.Top), rail) };
+        var side = new Border { Width = 232, Child = Ui.Fill(mark.Dock(Dock.Top), rail) };
         if (mode != StartMode.Normal) side.Visibility = Visibility.Collapsed;
         body.Children.Add(side);
         Grid.SetColumn(host, 1);

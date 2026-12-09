@@ -1,6 +1,10 @@
+using System.Collections;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -16,6 +20,11 @@ internal sealed class Row
     public string Extra { get; init; } = "";
     public string Value { get; init; } = "";
     public object? Tag { get; init; }
+    public Brush InfoForeground { get; init; } = Ui.Brush("Texto2");
+    public FontWeight InfoWeight { get; init; } = FontWeights.Normal;
+    public long? SortInfo { get; init; }
+    public long? SortExtra { get; init; }
+    public long? SortValue { get; init; }
     /// <summary>Nome de automacao do item.</summary>
     public override string ToString() => string.Join(", ", new[] { Title, Named(0, Detail), Named(1, Info), Named(2, Extra), Named(3, Value) }.Where(s => s.Length > 0));
     /// <summary>Cabecalhos da tabela: o leitor de tela nao ouve numero solto.</summary>
@@ -24,17 +33,62 @@ internal sealed class Row
 }
 
 /// <summary>Colunas de uma tabela: chave do cabecalho e largura (0 = divide a sobra). Sem chave, a coluna nao existe.</summary>
-internal sealed class Cols(string? title = null, (string Key, double Width) detail = default, (string Key, double Width) info = default,
-    (string Key, double Width) extra = default, (string Key, double Width) value = default, bool checks = false)
+internal sealed class Cols : INotifyPropertyChanged
 {
+    readonly string? title;
+    readonly (string Key, double Width) detail, info, extra, value;
+    readonly bool checks;
+    ListBox? list;
+    int sortColumn = -1;
+    bool descending;
+
+    public Cols(string? title = null, (string Key, double Width) detail = default, (string Key, double Width) info = default,
+        (string Key, double Width) extra = default, (string Key, double Width) value = default, bool checks = false)
+    {
+        (this.title, this.detail, this.info, this.extra, this.value, this.checks) = (title, detail, info, extra, value, checks);
+        SortCommand = new SortCmd(Sort);
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public ICommand SortCommand { get; }
+
     static string Head(string? key) => key is null ? "" : Loc.T(key);
     static GridLength Width((string Key, double Width) c) => c.Key is null ? new(0) : c.Width == 0 ? new(1, GridUnitType.Star) : new(c.Width);
+    static Visibility Vis(string? key) => key is null ? Visibility.Collapsed : Visibility.Visible;
+    static string SortName(string? key) => key is null ? "" : Loc.T("sort.by", Head(key));
+    Visibility SortVis(int index) => sortColumn == index ? Visibility.Visible : Visibility.Collapsed;
+    Geometry? SortGeo(int index) => sortColumn == index ? (Geometry)Application.Current.Resources[descending ? "Icon.sortDesc" : "Icon.sortAsc"] : null;
+
+    internal string RawDetailHead => Head(detail.Key);
+    internal string RawInfoHead => Head(info.Key);
+    internal string RawExtraHead => Head(extra.Key);
+    internal string RawValueHead => Head(value.Key);
 
     public string TitleHead => Head(title);
     public string DetailHead => Head(detail.Key);
     public string InfoHead => Head(info.Key);
     public string ExtraHead => Head(extra.Key);
     public string ValueHead => Head(value.Key);
+    public Visibility TitleSortVis => SortVis(0);
+    public Visibility DetailSortVis => SortVis(1);
+    public Visibility InfoSortVis => SortVis(2);
+    public Visibility ExtraSortVis => SortVis(3);
+    public Visibility ValueSortVis => SortVis(4);
+    public Geometry? TitleSortGeo => SortGeo(0);
+    public Geometry? DetailSortGeo => SortGeo(1);
+    public Geometry? InfoSortGeo => SortGeo(2);
+    public Geometry? ExtraSortGeo => SortGeo(3);
+    public Geometry? ValueSortGeo => SortGeo(4);
+    public string TitleSortName => SortName(title);
+    public string DetailSortName => SortName(detail.Key);
+    public string InfoSortName => SortName(info.Key);
+    public string ExtraSortName => SortName(extra.Key);
+    public string ValueSortName => SortName(value.Key);
+    public Visibility TitleVis => Vis(title);
+    public Visibility DetailVis => Vis(detail.Key);
+    public Visibility InfoVis => Vis(info.Key);
+    public Visibility ExtraVis => Vis(extra.Key);
+    public Visibility ValueVis => Vis(value.Key);
     public GridLength DetailWidth => Width(detail);
     public GridLength InfoWidth => Width(info);
     public GridLength ExtraWidth => Width(extra);
@@ -42,7 +96,49 @@ internal sealed class Cols(string? title = null, (string Key, double Width) deta
     public bool Checks => checks;
     public Visibility Header => title is null ? Visibility.Collapsed : Visibility.Visible;
     // Recuo igual ao das linhas (e da caixa de marcar), com a calha da rolagem a direita.
-    public Thickness HeaderMargin => new(checks ? 52 : 12, 0, 32, 4);
+    public Thickness HeaderMargin => new(checks ? 52 : 12, 0, 32, 8);
+
+    internal void Attach(ListBox target) => list = target;
+
+    void Sort(int column)
+    {
+        if (list is null) return;
+        if (sortColumn == column) descending = !descending;
+        else { sortColumn = column; descending = column >= 2; }
+        if (CollectionViewSource.GetDefaultView(list.ItemsSource) is ListCollectionView view)
+            view.CustomSort = new RowComparer(sortColumn, descending);
+        foreach (var prop in new[]
+        {
+            nameof(TitleSortVis), nameof(DetailSortVis), nameof(InfoSortVis), nameof(ExtraSortVis), nameof(ValueSortVis),
+            nameof(TitleSortGeo), nameof(DetailSortGeo), nameof(InfoSortGeo), nameof(ExtraSortGeo), nameof(ValueSortGeo),
+        })
+            PropertyChanged?.Invoke(this, new(prop));
+    }
+
+    sealed class SortCmd(Action<int> run) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter) { if (int.TryParse(parameter?.ToString(), out var c)) run(c); }
+    }
+
+    sealed class RowComparer(int column, bool desc) : IComparer
+    {
+        public int Compare(object? x, object? y)
+        {
+            if (x is not Row a || y is not Row b) return 0;
+            var cmp = column switch
+            {
+                0 => StringComparer.CurrentCultureIgnoreCase.Compare(a.Title, b.Title),
+                1 => StringComparer.CurrentCultureIgnoreCase.Compare(a.Detail, b.Detail),
+                2 => a.SortInfo is { } ai && b.SortInfo is { } bi ? ai.CompareTo(bi) : StringComparer.CurrentCultureIgnoreCase.Compare(a.Info, b.Info),
+                3 => a.SortExtra is { } ae && b.SortExtra is { } be ? ae.CompareTo(be) : StringComparer.CurrentCultureIgnoreCase.Compare(a.Extra, b.Extra),
+                4 => a.SortValue is { } av && b.SortValue is { } bv ? av.CompareTo(bv) : StringComparer.CurrentCultureIgnoreCase.Compare(a.Value, b.Value),
+                _ => 0,
+            };
+            return desc ? -cmp : cmp;
+        }
+    }
 }
 
 internal static class Ui
@@ -99,16 +195,54 @@ internal static class Ui
         AutomationProperties.SetAutomationId(tab, id);
         AutomationProperties.SetName(tab, text);
         // Mesma margem dos botoes, senao a aba fica em outra linha de base na barra.
-        if (style == "Aba") tab.Margin = new(0, 0, 8, 8);
+        if (style is "Aba" or "Modo") tab.Margin = new(0, 0, 8, 8);
+        tab.Checked += (_, _) => select();
+        return tab;
+    }
+
+    /// <summary>Icone vetorial linear herdando a cor do controle pai.</summary>
+    public static Path Icon(string key, double size = 18, double stroke = 1.75)
+    {
+        var path = new Path
+        {
+            Data = (Geometry)Application.Current.Resources[key],
+            StrokeThickness = stroke,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        };
+        path.SetBinding(Shape.StrokeProperty, new Binding("Foreground") { RelativeSource = new(RelativeSourceMode.FindAncestor, typeof(Control), 1) });
+        return path;
+    }
+
+    /// <summary>Item do trilho lateral com icone linear via Tag (Content permanece string pura).</summary>
+    public static RadioButton NavTab(string id, string area, string text, bool selected, Action select)
+    {
+        var tab = new RadioButton
+        {
+            Content = text,
+            Tag = (Geometry)Application.Current.Resources["Icon." + area],
+            GroupName = "nav",
+            IsChecked = selected,
+            Style = Style("Trilho"),
+        };
+        AutomationProperties.SetAutomationId(tab, id);
+        AutomationProperties.SetName(tab, text);
         tab.Checked += (_, _) => select();
         return tab;
     }
 
     public static ListBox List(string name, IReadOnlyList<Row> rows, Cols columns)
     {
-        string[] heads = [columns.DetailHead, columns.InfoHead, columns.ExtraHead, columns.ValueHead];
+        string[] heads = [columns.RawDetailHead, columns.RawInfoHead, columns.RawExtraHead, columns.RawValueHead];
         foreach (var row in rows) row.Heads = heads;
         var list = new ListBox { ItemsSource = rows.ToList(), SelectionMode = columns.Checks ? SelectionMode.Multiple : SelectionMode.Single, Tag = columns };
+        columns.Attach(list);
         if (columns.Checks) list.ItemContainerStyle = Style("Marcavel");
         AutomationProperties.SetAutomationId(list, "list");
         AutomationProperties.SetName(list, name);
@@ -159,11 +293,18 @@ internal static class Ui
             menu.Items.Add(item);
         }
         Button? button = null;
-        button = Button("lang", names[Array.IndexOf(Loc.Languages.ToArray(), Loc.Language)], () => { menu.PlacementTarget = button; menu.IsOpen = true; }, "Janela");
-        AutomationProperties.SetName(button, Loc.T("lang") + ": " + button.Content);
+        var currentName = names[Array.IndexOf(Loc.Languages.ToArray(), Loc.Language)];
+        button = Button("lang", currentName, () => { menu.PlacementTarget = button; menu.IsOpen = true; }, "Janela");
+        var label = new StackPanel { Orientation = Orientation.Horizontal };
+        label.Children.Add(new TextBlock { Text = currentName, VerticalAlignment = VerticalAlignment.Center });
+        var chevron = Icon("Icon.chevron", 12, 1.8);
+        chevron.Margin = new(6, 1, 0, 0);
+        label.Children.Add(chevron);
+        button.Content = label;
+        AutomationProperties.SetName(button, Loc.T("lang") + ": " + currentName);
         button.ContextMenu = menu;
         button.Width = double.NaN;
-        button.Padding = new(12, 0, 12, 0);
+        button.Padding = new(12, 0, 10, 0);
         return button;
     }
 
@@ -178,17 +319,21 @@ internal static class Ui
         return box;
     }
 
-    public static Path Logo(double width, string color = "Ambar", string geometry = "Logo") => new()
+    public static Path Logo(double width, string color = "Ambar", string? geometry = null)
     {
-        Data = (Geometry)Application.Current.Resources[geometry],
-        Stroke = Brush(color),
-        StrokeThickness = width * 0.15,
-        StrokeStartLineCap = PenLineCap.Round,
-        StrokeEndLineCap = PenLineCap.Round,
-        Width = width,
-        Height = width * 0.85,
-        Stretch = Stretch.Uniform,
-    };
+        var small = geometry is null && width <= 24;
+        return new()
+        {
+            Data = (Geometry)Application.Current.Resources[geometry ?? (small ? "LogoPequeno" : "Logo")],
+            Stroke = Brush(color),
+            StrokeThickness = width * (small ? 0.17 : 0.145),
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            Width = width,
+            Height = width * 0.85,
+            Stretch = Stretch.Uniform,
+        };
+    }
 
     /// <summary>Estado vazio: o simbolo, a frase e o que fazer.</summary>
     public static UIElement Empty(string text, params Button[] actions)
@@ -226,9 +371,10 @@ internal static class Ui
         if (!animate) return;
         var move = new TranslateTransform();
         element.RenderTransform = move;
+        element.Opacity = 1;
         var ease = new QuarticEase { EasingMode = EasingMode.EaseOut };
-        move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
-        element.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+        move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease, FillBehavior = FillBehavior.Stop });
+        element.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease, FillBehavior = FillBehavior.Stop });
     }
 
     public static T Dock<T>(this T element, Dock side) where T : UIElement

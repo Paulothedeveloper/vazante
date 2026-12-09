@@ -14,10 +14,12 @@ internal static class BatchRows
         Info = b.State == BatchState.Orphan ? "" : Loc.Number(b.Count),
         Extra = Date(b.Id),
         Value = b.State == BatchState.Orphan ? "" : Loc.Bytes(b.Bytes),
+        SortInfo = b.State == BatchState.Orphan ? -1 : b.Count,
+        SortValue = b.State == BatchState.Orphan ? -1 : b.Bytes,
         Tag = b,
     };
 
-    public static Cols Columns => new("col.folder", detail: ("col.state", 168), info: ("col.files", 88), extra: ("col.date", 152), value: ("col.size", 96));
+    public static Cols Columns => new("col.folder", detail: ("col.state", 168), info: ("col.files", 104), extra: ("col.date", 160), value: ("col.size", 112));
 
     /// <summary>Pasta que contem todos os arquivos do lote: e o que se decide restaurar, nao o primeiro arquivo.</summary>
     internal static string? CommonFolder(IEnumerable<string> files)

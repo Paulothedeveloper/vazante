@@ -29,6 +29,9 @@ internal sealed class ActivityScreen(Shell shell) : Screen(shell)
             Info = Loc.Number(r.Done) + (r.Skipped > 0 ? ", " + Loc.T("ac.skipped", Loc.Number(r.Skipped)) : ""),
             Extra = Loc.Date(r.Utc),
             Value = r.Bytes > 0 ? Loc.Bytes(r.Bytes) : "",
-        }).ToList(), new Cols("col.action", detail: ("col.area", 128), info: ("col.items", 152), extra: ("col.date", 152), value: ("col.size", 96)));
+            SortInfo = r.Done,
+            SortExtra = r.Utc.Ticks,
+            SortValue = r.Bytes,
+        }).ToList(), new Cols("col.action", detail: ("col.area", 128), info: ("col.items", 152), extra: ("col.date", 160), value: ("col.size", 112)));
     }
 }

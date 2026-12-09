@@ -4,16 +4,25 @@
 
 Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR, inglês, espanhol, francês e alemão.
 
+![Visão geral do Vazante](docs/screenshots/visao-geral.png)
+
 ## O que faz
 
-- Visão geral: mapa de blocos da unidade por categoria (análise em segundo plano, pode cancelar) e o que dá para liberar.
-- Armazenamento: pastas e maiores arquivos de uma unidade ou pasta (somente leitura).
+- Visão geral: mapa de blocos da unidade por categoria com barra de capacidade (análise em segundo plano, cancelável) e o que dá para liberar.
+- Armazenamento: pastas com navegação por breadcrumb, maiores arquivos e bloco "Outros" aberto por tipo de arquivo (somente leitura).
 - Limpeza: move caches conhecidos para uma quarentena na mesma unidade; restaurar ou excluir de vez depois.
-- Organizar: move arquivos soltos para subpastas por tipo, com desfazer.
+- Organizar: move arquivos soltos para subpastas por tipo no idioma atual (reaproveitando pastas existentes), com desfazer.
 - Programas: abre o desinstalador oficial de cada um.
 - Lixeira: restaura ou apaga somente os itens listados.
 - Recuperação: procura arquivos apagados em unidades NTFS e copia para outra unidade.
 - Desempenho e Atividade: memória, processos e o que o Vazante já fez.
+- Tabelas ordenáveis pelos cabeçalhos e seleção em lote nas listas marcáveis.
+
+### Telas
+
+| Outros por tipo | Limpeza | Recuperação |
+|---|---|---|
+| ![Outros por tipo](docs/screenshots/outros-por-tipo.png) | ![Limpeza](docs/screenshots/limpeza.png) | ![Recuperação](docs/screenshots/recuperacao.png) |
 
 ## Limites
 

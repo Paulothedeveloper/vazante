@@ -91,7 +91,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     {
         if (result is null) yield break;
         foreach (var id in new[] { "st.tree", "st.largest", "st.other" })
-            yield return Ui.Tab(id, Loc.T(id), "st", view == id, () => Switch(id));
+            yield return Ui.Tab(id, Loc.T(id), "st", view == id, () => Switch(id), "Modo");
         if (!Listing || Error is not null) yield break;
         var again = Ui.Button("refresh", Loc.T("refresh"), () => { _ = Scan(result.Root.Path); });
         again.Margin = new(16, 0, 8, 0);
@@ -155,7 +155,9 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
                 Detail = Path.GetRelativePath(result.Root.Path, Path.GetDirectoryName(f.Path) ?? f.Path),
                 Value = Loc.Bytes(f.Size),
                 Extra = Loc.Date(f.ModifiedUtc),
-            }).ToList(), new Cols("col.name", detail: ("col.folder", 0), extra: ("col.modified", 152), value: ("col.size", 104)));
+                SortExtra = f.ModifiedUtc.Ticks,
+                SortValue = f.Size,
+            }).ToList(), new Cols("col.name", detail: ("col.folder", 0), extra: ("col.modified", 160), value: ("col.size", 116)));
             return Ui.Fill(where.Dock(Dock.Top), list);
         }
 
@@ -164,14 +166,16 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             Title = c.Name,
             Info = Loc.Number(c.Files),
             Value = Loc.Bytes(c.Bytes),
+            SortInfo = c.Files,
+            SortValue = c.Bytes,
             Tag = c,
         }).ToList();
         var loose = node.Bytes - node.Children.Sum(c => c.Bytes);
         var looseFiles = node.Files - node.Children.Sum(c => c.Files);
         if (looseFiles > 0)
-            rows.Add(new Row { Title = Loc.T("st.loose"), Info = Loc.Number(looseFiles), Value = Loc.Bytes(loose) });
+            rows.Add(new Row { Title = Loc.T("st.loose"), Info = Loc.Number(looseFiles), Value = Loc.Bytes(loose), SortInfo = looseFiles, SortValue = loose });
 
-        list = Ui.List(Loc.T("st.tree"), rows, new Cols("col.folder", info: ("col.files", 120), value: ("col.size", 112)));
+        list = Ui.List(Loc.T("st.tree"), rows, new Cols("col.folder", info: ("col.files", 128), value: ("col.size", 120)));
         var current = list;
         current.SelectionChanged += (_, _) => { enter?.Offer(current.SelectedItem is Row { Tag: DirNode }); };
         current.MouseDoubleClick += (_, _) => Enter();
@@ -182,7 +186,39 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             else return;
             e.Handled = true;
         };
-        return Ui.Fill(where.Dock(Dock.Top), current);
+        UIElement header = parents.Count > 0 ? Breadcrumb() : where;
+        return Ui.Fill(header.Dock(Dock.Top), current);
+    }
+
+    UIElement Breadcrumb()
+    {
+        var trail = parents.Reverse().ToList();
+        var bar = new WrapPanel { Margin = new(0, 0, 0, 8) };
+        for (var i = 0; i < trail.Count; i++)
+        {
+            var depth = trail.Count - i;
+            var target = trail[i];
+            var label = string.IsNullOrEmpty(target.Name) ? target.Path : target.Name;
+            var btn = Ui.Button("st.crumb." + i, label, () =>
+            {
+                for (var k = 0; k < depth; k++) node = parents.Pop();
+                Render();
+                Shell.Focus("list");
+            }, "Crumb");
+            var text = Ui.Line(label, Ui.Small, null, FontWeights.SemiBold);
+            text.MaxWidth = 180;
+            btn.Content = text;
+            bar.Children.Add(btn);
+            var sep = Ui.Icon("Icon.crumb", 12, 1.8);
+            sep.Stroke = Ui.Brush("Salvia");
+            sep.Margin = new(2, 0, 2, 0);
+            bar.Children.Add(sep);
+        }
+        var here = Ui.Line($"{node!.Name} ({Loc.Bytes(node.Bytes)}, {Loc.T("files", Loc.Number(node.Files))})", Ui.Small, "Texto", FontWeights.SemiBold);
+        here.VerticalAlignment = VerticalAlignment.Center;
+        here.Margin = new(4, 0, 0, 0);
+        bar.Children.Add(here);
+        return bar;
     }
 
     UIElement Types(TextBlock where)
@@ -198,6 +234,8 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             Detail = Path.GetFileName(t.Largest),
             Info = Loc.Number(t.Files),
             Value = Loc.Bytes(t.Bytes),
+            SortInfo = t.Files,
+            SortValue = t.Bytes,
             Tag = t,
         }).ToList(), new Cols("col.type", detail: ("col.largest", 0), info: ("col.files", 120), value: ("col.size", 112)));
         // Explorer fica desligado no modo de teste, como na Limpeza.

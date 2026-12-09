@@ -63,8 +63,8 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
 
     protected override IEnumerable<UIElement> Tabs() =>
     [
-        Ui.Tab("or.plan", Loc.T("or.plan"), "or", !history, () => Switch(false)),
-        Ui.Tab("or.history", Loc.T("or.history", Loc.Number(batches.Count)), "or", history, () => Switch(true)),
+        Ui.Tab("or.plan", Loc.T("or.plan"), "or", !history, () => Switch(false), "Modo"),
+        Ui.Tab("or.history", Loc.T("or.history", Loc.Number(batches.Count)), "or", history, () => Switch(true), "Modo"),
     ];
 
     Button Picker(string? style = null) => Ui.Button("or.choose", Loc.T("or.choose"), () => { _ = Pick(); }, style);
@@ -114,7 +114,8 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
             Title = Path.GetFileName(m.From),
             Detail = into[(m.Category, Loc.Language)],
             Value = Loc.Bytes(m.Size),
-        }).ToList(), new Cols("col.name", detail: ("col.folder", 192), value: ("col.size", 112)));
+            SortValue = m.Size,
+        }).ToList(), new Cols("col.name", detail: ("col.folder", 192), value: ("col.size", 120)));
         return Ui.Fill(where.Dock(Dock.Top), list);
     }
 

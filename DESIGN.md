@@ -37,18 +37,22 @@ Escala: 16 (mínimo, também o texto secundário), 17 (corpo e menu), 19, 26 (va
 Algarismos proporcionais: o modo tabular desta fonte abre espaço em volta da vírgula; colunas de número alinham à direita.
 
 ## Forma
-Raio em dois passos: 8 (blocos, botões, linhas, painel, diálogo) e 4 (marcas pequenas); pílula só em abas e unidades.
-Grade de 4; 16 a 24 entre grupos. Sem divisórias: separação por cor e respiro. Alvos de 40. Foco: contorno creme de 2.
+Raio em dois passos: 8 (blocos, botões, abas de modo, linhas, painel, diálogo) e 4 (marcas pequenas); pílula só nas unidades.
+Grade de 4; 16 a 24 entre grupos. Sem divisórias: separação por cor e respiro. Alvos de 40 (mínimo 32 em cabeçalhos ordenáveis e breadcrumb). Foco: contorno creme de 2. Diálogos modais usam borda sutil (`Borda`, 1,5).
 
 ## Componentes
-- Menu lateral com item ativo em bloco claro, em quatro grupos separados só por espaço: ver, liberar, recuperar, acompanhar.
-- Idioma: um controle só na barra de título (e na janela de instalação), com a lista no próprio idioma de cada um.
+- Menu lateral (`232`) com ícones vetoriais lineares (grade 20x20, estilo Fluent System Icons MIT embutido em `Theme.xaml`) + rótulo, item ativo em bloco claro, em quatro grupos separados só por espaço: ver, liberar, recuperar, acompanhar.
+- Marca: `Logo` com três linhas de maré proporcionais (32–64 px) e `LogoPequeno` de duas linhas ativado automaticamente em 16–24 px (barra elevada e frames pequenos de `vazante.ico`).
+- Idioma: um controle só na barra de título (e na janela de instalação) com chevron vetorial, lista no próprio idioma de cada um.
 - Mapa de blocos (`Treemap`): corte ao meio por bytes, área visível proporcional. O que não cabe com o próprio texto
   vira o bloco "Menores" com a soma (dica lista os itens). Menos de um pixel não é desenhado. Livre é contorno tracejado.
-- Seletor de unidade: a mesma pílula na Visão geral e no Armazenamento.
-- Ordem da tela: unidade, abas, ações. Ação sobre seleção só aparece com algo marcado. "Esvaziar" é botão comum.
-- Listas são tabelas com cabeçalho de coluna, linhas de 40, zebra, calha de rolagem reservada. Sem barra por linha.
-- Painel "Dá para liberar": nome e valor por linha, uma linha de total, o aviso da quarentena e "Revisar limpeza".
+- Seletor de unidade: pílula na Visão geral e no Armazenamento; abas de modo (*Pastas*, *Maiores arquivos*, *Outros por tipo*, *Caches*, *Quarentena*, *Plano*, *Histórico*) usam bloco arredondado (`Modo`) com contorno âmbar no ativo para não competir com as unidades.
+- Visão geral inclui faixa concisa de capacidade da unidade selecionada (usado/total/livre + barra sólida de proporção) sem depender de dica.
+- Armazenamento exibe breadcrumb clicável ao descer em subpastas.
+- Ordem da tela: unidade, abas, ações. Ação sobre seleção só aparece com algo marcado. "Esvaziar" é botão comum. Telas marcáveis (Limpeza, Lixeira, Recuperação) oferecem "Marcar tudo / Desmarcar".
+- Listas são tabelas com cabeçalhos clicáveis para ordenação (indicador vetorial), linhas de 40, zebra, calha de rolagem reservada. Sem barra por linha.
+- Recuperação diferencia os estados com tokens da própria paleta (todos >= 4,5:1): `Folha` (recuperável), `Areia` (parcial) e `Texto2` (irrecuperável).
+- Painel "Dá para liberar": nome e valor por linha, uma linha de total, o aviso da quarentena e "Revisar limpeza". Quarentena e Lixeira exibem linha de resumo do total acima da lista.
 - Dica só aparece quando o texto foi cortado.
 - Estados: esqueleto na primeira carga, conteúdo anterior enquanto relê, erro com "Tentar de novo", vazio com marca,
   frase e a ação que sai dele. Botão desligado em diálogo é só contorno.

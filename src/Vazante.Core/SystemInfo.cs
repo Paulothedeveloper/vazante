@@ -98,7 +98,7 @@ public static class SystemInfo
                 categories[(int)category] += size;
                 if (category == Category.Other)
                 {
-                    var extension = System.IO.Path.GetExtension(f.Name).ToLowerInvariant();
+                    var extension = System.IO.Path.GetExtension(f.Name);
                     var bigger = !others.TryGetValue(extension, out var t) || size > t.Size;
                     others[extension] = (t.Bytes + size, t.Files + 1, bigger ? size : t.Size, bigger ? f.FullName : t.Largest);
                 }
@@ -125,7 +125,7 @@ public static class SystemInfo
 
     static List<TypeTotal> Rank(Dictionary<string, (long Bytes, long Files, long Size, string Largest)> types)
     {
-        var sorted = types.OrderByDescending(t => t.Value.Bytes).ThenBy(t => t.Key, StringComparer.Ordinal).ToList();
+        var sorted = types.Select(t => (Key: t.Key.ToLowerInvariant(), t.Value)).OrderByDescending(t => t.Value.Bytes).ThenBy(t => t.Key, StringComparer.Ordinal).ToList();
         // Sem extensao sempre tem linha propria, mesmo fora do teto.
         var shown = sorted.Where(t => t.Key.Length > 0).Take(OtherTypes).Select(t => t.Key).Append("").ToHashSet();
         var rows = sorted.Where(t => shown.Contains(t.Key)).Select(t => new TypeTotal(t.Key, t.Value.Bytes, t.Value.Files, t.Value.Largest)).ToList();

@@ -10,7 +10,7 @@ namespace Vazante.App;
 internal sealed record Notice(Func<string> Text, Func<IReadOnlyList<Row>>? Details = null, bool Failed = false);
 
 /// <summary>Base das telas: titulo, barra de acoes, aviso e os estados carregando / erro / vazio / conteudo.</summary>
-internal abstract partial class Screen(Shell shell)
+internal abstract partial class Screen(Shell shell) : IDisposable
 {
     protected readonly Shell Shell = shell;
     protected Data Data => Shell.Data;
@@ -55,8 +55,16 @@ internal abstract partial class Screen(Shell shell)
     protected void Abandon()
     {
         current?.Cancel();
+        current?.Dispose();
         current = null;
         Loading = false;
+    }
+
+    public virtual void Dispose()
+    {
+        current?.Cancel();
+        current?.Dispose();
+        current = null;
     }
 
     /// <summary>Conteudo novo (outra pasta): a proxima leitura nao pode mostrar o antigo.</summary>
@@ -208,15 +216,26 @@ internal abstract partial class Screen(Shell shell)
     void Leave(UIElement banner)
     {
         var leaving = Notice;
+        var finished = false;
+        System.Windows.Threading.DispatcherTimer? guard = null;
         void Gone()
         {
+            if (finished) return;
+            finished = true;
+            guard?.Stop();
             if (!ReferenceEquals(Notice, leaving)) return;
             Notice = null;
             Render();
         }
         if (!Shell.Animate) { Gone(); return; }
+        banner.IsHitTestVisible = false;
+        banner.BeginAnimation(UIElement.OpacityProperty, null);
         var fade = new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(120));
         fade.Completed += (_, _) => Gone();
+        if (banner is FrameworkElement fe) fe.Unloaded += (_, _) => Gone();
+        guard = new() { Interval = TimeSpan.FromMilliseconds(150) };
+        guard.Tick += (_, _) => Gone();
+        guard.Start();
         banner.BeginAnimation(UIElement.OpacityProperty, fade);
     }
 }
