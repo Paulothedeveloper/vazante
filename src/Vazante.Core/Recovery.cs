@@ -21,12 +21,25 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
 
     OpLock? opLock;
     Stream? source;
-    NtfsParser? parser;
+    IVolumeParser? parser;
 
     /// <summary>Sessao sobre um volume real (instancia elevada). Somente leitura.</summary>
     public static RecoverySession ForVolume(Env env, char letter, IReadOnlyList<string> zones) =>
         new(env, () => new AlignedStream(Native.OpenVolumeReadOnly(letter)),
             env.Identify($@"{letter}:\")?.Volume ?? throw new IOException("unidade nao encontrada"), zones);
+
+    static IVolumeParser OpenParser(Stream stream)
+    {
+        var boot = new byte[512];
+        stream.Position = 0;
+        if (stream.ReadAtLeast(boot, 512, throwOnEndOfStream: false) < 512)
+            throw new InvalidDataException("setor de boot ilegivel");
+        stream.Position = 0;
+        if (NtfsParser.IsNtfsBoot(boot)) return new NtfsParser(stream);
+        if (ExFatParser.IsExFatBoot(boot)) return new ExFatParser(stream);
+        if (Fat32Parser.IsFat32Boot(boot)) return new Fat32Parser(stream);
+        throw new InvalidDataException("sistema de arquivos nao suportado (use NTFS, exFAT ou FAT32)");
+    }
 
     public Task<IReadOnlyList<DeletedFile>> ScanAsync(IProgress<long>? progress = null, CancellationToken ct = default) => Task.Run(() =>
     {
@@ -34,11 +47,74 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         source?.Dispose();
         parser = null;
         source = openSource();
-        var next = new NtfsParser(source);
+        var next = OpenParser(source);
         var found = next.ScanDeleted(progress, ct);
         parser = next;
         return found;
     }, ct);
+
+    /// <summary>Varredura profunda por assinatura (File Carving) sobre clusters livres do volume ja aberto.</summary>
+    public Task<IReadOnlyList<DeletedFile>> CarveAsync(IProgress<long>? progress = null, CancellationToken ct = default, long? maxClusters = null) => Task.Run(() =>
+    {
+        opLock ??= OpLock.Acquire(env.LockName);
+        if (parser is null)
+        {
+            source?.Dispose();
+            source = openSource();
+            parser = OpenParser(source);
+            // Garante $Bitmap / Allocation Bitmap carregado antes de esculpir clusters livres.
+            _ = parser.ScanDeleted(null, ct);
+        }
+        var current = parser;
+        return FileCarver.CarveFreeClusters(current.ClusterSize, current.TotalClusters, current.IsAllocated, current.ReadCluster,
+            startCluster: 2, maxClusters: maxClusters, progress: progress, ct: ct);
+    }, ct);
+
+    /// <summary>Varre Copias de Sombra (VSS) do Windows comparando contra o volume ativo.</summary>
+    public Task<IReadOnlyList<DeletedFile>> ScanShadowCopiesAsync(string liveRoot, IReadOnlyList<ShadowSnapshot>? snapshots = null,
+        IReadOnlyList<string>? relativeFolders = null, IProgress<long>? progress = null, CancellationToken ct = default) => Task.Run(() =>
+    {
+        opLock ??= OpLock.Acquire(env.LockName);
+        var snaps = snapshots ?? ShadowCopies.EnumerateWindows();
+        return ShadowCopies.ScanDeletedFromSnapshots(liveRoot, snaps, relativeFolders, progress, ct);
+    }, ct);
+
+    /// <summary>Leitura somente memoria dos primeiros bytes do arquivo para previa segura (nunca grava em disco).</summary>
+    public byte[]? ReadPreview(DeletedFile file, int maxBytes = 2 << 20)
+    {
+        if (file.State == Recoverability.Lost || file.Size <= 0 || file.TrimZeroed) return null;
+        var cap = (int)Math.Min(file.Size, maxBytes);
+        if (file.DirectPath is { } direct)
+        {
+            try
+            {
+                using var fs = new FileStream(direct, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var buf = new byte[cap];
+                var got = fs.ReadAtLeast(buf, cap, throwOnEndOfStream: false);
+                return got > 0 ? buf[..got] : null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+        if (file.Resident is not null)
+            return file.Resident.Length <= cap ? file.Resident : file.Resident[..cap];
+        if (parser is null || file.Runs.Count == 0) return null;
+
+        var clusterSize = parser.ClusterSize;
+        var cluster = new byte[clusterSize];
+        using var ms = new MemoryStream(cap);
+        long written = 0;
+        foreach (var run in file.Runs)
+            for (long i = 0; i < run.Clusters && written < cap; i++)
+            {
+                var take = (int)Math.Min(clusterSize, cap - written);
+                Array.Clear(cluster);
+                if (run.Lcn >= 0 && written < file.Initialized && parser.IsAllocated(run.Lcn + i) == false)
+                    parser.ReadCluster(run.Lcn + i, cluster);
+                ms.Write(cluster, 0, take);
+                written += take;
+            }
+        return ms.ToArray();
+    }
 
     /// <summary>Motivo para recusar o destino, ou null.</summary>
     public string? Refuse(string destination)
@@ -53,7 +129,8 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
 
     public Task<RecoverResult> RecoverAsync(IReadOnlyList<DeletedFile> files, string destination, IProgress<int>? progress = null, CancellationToken ct = default) => Task.Run(() =>
     {
-        if (parser is null) throw new InvalidOperationException("faca a varredura antes");
+        if (parser is null && files.Any(f => f.DirectPath is null && f.Resident is null))
+            throw new InvalidOperationException("faca a varredura antes");
         var results = new List<RecoveredFile>();
         if (!Directory.Exists(destination)) return new RecoverResult(null, results, Error: "nao encontrado");
         string? folder = null, error = null;
@@ -146,7 +223,18 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         using var output = Native.CreateNewVerified(path);
         try
         {
-            if (file.Resident is not null) output.Write(file.Resident);
+            if (file.DirectPath is { } direct)
+            {
+                using var input = new FileStream(direct, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var buf = new byte[65536];
+                int n;
+                while ((n = input.Read(buf, 0, buf.Length)) > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    output.Write(buf, 0, n);
+                }
+            }
+            else if (file.Resident is not null) output.Write(file.Resident);
             else
             {
                 var size = parser!.ClusterSize;

@@ -27,6 +27,11 @@ internal sealed class Data
         (p, ct) => DeepUninstall.ScanAsync(p, KnownLocations.DeepScanRoots(), ct);
     public Func<InstalledProgram, IReadOnlyList<LeftoverItem>, IProgress<int>?, CancellationToken, Task<DeepCleanResult>> CleanLeftovers { get; set; } =
         (_, _, _, _) => Task.FromResult(new DeepCleanResult(0, 0, 0, []));
+    public Func<IReadOnlyList<RegBackupRecord>> RegBackups { get; set; } = () => [];
+    public Func<string, CancellationToken, Task<RegRestoreResult>> RestoreRegBackup { get; set; } =
+        (_, _) => Task.FromResult(new RegRestoreResult(0, 0, []));
+    public Action<string> DeleteRegBackup { get; set; } = _ => { };
+    public Func<IReadOnlyList<ShadowSnapshot>> ShadowSnapshots { get; set; } = ShadowCopies.EnumerateWindows;
     public required Func<CancellationToken, Task<IReadOnlyList<CachePreview>>> Caches { get; set; }
     public required Func<IReadOnlyList<Batch>> Batches { get; set; }
     public required Func<CancellationToken, Task<IReadOnlyList<RecycleItem>>> Recycled { get; set; }
@@ -54,6 +59,9 @@ internal sealed class Data
         };
         data.Activity = () => env.Activity.Read();
         data.CleanLeftovers = (p, items, progress, ct) => DeepUninstall.CleanAsync(env, p, items, progress, ct);
+        data.RegBackups = () => RegBackup.List(env);
+        data.RestoreRegBackup = (id, ct) => RegBackup.RestoreAsync(env, id, ct);
+        data.DeleteRegBackup = id => RegBackup.Delete(env, id);
         data.OpenRecovery = letter => RecoverySession.ForVolume(env, letter, KnownLocations.OrganizeRules().Zones);
         return data;
     }
@@ -90,6 +98,10 @@ internal sealed class Data
         var progDirs = new DeepScanRoots([Path.Combine(root, "programas"), Path.Combine(root, "appdata")], [Path.Combine(root, "atalhos")], IncludeRegistry: false);
         data.ScanLeftovers = (p, ct) => DeepUninstall.ScanAsync(p, progDirs, ct);
         data.CleanLeftovers = (p, items, progress, ct) => DeepUninstall.CleanAsync(env, p, items, progress, ct);
+        data.RegBackups = () => RegBackup.List(env);
+        data.RestoreRegBackup = (id, ct) => RegBackup.RestoreAsync(env, id, ct);
+        data.DeleteRegBackup = id => RegBackup.Delete(env, id);
+        data.ShadowSnapshots = () => [];
         // A "unidade" do modo de teste e a propria pasta: a Visao geral nao varre disco real.
         data.Disks = () =>
         {

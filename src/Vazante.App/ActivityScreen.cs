@@ -58,10 +58,12 @@ internal sealed class ActivityScreen(Shell shell) : Screen(shell)
         if (data is null || data.Count == 0) return Ui.Empty(Loc.T("ac.empty"), Ui.Button("ov.review", Loc.T("ov.review"), () => Shell.Go("cleanup"), "Primario"), Ui.Button("refresh", Loc.T("refresh"), () => { _ = Refresh(); }));
         const string uninstaller = "desinstalador: ";
         const string deep = "limpeza profunda: ";
+        const string regRestore = "restaurar registro: ";
         list = Ui.List(Loc.T("nav.activity"), data.Select(r => new Row
         {
             Title = r.Action.StartsWith(uninstaller, StringComparison.Ordinal) ? Loc.T("act.desinstalador", r.Action[uninstaller.Length..])
                 : r.Action.StartsWith(deep, StringComparison.Ordinal) ? Loc.T("act.deep", r.Action[deep.Length..])
+                : r.Action.StartsWith(regRestore, StringComparison.Ordinal) ? Loc.T("act.regrestore", r.Action[regRestore.Length..])
                 : Loc.T("act." + r.Action),
             Detail = Loc.T("area." + r.Area),
             // Zero nao e informacao: sem "0 pulados" nem "0 B".

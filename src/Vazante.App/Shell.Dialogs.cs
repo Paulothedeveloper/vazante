@@ -138,6 +138,9 @@ internal sealed partial class Shell
     public Task Info(Func<string> title, Func<string> text) => Open(() =>
         Frame(title(), Scroll(Ui.Wrap(text())), Ui.Button("keep", Loc.T("ok"), () => Answer(true), "Primario")), "keep");
 
+    public Task Info(Func<string> title, Func<UIElement> content) => Open(() =>
+        Frame(title(), Scroll(content()), Ui.Button("keep", Loc.T("ok"), () => Answer(true), "Primario")), "keep");
+
     /// <summary>Seletor de pasta proprio; nao sai das raizes dadas.</summary>
     public async Task<string?> PickFolder()
     {

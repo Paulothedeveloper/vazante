@@ -13,9 +13,9 @@ Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR,
 - Armazenamento: pastas com navegação por breadcrumb, maiores arquivos e bloco "Outros" aberto por tipo de arquivo (somente leitura).
 - Limpeza: move caches conhecidos para uma quarentena na mesma unidade; restaurar ou excluir de vez depois.
 - Organizar: move arquivos soltos para subpastas por tipo no idioma atual (reaproveitando pastas existentes), com desfazer.
-- Programas: exibe o ícone de cada aplicativo, filtra por desinstalador/tamanho/fabricante, abre o desinstalador oficial e varre sobras pós-desinstalação (pastas, atalhos e registro em allowlist) enviando arquivos para a quarentena reversível.
+- Programas: exibe o ícone de cada aplicativo, filtra por desinstalador/tamanho/fabricante, abre o desinstalador oficial e varre sobras pós-desinstalação (pastas, atalhos e registro em allowlist), enviando arquivos para a quarentena reversível com backup automático `.reg` para restauração completa.
 - Lixeira: restaura ou apaga somente os itens listados.
-- Recuperação: procura arquivos apagados em unidades NTFS com filtros por estado (`recuperável`, `parcial`, `irrecuperável`) e copia para outra unidade.
+- Recuperação: procura arquivos apagados em unidades **NTFS** (com `$ATTRIBUTE_LIST` e detecção de clusters zerados por TRIM), **exFAT** e **FAT32**, realiza **varredura profunda por assinatura** (*File Carving*) e lê **Cópias de Sombra do Windows (VSS)**, com filtros por estado e categoria, data de modificação e prévia segura em memória antes de copiar para outra unidade.
 - Desempenho e Atividade: memória, processos (com busca por nome/PID) e histórico filtrável por área do que o Vazante já fez.
 - Tabelas ordenáveis pelos cabeçalhos, filtros instantâneos nas abas e listas, e seleção em lote nas listas marcáveis.
 
@@ -28,7 +28,7 @@ Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR,
 ## Limites
 
 - A quarentena fica na mesma unidade: o espaço só é liberado ao excluir o lote.
-- Recuperação exige administrador, só lê NTFS e grava somente em outra unidade. Arquivos comprimidos ou com espaço já reaproveitado não voltam; em SSD o TRIM costuma impedir a recuperação.
+- Recuperação exige administrador, lê NTFS, exFAT, FAT32 e Cópias de Sombra (VSS) somente em modo leitura e grava somente em outra unidade. Arquivos comprimidos ou com espaço já reaproveitado não voltam; em SSD o TRIM costuma zerar clusters no volume ativo (quando houver Cópia de Sombra ativa, o arquivo ainda pode voltar por ela).
 - A janela elevada só faz Recuperação.
 - Cada operação pode ser cancelada entre itens; o que já foi feito permanece feito.
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.0 (2026-12-09)
+
+- **Recuperação NTFS avançada (`$ATTRIBUTE_LIST` + detecção TRIM + data + prévia):** o motor NTFS agora costura extensões de `$ATTRIBUTE_LIST` (`0x20`) tanto da `$MFT` quanto de arquivos grandes fragmentados, sinaliza arquivos cujo primeiro cluster foi zerado por TRIM (`zerado (TRIM)` em destaque), exibe a coluna **Alterado** (`ModifiedUtc`), filtra por categoria (`Imagens`, `Vídeos`, `Documentos`, `Programas`, `Compactados`, `Áudio`, `Outros`) e oferece **Prévia** segura em memória para imagens e textos pequenos antes de gravar no disco.
+- **Varredura profunda por assinatura (*File Carving*):** busca somente leitura em clusters livres para recuperar `JPG`, `PNG`, `GIF`, `WEBP`, `BMP`, `PDF`, `ZIP`/`DOCX`/`XLSX`/`PPTX`, `7Z`, `SQLite`, `MSI`, `MP4`, `WAV`, `MP3` e executáveis `EXE` (com validação de cabeçalho PE) mesmo quando o registro na tabela de arquivos já foi sobrescrito.
+- **Cópias de Sombra do Windows (VSS) + Pen Drives / Cartões (`exFAT` e `FAT32`):** leitura somente leitura de snapshots `HarddiskVolumeShadowCopy` (capaz de recuperar arquivos apagados mesmo em SSD com TRIM) e suporte nativo somente leitura para unidades removíveis `exFAT` e `FAT32` com reconstrução de LFN.
+- **Desinstalação profunda 100% reversível (backup automático `.reg` na Quarentena):** antes de remover chaves ou valores do Registro na limpeza profunda, o Vazante grava backup automático (`.reg` 5.00 + manifesto JSON sob allowlist) vinculado ao lote da Quarentena; restaurar o lote devolve arquivos e registro, e backups avulsos de registro aparecem na aba **Quarentena** para restauração ou exclusão.
+
 ## 3.1.0 (2026-12-09)
 
 - **Desinstalação profunda de sobras (estilo Geek Uninstaller, com segurança Vazante):** após o desinstalador oficial terminar (ou sob demanda via botão **Limpar sobras...**, inclusive para apps sem desinstalador), varre `InstallLocation`, `AppData\Local`/`Roaming`, `ProgramData`, `Program Files`, atalhos `.lnk` do Menu Iniciar/Área de Trabalho, chaves órfãs `Uninstall`/`HKCU\Software`/`HKLM\SOFTWARE` (64 e 32 bits) e entradas `Run` ligadas ao app. Exibe modal revisável e marcável (foco em `Manter`), envia arquivos/pastas/atalhos para a **Quarentena reversível** e remove apenas chaves de registro dentro de allowlist estrita (bloqueando pastas de sistema, nomes genéricos, junctions/reparse points e chaves críticas do Windows/Microsoft/Vazante).

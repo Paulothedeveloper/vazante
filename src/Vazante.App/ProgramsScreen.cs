@@ -210,7 +210,9 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
         await Operate(chosen.Count, (p, ct) => Data.CleanLeftovers(program, chosen, p, ct), r =>
         {
             if (r.Skipped == 0 && r.Failed.Count == 0)
-                return new(() => Loc.T("pg.deep.done", program.Name, Loc.Number(r.Removed), Loc.Bytes(r.Bytes)));
+                return r.RegBackupId is not null
+                    ? new(() => Loc.T("pg.deep.done.reg", Loc.Number(r.Removed), Loc.Bytes(r.Bytes)))
+                    : new(() => Loc.T("pg.deep.done", program.Name, Loc.Number(r.Removed), Loc.Bytes(r.Bytes)));
             return new(() => Loc.T("pg.deep.partial", program.Name, Loc.Number(r.Removed), Loc.Bytes(r.Bytes), Loc.Number(r.Skipped)),
                 () => r.Failed.Select(f => new Row { Title = f.Path, Extra = Loc.Reason(f.Reason) }).ToList(), Failed: r.Removed == 0);
         });

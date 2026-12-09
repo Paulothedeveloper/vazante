@@ -9,6 +9,7 @@ CleanupTests.Register(Test);
 OrganizeTests.Register(Test);
 OtherTests.Register(Test);
 RecoveryTests.Register(Test);
+RecoveryV32Tests.Register(Test);
 SecurityAndStressTests.Register(Test);
 
 var failed = 0;
