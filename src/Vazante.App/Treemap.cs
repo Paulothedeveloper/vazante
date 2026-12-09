@@ -4,17 +4,18 @@ using System.Windows.Controls;
 
 namespace Vazante.App;
 
-/// <param name="Color">Chave do tema para o fundo; null desenha o contorno tracejado (livre, nunca agrupado).</param>
+/// <param name="Color">Chave do tema para o fundo; null desenha a hachura arquitetonica (livre, nunca agrupado).</param>
 internal sealed record Tile(string Id, string Name, long Bytes, string? Color, string Ink, Action? Click = null);
 
 /// <summary>
-/// Mapa de blocos. A area visivel e proporcional aos bytes, sempre. Os miudos que nao cabem com o proprio
+/// Mapa de blocos cartografico. A area visivel e proporcional aos bytes, sempre. Os miudos que nao cabem com o proprio
 /// texto viram um bloco "Itens menores" com a soma; se nem assim couber, o bloco fica sem texto (so a dica).
 /// </summary>
 internal sealed class Treemap : Panel
 {
-    const double Gap = 4;
+    const double Gap = 3;
     readonly List<Tile> tiles;
+    readonly double totalBytes;
     readonly Dictionary<string, Button> blocks = [];
     Rect[] area = [];
 
@@ -22,32 +23,52 @@ internal sealed class Treemap : Panel
     {
         AutomationProperties.SetName(this, name);
         tiles = source.Where(t => t.Bytes > 0).OrderByDescending(t => t.Bytes).ToList();
+        totalBytes = Math.Max(tiles.Sum(t => (double)t.Bytes), 1);
     }
 
-    // Tres blocos prontos (texto normal, menor, nenhum): mexer na fonte ou na visibilidade durante a medida reabre o layout sem fim.
+    // Tres blocos prontos (texto normal + %, menor sem %, nenhum): mexer na fonte ou visibilidade durante a medida reabre o layout sem fim.
     Button Block(Tile tile, string? members, int level)
     {
         var key = tile.Id + tile.Bytes + "/" + level;
         if (blocks.TryGetValue(key, out var made)) return made;
         var size = Loc.Bytes(tile.Bytes);
+        var pct = (int)Math.Round(tile.Bytes * 100.0 / totalBytes);
+        var pctText = pct >= 1 ? $"{pct}%" : "<1%";
+
         var label = Ui.Line(tile.Name, level > 0 ? Ui.Small : Ui.Body, null, FontWeights.Bold);
-        var value = Ui.Line(size, level > 0 ? Ui.Small : Ui.Block, null, FontWeights.ExtraBold);
+        var value = Ui.MonoLine(size, level > 0 ? Ui.Small : Ui.Block, null, FontWeights.Bold);
         value.VerticalAlignment = VerticalAlignment.Bottom;
         label.VerticalAlignment = VerticalAlignment.Top;
-        var content = new Grid { MaxWidth = 136, HorizontalAlignment = HorizontalAlignment.Left };
+
+        UIElement header;
+        if (level == 0)
+        {
+            var share = Ui.MonoLine(pctText, Ui.Small, null, FontWeights.Bold);
+            share.VerticalAlignment = VerticalAlignment.Top;
+            share.Margin = new(10, 1, 0, 0);
+            header = Ui.Fill(share.Dock(Dock.Right), label);
+        }
+        else header = label;
+
+        var content = new Grid
+        {
+            HorizontalAlignment = level == 0 ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+        if (level > 0) content.MaxWidth = 136;
         content.RowDefinitions.Add(new() { Height = GridLength.Auto });
         content.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
-        content.Children.Add(label);
+        content.Children.Add(header);
         Grid.SetRow(value, 1);
         content.Children.Add(value);
 
-        var tip = tile.Name + ": " + size + (members is null ? "" : "\n" + members);
+        var tip = $"{tile.Name}: {size} ({pctText})" + (members is null ? "" : "\n" + members);
         var button = new Button
         {
             Style = Ui.Style(tile.Color is null ? "BlocoLivre" : "Bloco"),
             Foreground = Ui.Brush(tile.Ink),
             // Sem texto, sem recheio: o bloco desenha exatamente o retangulo que os bytes dao.
-            Padding = new(level < 2 ? 8 : 0),
+            Padding = level == 0 ? new(10, 8, 10, 8) : level == 1 ? new(6, 4, 6, 4) : new(0),
             Content = level < 2 ? content : null,
             ToolTip = tip,
             Tag = tile.Bytes,
@@ -67,7 +88,7 @@ internal sealed class Treemap : Panel
         var small = tiles.Where(t => t.Color is not null).TakeLast(count).ToList();
         var list = tiles.Where(t => !small.Contains(t)).Select(t => (t, (string?)null)).ToList();
         if (small.Count > 0)
-            list.Add((new Tile("map.small", Loc.T("map.small"), small.Sum(t => t.Bytes), "Realce", "Texto", (small.FirstOrDefault(t => t.Id != "map.other") ?? small[0]).Click),
+            list.Add((new Tile("map.small", Loc.T("map.small"), small.Sum(t => t.Bytes), "CatSmall", "Texto", (small.FirstOrDefault(t => t.Id != "map.other") ?? small[0]).Click),
                 string.Join("\n", small.Select(t => t.Name + ": " + Loc.Bytes(t.Bytes)))));
         return [.. list.OrderByDescending(x => x.Item1.Bytes)];
     }

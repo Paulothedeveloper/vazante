@@ -161,6 +161,7 @@ internal static class Ui
 
     public static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
     public static Style Style(string key) => (Style)Application.Current.Resources[key];
+    public static FontFamily Mono => (FontFamily)Application.Current.Resources["FonteMono"];
 
     /// <summary>Uma linha; se nao couber, reticencias e o texto inteiro na dica.</summary>
     public static TextBlock Line(string text, double size = Body, string? color = "Texto", FontWeight? weight = null)
@@ -168,6 +169,14 @@ internal static class Ui
         var line = new TextBlock { Text = text, ToolTip = text, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = size };
         if (color is not null) line.Foreground = Brush(color); // null: herda (blocos coloridos)
         if (weight is { } w) line.FontWeight = w;
+        return line;
+    }
+
+    /// <summary>Uma linha em fonte monoespacada (bytes, contagens, percentuais, caminhos).</summary>
+    public static TextBlock MonoLine(string text, double size = Small, string? color = "Texto", FontWeight? weight = null)
+    {
+        var line = Line(text, size, color, weight);
+        line.FontFamily = Mono;
         return line;
     }
 
@@ -342,10 +351,7 @@ internal static class Ui
         return new()
         {
             Data = (Geometry)Application.Current.Resources[geometry ?? (small ? "LogoPequeno" : "Logo")],
-            Stroke = Brush(color),
-            StrokeThickness = width * (small ? 0.17 : 0.145),
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
+            Fill = Brush(color),
             Width = width,
             Height = width * 0.85,
             Stretch = Stretch.Uniform,
@@ -356,7 +362,7 @@ internal static class Ui
     public static UIElement Empty(string text, params Button[] actions)
     {
         var panel = new StackPanel { Margin = new(0, 32, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 480 };
-        var mark = Logo(64, "Musgo");
+        var mark = Logo(64, "Borda");
         mark.Margin = new(0, 0, 0, 16);
         panel.Children.Add(mark);
         var message = Wrap(text, Lead, "Texto2");
@@ -374,8 +380,8 @@ internal static class Ui
         var stack = new StackPanel();
         for (var i = 0; i < 3; i++)
         {
-            var row = new Border { Background = Brush("Painel"), CornerRadius = new(8), Height = 40, Margin = new(0, 0, 0, 4), Padding = new(12, 0, 12, 0) };
-            row.Child = new Border { Background = Brush("Realce"), CornerRadius = new(4), Height = 12, Width = 280 - i * 56, HorizontalAlignment = HorizontalAlignment.Left };
+            var row = new Border { Background = Brush("Painel"), CornerRadius = new(0), Height = 40, Margin = new(0, 0, 0, 4), Padding = new(12, 0, 12, 0) };
+            row.Child = new Border { Background = Brush("Realce"), CornerRadius = new(1), Height = 12, Width = 280 - i * 56, HorizontalAlignment = HorizontalAlignment.Left };
             stack.Children.Add(row);
         }
         if (animate) stack.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, 0.5, TimeSpan.FromMilliseconds(900)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() });

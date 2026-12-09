@@ -142,7 +142,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     {
         if (result is null || node is null) return Ui.Empty(Loc.T("st.empty"), Folder("Primario"));
         if (result.Root.Files == 0) return Ui.Empty(Loc.T("st.nothing"), Folder("Primario"));
-        var where = Ui.Line($"{node.Path}  ({Loc.Bytes(node.Bytes)}, {Loc.T("files", Loc.Number(node.Files))})", Ui.Small, "Texto2");
+        var where = Ui.MonoLine($"{node.Path}  ({Loc.Bytes(node.Bytes)}, {Loc.T("files", Loc.Number(node.Files))})", Ui.Small, "Texto2");
         where.Margin = new(0, 0, 0, 8);
 
         if (view == "st.other") return Types(where);
@@ -210,7 +210,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             btn.Content = text;
             bar.Children.Add(btn);
             var sep = Ui.Icon("Icon.crumb", 12, 1.8);
-            sep.Stroke = Ui.Brush("Salvia");
+            sep.Stroke = Ui.Brush("Texto2");
             sep.Margin = new(2, 0, 2, 0);
             bar.Children.Add(sep);
         }

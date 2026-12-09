@@ -395,6 +395,13 @@ static class Program
         }
         // So vale se o glifo vier de dentro do assembly (nao de uma fonte instalada).
         Check("Schibsted Grotesk embutida (4 pesos)", files.Distinct().Count() == 4 && files.All(f => f.StartsWith("pack:", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", files));
+        var mono = (FontFamily)Application.Current.Resources["FonteMono"];
+        var monoFiles = new List<string>();
+        foreach (var weight in new[] { FontWeights.Normal, FontWeights.Bold })
+        {
+            if (new Typeface(mono, FontStyles.Normal, weight, FontStretches.Normal).TryGetGlyphTypeface(out var glyphs)) monoFiles.Add(glyphs.FontUri.ToString());
+        }
+        Check("IBM Plex Mono embutida (2 pesos)", monoFiles.Distinct().Count() == 2 && monoFiles.All(f => f.StartsWith("pack:", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", monoFiles));
         Check("licenca OFL embutida", Application.GetResourceStream(new Uri("pack://application:,,,/Vazante;component/fonts/ofl.txt")) is not null);
     }
 

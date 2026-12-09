@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0 (2026-12-09)
+
+- **Identidade visual Cartógrafo Industrial (Híbrido 1 + 3):** nova paleta acromática fria no Escuro (`#0F1114`) e papel milimetrado no Claro (`#F5F6F7`) com Laranja Sinalização (`#FF6B1A` / `#B83B08`) e 11 cores cartográficas distintas no mapa de blocos (todos os pares `>= 4,8:1`).
+- **Tipografia dupla embutida (OFL):** `IBM Plex Mono` (Regular e Bold) adicionada ao lado da `Schibsted Grotesk` para bytes, percentuais, contagens, totais e caminhos.
+- **Treemap panorâmico + Dock inferior horizontal:** "Dá para liberar" migrado da coluna lateral para um dock inferior horizontal de 2 colunas, eliminando vazios verticais e devolvendo largura total ao mapa; blocos exibem `%` no canto superior direito e o espaço `Livre` usa hachura arquitetônica vetorial de 45° (`DrawingBrush`).
+- **Geometria afiada e controles tipificados:** `CornerRadius="2"` nos controles e `0` em linhas de tabela e barras; menu lateral em superfície `Painel` (`248 px`) com indicador discreto em `Ambar`; abas de modo com sublinhado inferior seco; busca rebaixada; remoção de `ScaleTransform` ao clicar em botões; modais destrutivos endurecidos com véu escuro (`Scrim`) e faixa superior de alerta.
+- **Nova marca 2.0:** três barras horizontais em degrau decrescente chanfradas a 45° (`Logo`, `LogoPequeno`, `vazante.ico`, `splash.png` e kit vetorial atualizados).
+
 ## 1.4.0 (2026-12-09)
 
 - Tema Claro (paleta pergaminho quente derivada de Olive Garden Feast + Fiery Ocean, contraste `>= 4,5:1` medido em todas as 9 áreas, diálogos e recuperação) com alternância ao vivo na barra de título (`Claro` / `Escuro`) e persistência em `tema.txt` (removido junto das preferências na desinstalação opcional).

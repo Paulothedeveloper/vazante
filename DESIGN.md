@@ -1,70 +1,68 @@
-# Vazante: sistema de design (direção C, mapa de blocos)
+# Vazante: sistema de design (2.0 — Cartógrafo Industrial, Híbrido 1 + 3)
 
-Escolhida pelo dono. Referência: `09_Referencias-e-Pesquisa/direcao-C.png` no kit de apresentação.
-Fonte única no código: `src/Vazante.App/Theme.xaml` (cores, estilos) e `Ui.cs` (escala, mapa de blocos).
+Aprovado pelo dono a partir do parecer crítico de direção de arte.
+Fonte única no código: `src/Vazante.App/AppTheme.cs` (paletas Escuro e Claro + hachura vetorial), `Theme.xaml` (tokens, marca 2.0, estilos), `Ui.cs` (escala e controles), `Treemap.cs` e `OverviewScreen.cs` (mapa panorâmico + dock horizontal).
 
 ## Ideia
-O disco é um mapa: a área do bloco é proporcional aos bytes. Blocos sólidos, tabelas densas, frase curta.
-Sem número-herói: o total fica numa linha junto do botão que o usa.
+O disco é um mapa cartográfico de precisão: a área do bloco é proporcional aos bytes, com leitura imediata por categoria, hachura arquitetônica de 45° no espaço livre e números alinhados em fonte monoespaçada.
+Sem número-herói: o total fica no dock horizontal junto de "Revisar limpeza".
 
-## Cores
-Paleta Coolors "Olive Garden Feast"; exclusão definitiva em "Fiery Ocean". CMYK é conversão direta, sem perfil de impressão.
+## Cores (todos os pares >= 4,8:1, medidos na árvore visual)
 
-| Chave | HEX | RGB | HSL | CMYK | Uso | Origem |
-|---|---|---|---|---|---|---|
-| Fundo | #1A2110 | 26, 33, 16 | 85, 35%, 10% | 21, 0, 52, 87 | janela | derivada |
-| Painel | #283618 | 40, 54, 24 | 88, 38%, 15% | 26, 0, 56, 79 | painel, diálogos, linhas alternadas | Olive Garden Feast |
-| Musgo | #606C38 | 96, 108, 56 | 74, 32%, 32% | 11, 0, 48, 58 | aba escolhida, contorno do livre, Programas | Olive Garden Feast |
-| Texto | #FEFAE0 | 254, 250, 224 | 52, 94%, 94% | 0, 2, 12, 0 | texto, item ativo do menu, Sistema | Olive Garden Feast |
-| Ambar | #DDA15E | 221, 161, 94 | 32, 65%, 62% | 0, 27, 57, 13 | ação principal, marca, total, Vídeos | Olive Garden Feast |
-| Cobre | #BC6C25 | 188, 108, 37 | 28, 67%, 44% | 0, 43, 80, 26 | Jogos, contorno de falha | Olive Garden Feast |
-| Vermelho | #C1121F | 193, 18, 31 | 356, 83%, 41% | 0, 91, 84, 24 | só exclusão definitiva | Fiery Ocean |
-| Texto2 | #C9CFAE | 201, 207, 174 | 71, 26%, 75% | 3, 0, 16, 19 | texto secundário | derivada |
-| Realce | #3D4D22 | 61, 77, 34 | 82, 39%, 22% | 21, 0, 56, 70 | botão comum, hover, linha marcada, Menores | derivada |
-| Borda | #4B5A2A | 75, 90, 42 | 79, 36%, 26% | 17, 0, 53, 65 | contorno de pílula e de botão desligado, Não lido | derivada |
-| Salvia | #A3AD70 | 163, 173, 112 | 70, 27%, 56% | 6, 0, 35, 32 | texto desligado, Outros | derivada |
-| Tinta | #14190C | 20, 25, 12 | 83, 35%, 7% | 20, 0, 52, 90 | texto sobre blocos claros | derivada |
-| Areia | #EBCB9A | 235, 203, 154 | 36, 67%, 76% | 0, 14, 34, 8 | Imagens | derivada |
-| Folha | #D5DAB0 | 213, 218, 176 | 67, 36%, 77% | 2, 0, 19, 15 | Documentos | derivada |
-| Capim | #89954F | 137, 149, 79 | 70, 31%, 45% | 8, 0, 47, 42 | Áudio | derivada |
-| Barro | #D08A45 | 208, 138, 69 | 30, 60%, 54% | 0, 34, 67, 18 | Compactados | derivada |
+Paleta **Cartógrafo Industrial**: chassi acromático frio no Escuro (`#0F1114`), papel milimetrado no Claro (`#F5F6F7`), **Laranja Sinalização Internacional** (`#FF6B1A` / `#B83B08`) como pulso único de marca e ação principal, e categorias cartográficas de alta distinção.
 
-Nenhum texto abaixo de 4,5:1 (medido na árvore visual). Suporta **Tema Escuro** (padrão, tabela acima) e **Tema Claro** (pergaminho quente `#F6F2E4`, painel `#EAE3CD`, texto `#1E2712`, secundário `#4A5433`, âmbar-cobre `#9A5212`, vermelho `#B5121F` com texto `#FEFAE0`, alternância ao vivo na barra de título em `AppTheme.cs`, persistida em `tema.txt`, todos os pares `>= 4,9:1`).
+| Chave | Escuro | Claro | Uso |
+|---|---|---|---|
+| Fundo | `#0F1114` | `#F5F6F7` | janela base, campos de busca |
+| Painel | `#171A1F` | `#EAECEF` | menu lateral, barra superior, dock, diálogos, zebra |
+| Realce | `#232830` | `#DCE0E5` | botão comum, hover, item ativo do menu |
+| Borda | `#3A424F` | `#B4BDC9` | contornos estruturais de 1 px, hachura, desabilitados |
+| Texto | `#F4F6F8` | `#0D1117` | texto principal, unidade selecionada |
+| Texto2 | `#A9B3C1` | `#424B57` | caminhos, metadados, abas inativas |
+| Ambar | `#FF6B1A` | `#B83B08` | ação principal, marca 2.0, total, sublinhado ativo, seleção |
+| Tinta | `#0B0D10` | `#FFFFFF` | texto sobre `Ambar` e blocos claros/vivos do mapa |
+| Vermelho | `#D91E2A` | `#B91C1C` | exclusão definitiva (texto `SobrePerigo` `#FFFFFF`) |
+| Scrim | `#DC050608` | `#A60D1117` | véu opaco atrás dos diálogos modais |
+| CatVideos | `#FF7A2F` | `#B83B08` | Vídeos (`Tinta`) |
+| CatGames | `#58A6FF` | `#1D4ED8` | Jogos (`Tinta`) |
+| CatPrograms | `#E5E7EB` | `#1E293B` | Programas (`Tinta`) |
+| CatSystem | `#9CA3AF` | `#475569` | Sistema (`Tinta`) |
+| CatImages | `#F2C94C` | `#854D0E` | Imagens (`Tinta`) |
+| CatAudio | `#5EC2A6` | `#0F766E` | Áudio (`Tinta`) |
+| CatDocuments | `#C4CEDB` | `#334155` | Documentos (`Tinta`) |
+| CatArchives | `#D98A6C` | `#9A3412` | Compactados (`Tinta`) |
+| CatOther | `#323842` | `#CFD6DF` | Outros (`Texto`) |
+| CatSmall | `#232830` | `#DCE2EA` | Menores (`Texto`) |
+| CatUnread | `#1B1F26` | `#E7EBF0` | Não lido (`Texto2`) |
+| RecGood / RecPartial | `#4ADE80` / `#F2C94C` | `#15633A` / `#9A4A08` | estados recuperável e parcial em Recuperação |
+
+Alternância ao vivo entre **Escuro** e **Claro** na barra de título (`tema.txt` em `%LOCALAPPDATA%\Vazante`).
 
 ## Tipografia
-Schibsted Grotesk (OFL), TTFs estáticos embutidos: 400, 600, 700, 800.
-Escala: 16 (mínimo, também o texto secundário), 17 (corpo e menu), 19, 26 (valor do bloco e título de diálogo), 38 (título).
-Algarismos proporcionais: o modo tabular desta fonte abre espaço em volta da vírgula; colunas de número alinham à direita.
+Sistema duplo embutido (SIL OFL 1.1):
+- **Schibsted Grotesk** (400, 600, 700, 800): títulos, rótulos, navegação e frases.
+- **IBM Plex Mono** (400, 700): bytes, percentuais, contagens, capacidade, totais e caminhos — garantindo alinhamento tabular real.
+Escala: 16 (mínimo), 17 (corpo e menu), 19, 26 (valor do bloco e título de diálogo), 38 (título).
 
 ## Forma
-Raio em dois passos: 8 (blocos, botões, abas de modo, linhas, painel, diálogo) e 4 (marcas pequenas); pílula só nas unidades.
-Grade de 4; 16 a 24 entre grupos. Sem divisórias: separação por cor e respiro. Alvos de 40 (mínimo 32 em cabeçalhos ordenáveis e breadcrumb). Foco: contorno creme de 2. Diálogos modais usam borda sutil (`Borda`, 1,5).
+- Geometria afiada: `CornerRadius="2"` em blocos do mapa, botões, dock, campos, menu e diálogos; `CornerRadius="0"` em linhas de tabela, barra de capacidade e abas de modo.
+- Grade de 4; separação clara entre barra superior (`Painel` + borda `1 px`), menu lateral (`Painel`, `248 px`, borda direita `1 px`) e área de trabalho (`Fundo`).
+- Alvos de 40 (mínimo 32 em cabeçalhos, breadcrumb e células do dock). Foco visível próprio (`2 px`, raio `2`).
+- Diálogos destrutivos usam véu escuro mesmo no Tema Claro (`Scrim`), moldura de `2 px` e faixa superior interna de `4 px` em `Vermelho`.
 
 ## Componentes
-- Menu lateral (`232`) com ícones vetoriais lineares (grade 20x20, estilo Fluent System Icons MIT embutido em `Theme.xaml`) + rótulo, item ativo em bloco claro, em quatro grupos separados só por espaço: ver, liberar, recuperar, acompanhar.
-- Marca: `Logo` com três linhas de maré proporcionais (32–64 px) e `LogoPequeno` de duas linhas ativado automaticamente em 16–24 px (barra elevada e frames pequenos de `vazante.ico`).
-- Idioma: um controle só na barra de título (e na janela de instalação) com chevron vetorial, lista no próprio idioma de cada um.
-- Mapa de blocos (`Treemap`): corte ao meio por bytes, área visível proporcional. O que não cabe com o próprio texto
-  vira o bloco "Menores" com a soma (dica lista os itens). Menos de um pixel não é desenhado. Livre é contorno tracejado.
-- Seletor de unidade: pílula na Visão geral e no Armazenamento; abas de modo (*Pastas*, *Maiores arquivos*, *Outros por tipo*, *Caches*, *Quarentena*, *Plano*, *Histórico*) usam bloco arredondado (`Modo`) com contorno âmbar no ativo para não competir com as unidades.
-- Visão geral inclui faixa concisa de capacidade da unidade selecionada (usado/total/livre + barra sólida de proporção) sem depender de dica.
-- Armazenamento exibe breadcrumb clicável ao descer em subpastas.
-- Ordem da tela: unidade, abas, ações. Ação sobre seleção só aparece com algo marcado. "Esvaziar" é botão comum. Telas marcáveis (Limpeza, Lixeira, Recuperação) oferecem "Marcar tudo / Desmarcar".
-- Listas são tabelas com cabeçalhos clicáveis para ordenação (indicador vetorial), linhas de 40, zebra, calha de rolagem reservada. Sem barra por linha.
-- Recuperação diferencia os estados com tokens da própria paleta (todos >= 4,5:1): `Folha` (recuperável), `Areia` (parcial) e `Texto2` (irrecuperável).
-- Painel "Dá para liberar": nome e valor por linha, uma linha de total, o aviso da quarentena e "Revisar limpeza". Quarentena e Lixeira exibem linha de resumo do total acima da lista.
-- Dica só aparece quando o texto foi cortado.
-- Estados: esqueleto na primeira carga, conteúdo anterior enquanto relê, erro com "Tentar de novo", vazio com marca,
-  frase e a ação que sai dele. Botão desligado em diálogo é só contorno.
+- **Marca 2.0**: três barras horizontais em degrau decrescente com chanfro de 45° (régua de nível / vazante) em `Ambar` com nome `Vazante` em `Texto`; variante `LogoPequeno` (2 barras) em `<= 24 px`.
+- **Menu lateral (`248 px`)**: fundo contínuo `Painel`, ícones lineares (20x20, MIT), item ativo discreto (`Realce` + borda `1 px` + ícone e ponto quadrado de `6 px` à direita em `Ambar`).
+- **Topo tipificado**: unidades em bloco técnico invertido no ativo (`Aba`), abas de modo com sublinhado inferior seco de `2 px` em `Ambar` (`Modo`), ações separadas em botões com borda `1 px`, busca rebaixada em `Fundo`.
+- **Treemap panorâmico**: largura total da tela, fenda de `3 px`, percentual no canto superior direito e peso em `IBM Plex Mono` na base; `Livre` preenchido com hachura diagonal vetorial de 45° (`DrawingBrush`).
+- **Dock inferior horizontal ("Dá para liberar")**: grade 2x3 compacta de fontes clicáveis à esquerda + divisor vertical `1 px` + `Total` em `IBM Plex Mono`, aviso da quarentena e `Revisar limpeza` à direita, eliminando vazios verticais e devolvendo largura útil ao mapa.
+- **Tabelas**: cabeçalhos ordenáveis com seta vetorial, linhas de 40 sem arredondamento, zebra, calha reservada, coluna de tamanho em `IBM Plex Mono`.
 
 ## Movimento
-Entrada 180 ms (ease-out quart), saída 120 ms (diálogo e aviso), pressionar 0,97. Esqueleto e barra indeterminada
-pulsam só quando o Windows permite animação (`SystemParameters.ClientAreaAnimation`).
+Entrada 180 ms (ease-out quart), saída 120 ms (diálogo e aviso). Clique usa mudança seca de borda/opacidade sem `ScaleTransform` (nunca encolhe texto). Esqueleto e barra indeterminada pulsam só quando o Windows permite animação (`SystemParameters.ClientAreaAnimation`).
 
 ## Voz
-Sem travessão, sem emoji, frases literais. Um verbo só para apagar de vez: "Excluir". Subtítulo só quando o título não basta
-(Limpeza: o espaço volta ao excluir da quarentena). Nunca prometer liberar espaço num clique.
+Sem travessão, sem emoji, frases literais. Um verbo só para apagar de vez: "Excluir". Nunca prometer liberar espaço num clique.
 
 ## Proibido
-Gradiente, vidro, tira lateral colorida, quadradinho de legenda, linha fina entre linhas de lista, número-herói,
-diálogo do Windows, código de erro na tela.
+Gradiente, vidro, tira lateral colorida, quadradinho de legenda, linha fina entre linhas de lista, número-herói, diálogo do Windows, código de erro na tela, `ScaleTransform` encolhendo texto.

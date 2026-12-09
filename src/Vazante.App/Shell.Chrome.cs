@@ -22,10 +22,10 @@ internal sealed partial class Shell
     {
         var brand = new StackPanel { Orientation = Orientation.Horizontal };
         var mark = Ui.Logo(width);
-        mark.Margin = new(0, 0, 8, 0);
+        mark.Margin = new(0, 0, 10, 0);
         mark.VerticalAlignment = VerticalAlignment.Center;
         brand.Children.Add(mark);
-        brand.Children.Add(new TextBlock { Text = "Vazante", FontSize = width * 0.72, FontWeight = FontWeights.ExtraBold, Foreground = Ui.Brush("Ambar"), VerticalAlignment = VerticalAlignment.Center });
+        brand.Children.Add(new TextBlock { Text = "Vazante", FontSize = width * 0.78, FontWeight = FontWeights.ExtraBold, Foreground = Ui.Brush("Texto"), VerticalAlignment = VerticalAlignment.Center });
         return brand;
     }
 
@@ -57,12 +57,19 @@ internal sealed partial class Shell
         // Nas janelas sem menu (elevadas) a marca fica na barra de titulo.
         if (Mode != StartMode.Normal)
         {
-            var brand = Brand(24);
+            var brand = Brand(22);
             brand.Margin = new(24, 0, 0, 0);
             bar.Children.Add(brand);
         }
         else bar.Children.Add(new Border());
-        return bar;
+        return new Border
+        {
+            Background = Ui.Brush("Painel"),
+            BorderBrush = Ui.Brush("Borda"),
+            BorderThickness = new(0, 0, 0, 1),
+            SnapsToDevicePixels = true,
+            Child = bar,
+        };
     }
 
     static Path Icon_(string data) => new() { Data = Geometry.Parse(data), Stroke = Ui.Brush("Texto"), StrokeThickness = 1.5, Width = 10, Height = 10 };
@@ -78,18 +85,32 @@ internal sealed partial class Shell
             button.ToolTip = Loc.T(key);
             if (button.Content is Path p) p.Stroke = Ui.Brush("Texto");
         }
-        // Atualiza a marca no topo do trilho (ou na barra elevada) para acompanhar o tema.
+        // Atualiza barra de titulo, trilho lateral e marca para acompanhar o tema.
+        if (root.Children[0] is Border topChrome)
+        {
+            topChrome.Background = Ui.Brush("Painel");
+            topChrome.BorderBrush = Ui.Brush("Borda");
+            if (Mode != StartMode.Normal && topChrome.Child is DockPanel tdp && tdp.Children[^1] is StackPanel)
+            {
+                var brand = Brand(22);
+                brand.Margin = new(24, 0, 0, 0);
+                tdp.Children.RemoveAt(tdp.Children.Count - 1);
+                tdp.Children.Add(brand);
+            }
+        }
         if (Mode == StartMode.Normal && body.Children[0] is Border side && side.Child is DockPanel dp && dp.Children[0] is StackPanel)
         {
-            var mark = Brand(32);
-            mark.Margin = new(24, 0, 12, 16);
+            side.Background = Ui.Brush("Painel");
+            side.BorderBrush = Ui.Brush("Borda");
+            var mark = Brand(28);
+            mark.Margin = new(20, 14, 12, 16);
             dp.Children.RemoveAt(0);
             dp.Children.Insert(0, mark.Dock(Dock.Top));
         }
 
         banner.Children.Clear();
         if (Data.Sandbox is not null)
-            banner.Children.Add(Strip(Loc.T("sandbox"), "Ambar", "Fundo", null));
+            banner.Children.Add(Strip(Loc.T("sandbox"), "Ambar", "Tinta", null));
         if (alerts)
             banner.Children.Add(Strip(Loc.T("alerts"), "Painel", "Texto", () => { alerts = false; Rebuild(); }));
 
@@ -122,7 +143,7 @@ internal sealed partial class Shell
         message.FontWeight = FontWeights.SemiBold;
         message.VerticalAlignment = VerticalAlignment.Center;
         panel.Children.Add(message);
-        return new Border { Background = Ui.Brush(back), CornerRadius = new(8), Margin = new(12, 0, 12, 8), Padding = new(12, 8, 12, 8), Child = panel };
+        return new Border { Background = Ui.Brush(back), CornerRadius = new(2), Margin = new(12, 8, 12, 4), Padding = new(12, 8, 12, 8), Child = panel };
     }
 
     // ---- maximizar sem cobrir a barra de tarefas ----

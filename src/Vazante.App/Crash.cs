@@ -79,7 +79,7 @@ internal sealed class Notify : Window
         stack.Children.Add(heading);
         stack.Children.Add(body);
         stack.Children.Add(ok);
-        Content = new Border { BorderBrush = Ui.Brush("Musgo"), BorderThickness = new(2), Padding = new(24), Child = stack };
+        Content = new Border { BorderBrush = Ui.Brush("Borda"), BorderThickness = new(1.5), Padding = new(24), Child = stack };
         Loaded += (_, _) => { ok.Focus(); Ui.Enter(stack, SystemParameters.ClientAreaAnimation); };
         MouseLeftButtonDown += (_, _) => DragMove();
     }
