@@ -15,6 +15,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     readonly Stack<DirNode> parents = new();
     DirNode? node;
     string view = "st.tree";
+    string filter = "";
     IReadOnlyList<string>? roots;
     IReadOnlyList<Disk> disks = [];
 
@@ -93,8 +94,16 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         foreach (var id in new[] { "st.tree", "st.largest", "st.other" })
             yield return Ui.Tab(id, Loc.T(id), "st", view == id, () => Switch(id), "Modo");
         if (!Listing || Error is not null) yield break;
+        var box = Ui.Search(Loc.T("filter.list"), filter, text =>
+        {
+            filter = text;
+            if (list is not null) list.Items.Filter = Matches;
+        });
+        box.Width = 200;
+        box.Margin = new(12, 0, 8, 8);
+        yield return box;
         var again = Ui.Button("refresh", Loc.T("refresh"), () => { _ = Scan(result.Root.Path); });
-        again.Margin = new(16, 0, 8, 0);
+        again.Margin = new(0, 0, 8, 8);
         again.VerticalAlignment = VerticalAlignment.Top;
         yield return again;
         if (view == "st.other")
@@ -121,6 +130,10 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         view = value;
         Shell.Dispatcher.BeginInvoke(Swap);
     }
+
+    bool Matches(object item) => string.IsNullOrWhiteSpace(filter)
+        || (item is Row r && (r.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
+            || r.Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase)));
 
     void Explore()
     {
@@ -158,6 +171,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
                 SortExtra = f.ModifiedUtc.Ticks,
                 SortValue = f.Size,
             }).ToList(), new Cols("col.name", detail: ("col.folder", 0), extra: ("col.modified", 160), value: ("col.size", 116)));
+            list.Items.Filter = Matches;
             return Ui.Fill(where.Dock(Dock.Top), list);
         }
 
@@ -177,6 +191,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             rows.Add(new Row { Title = Loc.T("st.loose"), Info = Loc.Number(looseFiles), InfoFont = Ui.Mono, Value = Loc.Bytes(loose), SortInfo = looseFiles, SortValue = loose });
 
         list = Ui.List(Loc.T("st.tree"), rows, new Cols("col.folder", info: ("col.files", 128), value: ("col.size", 120)));
+        list.Items.Filter = Matches;
         var current = list;
         current.SelectionChanged += (_, _) => { enter?.Offer(current.SelectedItem is Row { Tag: DirNode }); };
         current.MouseDoubleClick += (_, _) => Enter();
@@ -243,6 +258,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             SortValue = t.Bytes,
             Tag = t,
         }).ToList(), new Cols("col.type", detail: ("col.largest", 0), info: ("col.files", 120), value: ("col.size", 112)));
+        current.Items.Filter = Matches;
         // Explorer fica desligado no modo de teste, como na Limpeza.
         current.SelectionChanged += (_, _) => { open?.Offer(current.SelectedItem is Row && Data.Sandbox is null); };
         return Ui.Fill(where.Dock(Dock.Top), current);

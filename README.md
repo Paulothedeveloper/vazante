@@ -13,11 +13,11 @@ Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR,
 - Armazenamento: pastas com navegação por breadcrumb, maiores arquivos e bloco "Outros" aberto por tipo de arquivo (somente leitura).
 - Limpeza: move caches conhecidos para uma quarentena na mesma unidade; restaurar ou excluir de vez depois.
 - Organizar: move arquivos soltos para subpastas por tipo no idioma atual (reaproveitando pastas existentes), com desfazer.
-- Programas: abre o desinstalador oficial de cada um.
+- Programas: exibe o ícone de cada aplicativo, filtra por desinstalador/tamanho/fabricante, abre o desinstalador oficial e varre sobras pós-desinstalação (pastas, atalhos e registro em allowlist) enviando arquivos para a quarentena reversível.
 - Lixeira: restaura ou apaga somente os itens listados.
-- Recuperação: procura arquivos apagados em unidades NTFS e copia para outra unidade.
-- Desempenho e Atividade: memória, processos e o que o Vazante já fez.
-- Tabelas ordenáveis pelos cabeçalhos e seleção em lote nas listas marcáveis.
+- Recuperação: procura arquivos apagados em unidades NTFS com filtros por estado (`recuperável`, `parcial`, `irrecuperável`) e copia para outra unidade.
+- Desempenho e Atividade: memória, processos (com busca por nome/PID) e histórico filtrável por área do que o Vazante já fez.
+- Tabelas ordenáveis pelos cabeçalhos, filtros instantâneos nas abas e listas, e seleção em lote nas listas marcáveis.
 
 ### Telas
 

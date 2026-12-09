@@ -3,7 +3,7 @@ using Microsoft.Win32;
 
 namespace Vazante.Core;
 
-public sealed record InstalledProgram(string Name, string? Version, string? Publisher, long? Bytes, string? InstallLocation, string? UninstallString, string RegistryKey);
+public sealed record InstalledProgram(string Name, string? Version, string? Publisher, long? Bytes, string? InstallLocation, string? UninstallString, string RegistryKey, string? DisplayIcon = null);
 
 public enum UninstallOutcome { Finished, StoppedWaiting, Failed, NoUninstaller }
 
@@ -28,7 +28,8 @@ public static class Programs
                 var version = k.GetValue("DisplayVersion") as string;
                 found.TryAdd(display + "|" + version, new(display, version, k.GetValue("Publisher") as string,
                     k.GetValue("EstimatedSize") is int kb ? kb * 1024L : null,
-                    k.GetValue("InstallLocation") as string, k.GetValue("UninstallString") as string, k.Name));
+                    k.GetValue("InstallLocation") as string, k.GetValue("UninstallString") as string, k.Name,
+                    k.GetValue("DisplayIcon") as string));
             }
         }
         return found.Values.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();

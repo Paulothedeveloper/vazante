@@ -128,5 +128,56 @@ internal static class SecurityAndStressTests
             Assert.True(sw.ElapsedMilliseconds < 15000, $"varredura lenta demais: {sw.ElapsedMilliseconds} ms");
             Console.WriteLine($"info  stress 5.000 arquivos: {sw.ElapsedMilliseconds} ms, alocado thread={allocMb:0.1} MB");
         });
+
+        test("desinstalacao profunda: varre pastas/atalhos, move sobras para quarentena reversivel e remove pastas vazias", s =>
+        {
+            var searchA = Path.Combine(s.Vol, "local");
+            var searchB = Path.Combine(s.Vol, "roaming");
+            var shortcuts = Path.Combine(s.Vol, "atalhos");
+            var install = Path.Combine(s.Vol, "apps", "Aurora Studio");
+            var f1 = s.File(@"apps\Aurora Studio\bin\app.dll", "dados-bin");
+            var f2 = s.File(@"local\Aurora Labs\Aurora Studio\cache.dat", "dados-cache");
+            var f3 = s.File(@"roaming\Aurora Studio\prefs.json", "{}");
+            var lnk = s.File(@"atalhos\Aurora Studio.lnk", "atalho");
+            var unrelated = s.File(@"local\OutroApp\manter.txt", "nao-tocar");
+
+            var prog = new InstalledProgram("Aurora Studio 2.1", "2.1", "Aurora Labs", 1024, install, null, @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\AuroraStudio");
+            var roots = new DeepScanRoots([searchA, searchB], [shortcuts], IncludeRegistry: false);
+            var found = DeepUninstall.ScanAsync(prog, roots).GetAwaiter().GetResult();
+
+            Assert.Equal(4, found.Count, "encontra InstallLocation, Publisher/App, App e atalho");
+            var res = DeepUninstall.CleanAsync(s.Env, prog, found).GetAwaiter().GetResult();
+            Assert.True(res.Removed >= 4 && res.Skipped == 0, $"removed={res.Removed} skipped={res.Skipped}");
+            Assert.True(!File.Exists(f1) && !File.Exists(f2) && !File.Exists(f3) && !File.Exists(lnk), "todos os arquivos de sobra sairam");
+            Assert.True(!Directory.Exists(install), "pasta vazia de instalacao removida");
+            Assert.True(File.Exists(unrelated), "outro app permanece intocado");
+            var batches = new Batches(s.Env).List([s.Vol]);
+            Assert.True(batches.Any(b => b.Kind == BatchKind.Quarantine && b.Count == 4), "arquivos preservados na quarentena reversivel");
+            Assert.True(s.Env.Activity.Read().Any(a => a.Action == "limpeza profunda: Aurora Studio 2.1"), "atividade registrada");
+        });
+
+        test("desinstalacao profunda: bloqueia pastas de sistema, nomes genericos, junctions e chaves criticas de registro", s =>
+        {
+            var bad1 = new InstalledProgram("Windows", "1.0", "Microsoft", null, Environment.GetFolderPath(Environment.SpecialFolder.Windows), null, "k");
+            var roots = new DeepScanRoots([s.Root], [s.Root], IncludeRegistry: false);
+            Assert.Equal(0, DeepUninstall.ScanAsync(bad1, roots).GetAwaiter().GetResult().Count, "nunca lista Windows/Microsoft");
+
+            // Junction apontando para pasta real nao pode entrar como sobra
+            var realTarget = Path.Combine(s.Root, "alvo-real");
+            Directory.CreateDirectory(realTarget);
+            File.WriteAllText(Path.Combine(realTarget, "importante.txt"), "guardar");
+            var linkDir = Path.Combine(s.Root, "FakeAppLink");
+            s.Junction(linkDir, realTarget);
+            var progLink = new InstalledProgram("FakeAppLink", "1.0", null, null, linkDir, null, "k");
+            Assert.Equal(0, DeepUninstall.ScanAsync(progLink, roots).GetAwaiter().GetResult().Count, "nunca inclui junction como sobra");
+
+            // Allowlist de registro bloqueia raizes e chaves Microsoft/Windows
+            Assert.True(!DeepUninstall.IsSafeRegistryKey(@"HKEY_CURRENT_USER\Software"), "bloqueia raiz Software");
+            Assert.True(!DeepUninstall.IsSafeRegistryKey(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows"), "bloqueia Microsoft/Windows");
+            Assert.True(!DeepUninstall.IsSafeRegistryKey(@"HKEY_CURRENT_USER\Software\Vazante"), "bloqueia chave propria");
+            Assert.True(DeepUninstall.IsSafeRegistryKey(@"HKEY_CURRENT_USER\Software\AuroraStudio"), "permite chave de app comum");
+            Assert.True(DeepUninstall.IsSafeRegistryKey(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\MeuApp",
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\MeuApp"), "permite chave Uninstall especifica do proprio programa");
+        });
     }
 }

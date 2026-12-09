@@ -13,6 +13,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
     IReadOnlyList<CachePreview> caches = [];
     IReadOnlyList<Batch> batches = [];
     bool quarantine;
+    string filter = "";
     // Redesenhar (aviso dispensado, idioma, aba, reanalise) nao pode remarcar o que o usuario tirou.
     readonly HashSet<string> unchecked_ = [];
 
@@ -53,12 +54,18 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             yield return move = Ui.Button("cl.move", Loc.T("cl.move", Loc.Bytes(0)), () => { _ = Quarantine(); }, "Primario");
             yield return toggle = Ui.Button("cl.toggle", Loc.T("sel.none"), ToggleAll);
             yield return Analyze();
+            var box = Ui.Search(Loc.T("filter.list"), filter, text => { filter = text; if (list is not null) list.Items.Filter = Matches; });
+            box.Width = 200;
+            yield return box;
             yield break;
         }
         if (batches.Count == 0) yield break;
         yield return restore = Ui.Button("cl.restore", Loc.T("cl.restore"), () => { _ = Restore(); });
         yield return delete = Ui.Button("cl.delete", Loc.T("cl.delete"), () => { _ = Delete(); }, "Perigo");
         yield return open = Ui.Button("cl.open", Loc.T("cl.open"), Explore);
+        var qbox = Ui.Search(Loc.T("filter.list"), filter, text => { filter = text; if (list is not null) list.Items.Filter = Matches; });
+        qbox.Width = 200;
+        yield return qbox;
     }
 
     Button? move, toggle, restore, delete, open;
@@ -75,6 +82,10 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         quarantine = value;
         Shell.Dispatcher.BeginInvoke(Swap);
     }
+
+    bool Matches(object item) => string.IsNullOrWhiteSpace(filter)
+        || (item is Row r && (r.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
+            || r.Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase)));
 
     List<CachePreview> Chosen => list?.Selected<CachePreview>().ToList() ?? [];
     Batch? Batch => (list?.SelectedItem as Row)?.Tag as Batch;
@@ -144,7 +155,11 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
                 body = Ui.Fill(sum.Dock(Dock.Top), list);
             }
         }
-        if (list is not null) list.SelectionChanged += (_, _) => Update();
+        if (list is not null)
+        {
+            list.Items.Filter = Matches;
+            list.SelectionChanged += (_, _) => Update();
+        }
         // Quarentena abre com o primeiro lote marcado: as acoes aparecem sem texto explicando.
         if (quarantine && list is not null) list.SelectedIndex = 0;
         Update();
