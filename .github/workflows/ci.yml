@@ -1,0 +1,28 @@
+name: build-and-test
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-ci:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build solution (-warnaserror)
+        run: dotnet build Vazante.sln -warnaserror
+      - name: Run unit, security & fuzz tests
+        run: dotnet run --project tests/Vazante.Tests --no-build
+      - name: Verify Release publish (zero PDB/path leaks)
+        shell: pwsh
+        run: |
+          dotnet publish src/Vazante.App -c Release -o artifacts/publish -warnaserror
+          if (Get-ChildItem artifacts/publish -Filter '*.pdb' -Recurse) { throw 'PDB leak detected!' }

@@ -227,5 +227,15 @@ internal static class SecurityAndStressTests
             Assert.Equal(0, s.Env.Activity.Read().Count, "historico limpo");
             Assert.Equal(1, new Batches(s.Env).List([s.Vol]).Count, "quarentena continua intacta apos limpar historico");
         });
+
+        test("KnownLocations: bloqueia pastas de sistema na quarentena direta de Armazenamento", _ =>
+        {
+            var winFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "notepad.exe");
+            var pfFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "App", "a.bin");
+            var userFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Videos", "video-grande.mp4");
+            Assert.True(KnownLocations.IsProtectedSystemPath(winFile), "bloqueia Windows");
+            Assert.True(KnownLocations.IsProtectedSystemPath(pfFile), "bloqueia Program Files");
+            Assert.True(!KnownLocations.IsProtectedSystemPath(userFile), "permite arquivo comum do usuario");
+        });
     }
 }
