@@ -709,6 +709,25 @@ static class Program
         await Settle(shell);
         Check("3.3.0 atividade: limpar esvazia historico", cleared && MainListOrNull(shell) is null);
 
+        // 3. Armazenamento -> Maiores arquivos: mover arquivo gigante direto para a Quarentena reversivel
+        var bigFile = Path.Combine(data.Sandbox!, "video-gigante.mp4");
+        File.WriteAllText(bigFile, new string('X', 2048));
+        await Go(shell, "storage");
+        await ((StorageScreen)shell.Current).Scan(data.Sandbox!);
+        await Settle(shell);
+        await Click(shell, "st.largest");
+        await Idle();
+        var stList = MainList(shell);
+        stList.SelectedItem = stList.Items.Cast<Row>().Single(r => r.Title == "video-gigante.mp4");
+        await Idle();
+        Check("3.4.0 armazenamento: botao Quarentena visivel em Maiores arquivos", Find(shell, "st.quarantine") is Button { IsEnabled: true });
+        await Click(shell, "st.quarantine");
+        await Until(() => shell.DialogOpen, "confirmacao quarentena em armazenamento");
+        await Click(shell, "go");
+        await Until(() => !shell.Busy && !shell.DialogOpen, "mover de armazenamento");
+        await Settle(shell);
+        Check("3.4.0 armazenamento: arquivo grande movido para quarentena reversivel", !File.Exists(bigFile) && Directory.Exists(Path.Combine(data.Sandbox!, Env.QuarantineName)));
+
         shell.Close();
     }
 

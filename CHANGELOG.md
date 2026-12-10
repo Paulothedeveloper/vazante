@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.4.0 (2026-12-09)
+
+- **Armazenamento acionável (`StorageScreen.cs`):** a aba **Maiores arquivos** agora permite **Abrir pasta** e enviar arquivos grandes diretamente para a **Quarentena reversível** (`Quarentena…` com confirmação segura, bloqueando pastas críticas do sistema como Windows, Program Files, ProgramData e AppData); a aba **Pastas** também ganhou **Abrir pasta** para a subpasta selecionada.
+- **Cobertura ampliada de caches seguros (`KnownLocations.cs`, `OverviewScreen.cs`):** adicionados caches seguros de **Firefox** (`cache2`), **Brave**, **Opera / Opera GX**, **Vivaldi**, **Discord**, **VS Code**, **AMD Shader Cache** e **Yarn**, todos agrupados automaticamente no dock *"Dá para liberar"* e movidos para a quarentena reversível.
+- **CI oficial no GitHub (`.github/workflows/ci.yml`):** adicionada esteira automática em `windows-latest` executando `dotnet build -warnaserror`, a bateria completa do `Vazante.Tests` e auditoria de publicação Release sem `.pdb`, somada ao `gitleaks.yml`.
+- **Limpeza de versões antigas no GitHub:** releases e tags obsoletas removidas, mantendo o histórico de commits intacto e apenas a versão atual (`v3.4.0`) publicada na aba Releases.
+
 ## 3.3.0 (2026-12-09)
 
 - **Desempenho acionável e diagnóstico detalhado de processos (`ProcessControl.cs`, `PerformanceScreen.cs`):**

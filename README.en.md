@@ -10,8 +10,8 @@ Windows utility (WPF, .NET 8) to see and free disk space, in Brazilian Portugues
 
 - Overview: contiguous block map of a drive by category (with waterline texture for free space), capacity bar, and a horizontal bottom dock showing what can be freed.
 - Dark and Light themes (*Atlas de Marés*) with live title-bar switching (`Schibsted Grotesk` + `IBM Plex Mono` typography).
-- Storage: folders with clickable breadcrumbs, largest files, and the "Other" block broken down by file type (read only).
-- Cleanup: moves known caches to a quarantine on the same drive; restore or permanently delete later.
+- Storage: folders with clickable breadcrumbs and Explorer access, largest files (with direct reversible quarantine guarded against system paths), and the "Other" block broken down by file type.
+- Cleanup: moves known caches (Temp, CrashDumps, DirectX/NVIDIA/AMD shaders, Chrome, Edge, Brave, Opera/GX, Vivaldi, Firefox, Discord, VS Code, npm, Yarn, pip, and NuGet) to a quarantine on the same drive; restore or permanently delete later.
 - Organize: moves loose files into subfolders by type in the current language (reusing existing category folders), with undo.
 - Programs: shows each app's real icon, filters by uninstaller/size/publisher, runs the official uninstaller and performs deep leftover cleanup (folders, shortcuts and allowlisted registry entries), sending files to reversible quarantine with automatic `.reg` backup for full restoration.
 - Recycle Bin: restores or deletes only the listed items.

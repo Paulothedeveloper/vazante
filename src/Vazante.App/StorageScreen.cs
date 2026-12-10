@@ -66,7 +66,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     }
 
     ListBox? list;
-    Button? enter, up, open;
+    Button? enter, up, open, quarantine;
 
     // De onde: unidades e pasta na mesma linha.
     protected override IEnumerable<UIElement> Chooser()
@@ -112,6 +112,15 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             open.VerticalAlignment = VerticalAlignment.Top;
             open.Offer(false);
         }
+        if (view == "st.largest")
+        {
+            yield return open = Ui.Button("st.open", Loc.T("st.open"), Explore);
+            open.VerticalAlignment = VerticalAlignment.Top;
+            open.Offer(false);
+            yield return quarantine = Ui.Button("st.quarantine", Loc.T("st.quarantine"), () => { _ = QuarantineLargest(); });
+            quarantine.VerticalAlignment = VerticalAlignment.Top;
+            quarantine.Offer(false);
+        }
         if (view != "st.tree") yield break;
         yield return up = Ui.Button("st.up", Loc.T("st.up"), () => { node = parents.Pop(); Render(); });
         up.VerticalAlignment = VerticalAlignment.Top;
@@ -119,6 +128,9 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         yield return enter = Ui.Button("st.enter", Loc.T("st.enter"), Enter);
         enter.VerticalAlignment = VerticalAlignment.Top;
         enter.Offer(false);
+        yield return open = Ui.Button("st.open", Loc.T("st.open"), Explore);
+        open.VerticalAlignment = VerticalAlignment.Top;
+        open.Offer(false);
     }
 
     Button Folder(string? style = null) => Ui.Button("st.folder", Loc.T("st.folder"), () => { _ = Pick(); }, style);
@@ -138,6 +150,24 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     void Explore()
     {
         if (list?.SelectedItem is Row { Tag: TypeTotal type }) Ui.Explore(Data, Path.GetDirectoryName(type.Largest));
+        else if (list?.SelectedItem is Row { Tag: FileEntry file }) Ui.Explore(Data, Path.GetDirectoryName(file.Path));
+        else if (list?.SelectedItem is Row { Tag: DirNode dir }) Ui.Explore(Data, dir.Path);
+    }
+
+    async Task QuarantineLargest()
+    {
+        if (list?.SelectedItem is not Row { Tag: FileEntry file } || result is null) return;
+        if (Data.Sandbox is null && KnownLocations.IsProtectedSystemPath(file.Path))
+        {
+            Notice = new(() => Loc.T("error", Loc.Reason("pasta protegida")), Failed: true);
+            Render();
+            return;
+        }
+        var name = Path.GetFileName(file.Path);
+        if (!await Shell.Confirm(() => Loc.T("st.quarantine.title", name),
+            () => Ui.Wrap(Loc.T("st.quarantine.body", name, Loc.Bytes(file.Size))), "cl.confirm.go")) return;
+        await Operate(1, (p, ct) => new Batches(Data.Env).QuarantineAsync([file], p, ct), Summary);
+        await Scan(result.Root.Path);
     }
 
     void Enter()
@@ -170,8 +200,17 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
                 Extra = Loc.Date(f.ModifiedUtc),
                 SortExtra = f.ModifiedUtc.Ticks,
                 SortValue = f.Size,
+                Tag = f,
             }).ToList(), new Cols("col.name", detail: ("col.folder", 0), extra: ("col.modified", 160), value: ("col.size", 116)));
             list.Items.Filter = Matches;
+            var largestList = list;
+            largestList.SelectionChanged += (_, _) =>
+            {
+                var file = (largestList.SelectedItem as Row)?.Tag as FileEntry?;
+                open?.Offer(file is not null && Data.Sandbox is null && !Shell.Busy);
+                var canQ = file is { } fe && !Shell.Busy && (Data.Sandbox is not null || !KnownLocations.IsProtectedSystemPath(fe.Path));
+                quarantine?.Offer(canQ);
+            };
             return Ui.Fill(where.Dock(Dock.Top), list);
         }
 
@@ -193,7 +232,12 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         list = Ui.List(Loc.T("st.tree"), rows, new Cols("col.folder", info: ("col.files", 128), value: ("col.size", 120)));
         list.Items.Filter = Matches;
         var current = list;
-        current.SelectionChanged += (_, _) => { enter?.Offer(current.SelectedItem is Row { Tag: DirNode }); };
+        current.SelectionChanged += (_, _) =>
+        {
+            var isDir = current.SelectedItem is Row { Tag: DirNode };
+            enter?.Offer(isDir);
+            open?.Offer(isDir && Data.Sandbox is null && !Shell.Busy);
+        };
         current.MouseDoubleClick += (_, _) => Enter();
         current.KeyDown += (_, e) =>
         {

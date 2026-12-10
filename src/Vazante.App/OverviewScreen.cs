@@ -228,8 +228,10 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
     {
         long? Sum(Func<string, bool> match) => caches?.Where(p => match(p.Def.Id)).Sum(p => p.Bytes);
         static bool Temp(string id) => id is "temp" or "crashdumps";
-        static bool Browser(string id) => id.StartsWith("chrome-", StringComparison.Ordinal) || id.StartsWith("edge-", StringComparison.Ordinal);
-        static bool Shader(string id) => id is "d3d" or "nvidia";
+        static bool Browser(string id) => id.StartsWith("chrome-", StringComparison.Ordinal) || id.StartsWith("edge-", StringComparison.Ordinal)
+            || id.StartsWith("brave-", StringComparison.Ordinal) || id.StartsWith("opera-", StringComparison.Ordinal)
+            || id.StartsWith("vivaldi-", StringComparison.Ordinal) || id.StartsWith("firefox-", StringComparison.Ordinal);
+        static bool Shader(string id) => id is "d3d" or "nvidia" or "amd";
         (string Key, long? Bytes, string Area)[] all =
         [
             ("recycle", recycle, "recycle"),
