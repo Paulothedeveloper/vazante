@@ -479,6 +479,10 @@ static class Program
         var pgList = MainList(shell);
         var allRows = pgList.Items.Cast<Row>().ToList();
         Check("programas: todas as linhas exibem icone", allRows.Count == 8 && allRows.All(r => r.Icon is not null));
+        // Regressao 6561081: o aviso de desinstalador vem antes do fabricante, para nao sumir cortado.
+        var semDesinstalador = allRows.Where(r => r.Detail.Contains(Loc.T("pg.none"))).ToList();
+        Check("programas: aviso sem desinstalador aparece primeiro", semDesinstalador.Count == 1 && semDesinstalador[0].Detail.StartsWith(Loc.T("pg.none") + ", "),
+            string.Join(" | ", semDesinstalador.Select(r => r.Detail)));
         await Click(shell, "pg.f.uninst");
         Check("programas: filtro Com desinstalador remove sem desinstalador", pgList.Items.Count == 7, pgList.Items.Count.ToString());
         await Click(shell, "pg.f.large");
@@ -1676,6 +1680,8 @@ static class Program
         Check("limpeza: caches foram para a quarentena", !cached.Any(File.Exists) && Directory.Exists(Path.Combine(sandbox, Env.QuarantineName)));
         Check("limpeza: reanalise zera o medidor", MainListOrNull(shell) is null && shell.Current.Notice is { Failed: false });
         await Click(shell, "cl.quarantine");
+        // Regressao f6fa151: a quarentena abre com o primeiro lote marcado e as acoes ja ligadas.
+        Check("limpeza: quarentena abre com o lote marcado", MainList(shell).SelectedIndex == 0 && Find(shell, "cl.delete") is Button { IsEnabled: true });
         MainList(shell).SelectedIndex = 0;
         await Click(shell, "cl.restore");
         await Confirm();
@@ -1687,7 +1693,12 @@ static class Program
         await Confirm();
         await Click(shell, "cl.quarantine");
         MainList(shell).SelectedIndex = 0;
+        var lote = ((Row)MainList(shell).SelectedItem).Title;
         await Click(shell, "cl.delete");
+        await Until(() => shell.DialogOpen, "confirmacao de exclusao");
+        // Regressao dd39b75: o lote vem num paragrafo proprio, depois de uma linha em branco, sem estourar o dialogo.
+        Check("limpeza: confirmacao de exclusao mostra o lote em paragrafo proprio", Texts((DependencyObject)shell.Content).Any(t => t.Length > lote.Length + 2 && t.EndsWith("\n\n" + lote)), lote);
+        Measured(shell, "confirmacao de exclusao do lote");
         await Confirm();
         Check("limpeza: exclusao definitiva", !cached.Any(File.Exists) && new Batches(data.Env).List([sandbox]).All(b => b.Count == 0));
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Não lançado
+
+- **Testes de regressão da camada de tela (`tests/Vazante.UiTests/Program.cs`):** quarentena abre com o lote marcado e a exclusão ligada (f6fa151), confirmação de exclusão mostra o lote em parágrafo próprio e sem estourar o diálogo (dd39b75), e o aviso de programa sem desinstalador vem antes do fabricante (6561081).
+
 ## 3.4.0 (2026-12-09)
 
 - **Armazenamento acionável (`StorageScreen.cs`):** a aba **Maiores arquivos** agora permite **Abrir pasta** e enviar arquivos grandes diretamente para a **Quarentena reversível** (`Quarentena…` com confirmação segura, bloqueando pastas críticas do sistema como Windows, Program Files, ProgramData e AppData); a aba **Pastas** também ganhou **Abrir pasta** para a subpasta selecionada.
