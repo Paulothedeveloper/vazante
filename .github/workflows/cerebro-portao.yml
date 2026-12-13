@@ -1,0 +1,16 @@
+# Cérebro Global: portão obrigatório (fluxo + trailer Cerebro: + registro no servidor). Gerado por `cerebro adotar`.
+name: cerebro-portao
+on:
+  push:
+  pull_request:
+jobs:
+  cerebro-portao:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: Paulothedeveloper/fluxo-vivo/clientes/github-action@main
+        with:
+          cerebro-token: ${{ secrets.CEREBRO_TOKEN }}
+          exigir-fluxo: "true"
