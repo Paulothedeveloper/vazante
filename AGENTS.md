@@ -66,16 +66,23 @@ Em projetos com design firmado, preserve logo, iconografia, tipografia, paleta, 
 - Execute build, testes automatizados (motor + UI) e inspeção visual antes/depois no mesmo estado e tamanho de tela. Verifique fluxos vizinhos quando alterar componentes compartilhados.
 - Revise o diff final, corrija regressões introduzidas e repita as verificações afetadas. Na entrega, diferencie build, testes automatizados e verificação do app em execução, indicando o que ficou pendente.
 
-<!-- fluxo-vivo:inicio -->
-## Fluxo Vivo (regra do Paulo, obrigatória)
-Projeto: **ALVA**.
-Fonte da verdade dos fluxogramas: https://cerebro.paulocodex.com e o MCP `cerebro`. Não existe trabalho sem fluxograma real.
-
-1. ANTES de criar ou mudar qualquer feature (tela, rota, função, comando, rotina, tabela), abra o fluxo dela (MCP `cerebro` ou https://cerebro.paulocodex.com; no disco: `02 - VAULT - FLUXOGRAMA/06 - Mapas/`).
-2. Projeto sem cofre começa com `python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" init . --nome "<Projeto>" --repo .` (os mapas ficam DENTRO do repositório).
-3. Feature nova sem fluxo: `python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" feature "<nome>"` cria o fluxo já com os itens do código; complete os PREENCHER lendo o código.
-4. NA MESMA SESSÃO da mudança: atualize o fluxo da feature (Entrada, Passos, Saída, Exceções, Furos, com `arquivo:linha`), rode `python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" validar` (tem de dar 0) e `python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" cobertura` (100% ou falta justificada em `fluxo.json > justificadas`).
-5. Não entregue com falta sem justificativa. Furo achado vai para `FUROS.md`; nunca esconda.
-6. ANTES de criar ou mudar funcionalidade que grave dado ou envolva mais de um ator/portal: abra ou crie o processo (`python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" processo novo <nome>`), declare efeitos por portal e invariantes, gere o teste de cenário (`python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" processo teste <nome> --alvo pytest|vitest|playwright`), faça passar, rode `python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" impacto` e `python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" processo validar`. Sem isso a tarefa NÃO está pronta.
-7. Faça commit e push para o GitHub: o servidor recalcula pelo webhook. Sem push, a central não vê a mudança.
-<!-- fluxo-vivo:fim -->
+<!-- cerebro:inicio -->
+## Cérebro Global (regra raiz do Paulo, obrigatória para TODA IA em TODO trabalho de desenvolvimento)
+Hub: https://cerebro.paulocodex.com, MCP `cerebro`, CLI `cerebro`. Substitui e inclui a regra do Fluxo Vivo.
+1. INÍCIO: chame `inicio_de_tarefa` (MCP `cerebro`) ou `cerebro inicio -d "<pedido>"` e leia lições, erros parecidos,
+   ferramentas recomendadas e o fluxo do projeto ANTES de mexer.
+2. ANTES de mudar funcionalidade que grave dado ou envolva mais de um ator: crie/atualize o processo (fluxo `.canvas`,
+   `fluxo feature`, `fluxo processo`) e o teste de cenário.
+3. NA HORA em que acontecem, registre erro (sintoma, causa, correção, prova, regra), acerto e decisão
+   (`registrar_erro|acerto|decisao` ou `cerebro erro|acerto|decisao`). Antes de tentar de novo: `cerebro licoes <busca>`.
+4. QUEM CRIA, LIMPA: registre todo temporário que criar (worktree, clone, servidor ou processo em segundo plano,
+   emulador, pasta de build de prova, scratch) com `cerebro temporario <tipo> <alvo>`. Ao terminar, limpe. Nunca apague
+   direto: `cerebro limpeza --aplicar` move para a quarentena do guardião (restaurável). Depois de rodada intensiva ou
+   build de release: `cerebro limpeza` (relatório).
+5. FIM: atualize os fluxos, rode o portão (`fluxo validar`, `fluxo cobertura`, `fluxo processo validar`) e chame
+   `fim_de_tarefa` ou `cerebro fim --resumo "..." --testes "comando e resultado"`. Sem APROVADO a tarefa não está pronta.
+6. COMMIT com trailer `Cerebro: <id do registro>` (o hook global põe sozinho quando há registro) e push. O CI
+   `cerebro-portao` reprova push sem trailer ou com portão vermelho.
+7. Sem rede o CLI guarda na fila e reenvia: não é motivo para pular. Pular só com `CEREBRO_PULAR=1` autorizado pelo
+   Paulo (fica registrado). Fluxo Vivo: `python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" init|feature|validar|cobertura` (sem cofre: `init`).
+<!-- cerebro:fim -->
