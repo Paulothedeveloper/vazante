@@ -1,7 +1,7 @@
 <!-- cerebro:inicio -->
 ## Cérebro Global (regra raiz do Paulo, obrigatória para TODA IA em TODO trabalho de desenvolvimento)
-Hub https://cerebro.paulocodex.com (MCP `cerebro`, CLI `cerebro`); substitui e inclui a regra do Fluxo Vivo:
-`python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" init|feature|validar|cobertura` (sem cofre: `init`).
+Hub https://cerebro.paulocodex.com (MCP `cerebro`, CLI `cerebro`); substitui e inclui a regra do Fluxo Vivo (sem cofre: `init`):
+`python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" init|feature|validar|cobertura`
 1. INÍCIO: `inicio_de_tarefa` (MCP) ou `cerebro inicio -d "<pedido>"`; leia lições, erros parecidos, ferramentas e o
    fluxo do projeto ANTES de mexer. Mudança que grava dado ou envolve 2+ atores: antes, processo (`.canvas`,
    `fluxo feature`, `fluxo processo`) e teste de cenário.
