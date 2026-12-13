@@ -11,8 +11,9 @@ Hub: https://cerebro.paulocodex.com, MCP `cerebro`, CLI `cerebro`. Substitui e i
    emulador, pasta de build de prova, scratch) com `cerebro temporario <tipo> <alvo>`. Ao terminar, limpe. Nunca apague
    direto: `cerebro limpeza --aplicar` move para a quarentena do guardião (restaurável). Depois de rodada intensiva ou
    build de release: `cerebro limpeza` (relatório).
-5. FIM: atualize os fluxos, rode o portão (`fluxo validar`, `fluxo cobertura`, `fluxo processo validar`) e chame
-   `fim_de_tarefa` ou `cerebro fim --resumo "..." --testes "comando e resultado"`. Sem APROVADO a tarefa não está pronta.
+5. FIM: atualize os fluxos, rode o portão (`fluxo validar`, `fluxo cobertura`, `fluxo processo validar`,
+   `fluxo impacto --desde <base>`) e chame `fim_de_tarefa` ou `cerebro fim --resumo "..." --testes "..."`.
+   Sem APROVADO a tarefa não está pronta.
 6. COMMIT com trailer `Cerebro: <id do registro>` (o hook global põe sozinho quando há registro) e push. O CI
    `cerebro-portao` reprova push sem trailer ou com portão vermelho.
 7. Sem rede o CLI guarda na fila e reenvia: não é motivo para pular. Pular só com `CEREBRO_PULAR=1` autorizado pelo
