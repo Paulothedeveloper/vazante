@@ -1,0 +1,14 @@
+{
+  "nome": "ALVA",
+  "repo": ".",
+  "mapas": "02 - VAULT - FLUXOGRAMA/06 - Mapas",
+  "vaults": [
+    "02 - VAULT - FLUXOGRAMA",
+    "03 - VAULT - CONHECIMENTO"
+  ],
+  "ignorar": [],
+  "justificadas": {},
+  "features": {},
+  "exigir_features": true,
+  "proibir_travessao": true
+}

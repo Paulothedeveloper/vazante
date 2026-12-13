@@ -1,0 +1,3 @@
+Ferramentas do Fluxo Vivo. Rode a partir da raiz do projeto:
+  python "D:/Projetos do Claude/_FERRAMENTAS/fluxo-vivo/fluxo.py" validar
+Saídas geradas aqui: inventario.json, cobertura.json, cobertura.txt.
