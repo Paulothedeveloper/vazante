@@ -29,5 +29,6 @@ Todo mapa tem as faixas **Exceções** (casos reais de erro do código, com linh
 
 | # | Mapa | Responde |
 |---|---|---|
+| 00 | [[00 Feature vazante.canvas\|Feature vazante]] | Fluxo completo do aplicativo desktop Vazante (entrada, telas, motor seguro e recuperacao forense) |
 
 Voltar: [[Home]]
