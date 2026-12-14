@@ -15,7 +15,7 @@ Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR,
 - Organizar: move arquivos soltos para subpastas por tipo no idioma atual (reaproveitando pastas existentes), com desfazer.
 - Programas: exibe o ícone de cada aplicativo, filtra por desinstalador/tamanho/fabricante, abre o desinstalador oficial e varre sobras pós-desinstalação (pastas, atalhos e registro em allowlist), enviando arquivos para a quarentena reversível com backup automático `.reg` para restauração completa.
 - Lixeira: restaura ou apaga somente os itens listados.
-- Recuperação: procura arquivos apagados em unidades **NTFS** (com `$ATTRIBUTE_LIST` e detecção de clusters zerados por TRIM), **exFAT** e **FAT32**, realiza **varredura profunda por assinatura** (*File Carving*) e lê **Cópias de Sombra do Windows (VSS)**, com filtros por estado e categoria, data de modificação e prévia segura em memória antes de copiar para outra unidade.
+- Recuperação: motor forense somente leitura para unidades **NTFS** (`$ATTRIBUTE_LIST` + detecção TRIM), **exFAT**, **FAT32** (LFN), **unidades `RAW` / formatadas** (reconstrução pós-Quick Format por vestígios da `$MFT` + *File Carving* em setores de 512 B com blocos sequenciais de 4 MB, parser real de JPEG/EXIF, vídeos MP4/MOV/CR3 até 8 GB, RAW de câmeras CR2/CR3/NEF/ARW/DNG/HEIC e diagnóstico TRIM ao vivo) e **Cópias de Sombra (VSS)**, com filtros por estado/categoria e prévia segura em memória antes de gravar em outra unidade.
 - Desempenho e Atividade: diagnóstico de memória e processos com ícone, descrição/fabricante, filtros (`Aplicativos`, `Pesados`, `Sistema`), modo **Ao vivo**, modal de **Detalhes** com veredito de segurança, ações para **Encerrar / Encerrar árvore / Prioridade / Liberar RAM / Abrir pasta** (protegendo processos críticos do Windows) e central de **Atividade** com resumo de impacto, inspeção de lotes, exportação CSV e limpeza do histórico.
 - Tabelas ordenáveis pelos cabeçalhos, filtros instantâneos nas abas e listas, e seleção em lote nas listas marcáveis.
 
@@ -28,7 +28,7 @@ Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR,
 ## Limites
 
 - A quarentena fica na mesma unidade: o espaço só é liberado ao excluir o lote.
-- Recuperação exige administrador, lê NTFS, exFAT, FAT32 e Cópias de Sombra (VSS) somente em modo leitura e grava somente em outra unidade. Arquivos comprimidos ou com espaço já reaproveitado não voltam; em SSD o TRIM costuma zerar clusters no volume ativo (quando houver Cópia de Sombra ativa, o arquivo ainda pode voltar por ela).
+- Recuperação exige administrador, lê NTFS, exFAT, FAT32, volumes RAW/formatados e Cópias de Sombra (VSS) somente em modo leitura e grava somente em outra unidade. Em formatação rápida (cartões SD, pen drives, HDs/SSDs sem TRIM) a recuperação é alta; em formatação completa ou SSD onde o TRIM zerou os blocos fisicamente, nenhum software recupera (o Vazante avisa quando >= 98% dos setores estão zerados).
 - A janela elevada só faz Recuperação.
 - Cada operação pode ser cancelada entre itens; o que já foi feito permanece feito.
 

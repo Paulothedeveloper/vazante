@@ -571,7 +571,8 @@ static class Program
             new(1, "relatorio-trim.pdf", @"Documentos\2026", 120_000, 120_000, now, null, [], Recoverability.Good, TrimZeroed: true, SourceKind: RecoverySource.Ntfs),
             new(2, "instalador-app.exe", @"_assinaturas\Programas", 14_500_000, 14_500_000, null, null, [], Recoverability.Good, SourceKind: RecoverySource.Carved),
             new(3, "contrato-vss.txt", @"_copia-de-sombra\HarddiskVolumeShadowCopy1\Docs", 48, 48, now, "Conteudo recuperado com seguranca na memoria."u8.ToArray(), [], Recoverability.Good, SourceKind: RecoverySource.ShadowCopy),
-            new(4, "foto-ferias.jpg", @"Fotos\2026", 3_800_000, 3_800_000, now, null, [], Recoverability.Partial, SourceKind: RecoverySource.Ntfs),
+            new(4, "foto-ferias.cr3", @"_formatado-ntfs\DCIM\100CANON", 32_800_000, 32_800_000, now, null, [], Recoverability.Good, SourceKind: RecoverySource.Formatted),
+            new(5, "video-drone.mp4", @"Fotos\2026", 3_800_000, 3_800_000, now, null, [], Recoverability.Partial, SourceKind: RecoverySource.Ntfs),
         ];
         recScreen.Render();
         await Idle();
@@ -580,6 +581,8 @@ static class Program
         var rows = rcList.Items.Cast<Row>().ToList();
         Check("3.2.0 recuperacao: mostra TRIM zerado", rows.Any(r => r.Info == Loc.T("rc.trimzero")));
         Check("3.2.0 recuperacao: mostra assinatura e copia de sombra", rows.Any(r => r.Info == Loc.T("rc.carved")) && rows.Any(r => r.Info == Loc.T("rc.shadow")));
+        Check("3.5.0 recuperacao: mostra reconstruido e botao Midia formatada / RAW",
+            rows.Any(r => r.Info == Loc.T("rc.rebuilt")) && Find(rec, "rc.formatted") is Button { IsEnabled: true });
         Check("3.2.0 recuperacao: mostra data modificado", rows.Any(r => r.Extra.Length > 0));
         Measured(rec, "3.2.0 recuperacao completa");
         Shot(rec, "v320-recuperacao-completa");

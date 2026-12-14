@@ -45,20 +45,21 @@ static class RecoveryV32Tests
             var decoy = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9 };
             decoy.CopyTo(disk, 10 * cs);
 
-            // Cluster 12: JPEG livre
-            var jpg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x11, 0x22, 0x33, 0xFF, 0xD9 };
+            // Cluster 12: JPEG livre (SOI + APP0 + SOS + EOI)
+            var jpg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46, 0xFF, 0xDA, 0x00, 0x04, 0x01, 0x02, 0x11, 0x22, 0xFF, 0xD9 };
             jpg.CopyTo(disk, 12 * cs);
 
-            // Cluster 15: PNG livre
-            var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82 };
+            // Cluster 15: PNG livre (sig + IEND chunk com tamanho 0)
+            var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82 };
             png.CopyTo(disk, 15 * cs);
 
             // Cluster 20: PDF livre
             "%PDF-1.7\nhello world\n%%EOF"u8.ToArray().CopyTo(disk, 20 * cs);
 
-            // Cluster 25: DOCX (ZIP com word/document.xml)
+            // Cluster 25: DOCX (ZIP com nameLen=17 e word/document.xml)
             var docx = new byte[120];
             new byte[] { 0x50, 0x4B, 0x03, 0x04 }.CopyTo(docx, 0);
+            BinaryPrimitives.WriteUInt16LittleEndian(docx.AsSpan(26), 17);
             "word/document.xml"u8.ToArray().CopyTo(docx, 30);
             new byte[] { 0x50, 0x4B, 0x05, 0x06 }.CopyTo(docx, 80);
             docx.CopyTo(disk, 25 * cs);
@@ -168,6 +169,117 @@ static class RecoveryV32Tests
             Assert.Throws<InvalidOperationException>(() => RegBackup.Delete(s.Env, @"..\fora"));
             RegBackup.Delete(s.Env, rec.Id);
             Assert.Equal(0, RegBackup.List(s.Env).Count, "backup removido");
+        });
+
+        test("Forense 3.5: JPEG com thumbnail EXIF (FF D9 interno) em setor 512 B desalinhado volta 100% inteiro", s =>
+        {
+            // Monta JPEG real: SOI + APP1 EXIF contendo FF D9 falso + SOS + entropia com FF 00 stuffing + EOI final
+            using var jpgMs = new MemoryStream();
+            jpgMs.Write([0xFF, 0xD8]); // SOI
+            var exifPayload = new byte[120];
+            "Exif\0\0"u8.CopyTo(exifPayload);
+            exifPayload[40] = 0xFF; exifPayload[41] = 0xD8; // mini thumbnail SOI
+            exifPayload[80] = 0xFF; exifPayload[81] = 0xD9; // FF D9 INTERNO do thumbnail! (carver antigo cortava aqui!)
+            jpgMs.Write([0xFF, 0xE1]);
+            jpgMs.Write([(byte)((exifPayload.Length + 2) >> 8), (byte)((exifPayload.Length + 2) & 0xFF)]);
+            jpgMs.Write(exifPayload);
+            jpgMs.Write([0xFF, 0xDA, 0x00, 0x04, 0x01, 0x02]); // SOS (len=4)
+            var scanData = new byte[4000];
+            Array.Fill(scanData, (byte)0x55);
+            scanData[500] = 0xFF; scanData[501] = 0x00; // byte stuffing valido
+            scanData[1000] = 0xFF; scanData[1001] = 0xD0; // RST0 valido
+            jpgMs.Write(scanData);
+            jpgMs.Write([0xFF, 0xD9]); // EOI verdadeiro
+            var expectedJpg = jpgMs.ToArray();
+
+            // Planta no offset 512 (desalinhado de cluster 4096!) numa imagem RAW sem boot sector
+            var rawDisk = new byte[65536];
+            expectedJpg.CopyTo(rawDisk, 512);
+
+            using var session = new RecoverySession(s.Env, () => new MemoryStream(rawDisk), 0xBEEF, []);
+            var scan = session.ScanFormattedAsync().GetAwaiter().GetResult();
+            var jpg = scan.Files.Single(f => f.Name.EndsWith(".jpg"));
+            Assert.Equal(Recoverability.Good, jpg.State, "JPEG completo");
+            Assert.Equal((long)expectedJpg.Length, jpg.Size, "nao cortou no FF D9 do thumbnail EXIF");
+            Assert.Equal(512L, jpg.ByteOffset, "encontrado em fronteira de 512 B");
+
+            var dest = s.Dir("destino-jpg-exif");
+            var rec = session.RecoverAsync([jpg], dest).GetAwaiter().GetResult();
+            Assert.True(rec.Files[0].Path is not null && File.ReadAllBytes(rec.Files[0].Path!).SequenceEqual(expectedJpg), "bytes identicos ao JPEG original");
+        });
+
+        test("Forense 3.5: ISO BMFF (MP4, Canon CR3, iPhone HEIC) + PDF incremental (ultimo %%EOF) em disco RAW", s =>
+        {
+            byte[] Box(string fourcc, int payloadLen)
+            {
+                var b = new byte[8 + payloadLen];
+                BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(0, 4), (uint)b.Length);
+                Encoding.ASCII.GetBytes(fourcc).CopyTo(b, 4);
+                Array.Fill(b, (byte)0x2A, 8, payloadLen);
+                return b;
+            }
+            byte[] Ftyp(string brand)
+            {
+                var b = new byte[20];
+                BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(0, 4), 20);
+                "ftyp"u8.CopyTo(b.AsSpan(4));
+                Encoding.ASCII.GetBytes(brand).CopyTo(b, 8);
+                return b;
+            }
+
+            var mp4 = Ftyp("isom").Concat(Box("free", 16)).Concat(Box("mdat", 6000)).Concat(Box("moov", 200)).ToArray();
+            var cr3 = Ftyp("crx ").Concat(Box("moov", 120)).Concat(Box("mdat", 3000)).ToArray();
+            var heic = Ftyp("heic").Concat(Box("meta", 100)).Concat(Box("mdat", 2000)).ToArray();
+            var pdf = "%PDF-1.7\n1 0 obj\n(v1)\nendobj\n%%EOF\n2 0 obj\n(v2-atualizado)\nendobj\n%%EOF\n"u8.ToArray();
+
+            var rawDisk = new byte[128 * 1024];
+            mp4.CopyTo(rawDisk, 1024);
+            cr3.CopyTo(rawDisk, 16384);
+            heic.CopyTo(rawDisk, 32768);
+            pdf.CopyTo(rawDisk, 49152);
+
+            using var session = new RecoverySession(s.Env, () => new MemoryStream(rawDisk), 0xCA33, []);
+            var scan = session.ScanFormattedAsync().GetAwaiter().GetResult();
+
+            var fMp4 = scan.Files.Single(f => f.Name.EndsWith(".mp4"));
+            var fCr3 = scan.Files.Single(f => f.Name.EndsWith(".cr3"));
+            var fHeic = scan.Files.Single(f => f.Name.EndsWith(".heic"));
+            var fPdf = scan.Files.Single(f => f.Name.EndsWith(".pdf"));
+
+            Assert.Equal((long)mp4.Length, fMp4.Size, "MP4 completo com mdat+moov");
+            Assert.Equal(Recoverability.Good, fMp4.State);
+            Assert.Equal((long)cr3.Length, fCr3.Size, "Canon CR3 completo");
+            Assert.Equal((long)heic.Length, fHeic.Size, "iPhone HEIC completo");
+            Assert.Equal((long)pdf.Length, fPdf.Size, "PDF ate o ULTIMO %%EOF");
+
+            var dest = s.Dir("destino-raw-multi");
+            var res = session.RecoverAsync([fMp4, fCr3, fHeic, fPdf], dest).GetAwaiter().GetResult();
+            Assert.Equal(4, res.Files.Count(f => f.Path is not null && f.Outcome == Recoverability.Good));
+            Assert.True(File.ReadAllBytes(res.Files[0].Path!).SequenceEqual(mp4), "MP4 recuperado bit a bit");
+        });
+
+        test("Forense 3.5: Quick Format / boot zerado reconstroi nomes originais via MFT Remnants e detecta TRIM 100%", s =>
+        {
+            // Simula Quick Format / RAW: zera completamente o boot sector da imagem NTFS
+            var wiped = NtfsImage.Build();
+            Array.Clear(wiped, 0, 512);
+
+            using (var session = new RecoverySession(s.Env, () => new MemoryStream(wiped), 0xF023, []))
+            {
+                var scan = session.ScanFormattedAsync().GetAwaiter().GetResult();
+                var nota = scan.Files.Single(f => f.Name == "nota.txt");
+                Assert.Equal(RecoverySource.Formatted, nota.SourceKind, "reconstruido via MFT Remnant");
+                var prev = session.ReadPreview(nota);
+                Assert.Equal("conteudo residente", Encoding.UTF8.GetString(prev!));
+            }
+
+            // Disco 100% zerado (TRIM / Full Format) sinaliza TrimSuspected imediatamente
+            var zeroDisk = new byte[128 * 1024];
+            using (var sZero = new RecoverySession(s.Env, () => new MemoryStream(zeroDisk), 0x0000, []))
+            {
+                var zScan = sZero.ScanFormattedAsync().GetAwaiter().GetResult();
+                Assert.True(zScan.TrimSuspected && zScan.ZeroPercent >= 99.9, $"trim={zScan.TrimSuspected} zero%={zScan.ZeroPercent}");
+            }
         });
     }
 

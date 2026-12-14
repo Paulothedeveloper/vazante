@@ -135,9 +135,14 @@ public static class Native
         throw new IOException($"MoveFileEx {error}", unchecked((int)0x80070000) | error);
     }
 
-    /// <summary>Volume bruto, somente leitura. Exige admin.</summary>
-    public static Stream OpenVolumeReadOnly(char letter)
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool DeviceIoControl(SafeFileHandle hDevice, uint ioControlCode, IntPtr inBuf, uint inSize, out long outLength, uint outSize, out uint returned, IntPtr overlapped);
+
+    /// <summary>Volume bruto, somente leitura (funciona inclusive em unidades RAW). Exige admin.</summary>
+    public static (Stream Stream, long Length) OpenVolumeReadOnlyWithLength(char letter)
     {
+        const uint ioctlDiskGetLengthInfo = 0x0007405C;
         var h = CreateFileW($@"\\.\{letter}:", GenericRead, FileShare.ReadWrite, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
         if (h.IsInvalid)
         {
@@ -145,8 +150,12 @@ public static class Native
             h.Dispose();
             throw new IOException($"CreateFile {error}", unchecked((int)0x80070000) | error);
         }
-        return new FileStream(h, FileAccess.Read, 1);
+        long length = DeviceIoControl(h, ioctlDiskGetLengthInfo, IntPtr.Zero, 0, out var len, 8, out _, IntPtr.Zero) && len > 0 ? len : 0;
+        return (new FileStream(h, FileAccess.Read, 1), length);
     }
+
+    /// <summary>Volume bruto, somente leitura. Exige admin.</summary>
+    public static Stream OpenVolumeReadOnly(char letter) => OpenVolumeReadOnlyWithLength(letter).Stream;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct MemoryStatus

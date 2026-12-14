@@ -23,22 +23,25 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
     Stream? source;
     IVolumeParser? parser;
 
-    /// <summary>Sessao sobre um volume real (instancia elevada). Somente leitura.</summary>
+    /// <summary>Sessao sobre um volume real (instancia elevada, inclusive RAW). Somente leitura.</summary>
     public static RecoverySession ForVolume(Env env, char letter, IReadOnlyList<string> zones) =>
-        new(env, () => new AlignedStream(Native.OpenVolumeReadOnly(letter)),
-            env.Identify($@"{letter}:\")?.Volume ?? throw new IOException("unidade nao encontrada"), zones);
+        new(env, () =>
+        {
+            var (s, len) = Native.OpenVolumeReadOnlyWithLength(letter);
+            return new AlignedStream(s, 4096, len > 0 ? len : null);
+        }, env.Identify($@"{letter}:\")?.Volume ?? (uint)char.ToUpperInvariant(letter), zones);
 
     static IVolumeParser OpenParser(Stream stream)
     {
         var boot = new byte[512];
         stream.Position = 0;
         if (stream.ReadAtLeast(boot, 512, throwOnEndOfStream: false) < 512)
-            throw new InvalidDataException("setor de boot ilegivel");
+            return new RawVolumeParser(stream, stream.Length);
         stream.Position = 0;
         if (NtfsParser.IsNtfsBoot(boot)) return new NtfsParser(stream);
         if (ExFatParser.IsExFatBoot(boot)) return new ExFatParser(stream);
         if (Fat32Parser.IsFat32Boot(boot)) return new Fat32Parser(stream);
-        throw new InvalidDataException("sistema de arquivos nao suportado (use NTFS, exFAT ou FAT32)");
+        return new RawVolumeParser(stream, stream.Length);
     }
 
     public Task<IReadOnlyList<DeletedFile>> ScanAsync(IProgress<long>? progress = null, CancellationToken ct = default) => Task.Run(() =>
@@ -53,21 +56,43 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         return found;
     }, ct);
 
-    /// <summary>Varredura profunda por assinatura (File Carving) sobre clusters livres do volume ja aberto.</summary>
+    /// <summary>Varredura profunda por assinatura (File Carving 512 B em blocos de 4 MB, sem teto de 2 GB).</summary>
     public Task<IReadOnlyList<DeletedFile>> CarveAsync(IProgress<long>? progress = null, CancellationToken ct = default, long? maxClusters = null) => Task.Run(() =>
     {
         opLock ??= OpLock.Acquire(env.LockName);
-        if (parser is null)
+        if (source is null || parser is null)
         {
             source?.Dispose();
             source = openSource();
             parser = OpenParser(source);
-            // Garante $Bitmap / Allocation Bitmap carregado antes de esculpir clusters livres.
             _ = parser.ScanDeleted(null, ct);
         }
         var current = parser;
-        return FileCarver.CarveFreeClusters(current.ClusterSize, current.TotalClusters, current.IsAllocated, current.ReadCluster,
-            startCluster: 2, maxClusters: maxClusters, progress: progress, ct: ct);
+        var totalBytes = source.Length > 0 ? source.Length : current.TotalClusters * current.ClusterSize;
+        var isRaw = current is RawVolumeParser;
+        var maxBytes = maxClusters is > 0 ? maxClusters.Value * current.ClusterSize : (long?)null;
+        var prog = progress is null ? null : new Progress<ForensicScanProgress>(p => progress.Report(p.BytesRead / Math.Max(current.ClusterSize, 512)));
+        var res = FileCarver.CarveStream(source, totalBytes,
+            skipByteOffset: isRaw ? null : off => current.IsAllocated(off / current.ClusterSize) == true,
+            startOffset: 0, maxBytes: maxBytes, progress: prog, ct: ct);
+        return res.Files;
+    }, ct);
+
+    /// <summary>
+    /// Recuperacao forense completa de midia formatada ou RAW (cartao SD, pen drive, SSD externo):
+    /// combina reconstrucao de nomes ($MFT Remnants) + carving cirurgico por setor de 512 B + diagnostico TRIM.
+    /// </summary>
+    public Task<ForensicScanResult> ScanFormattedAsync(IProgress<ForensicScanProgress>? progress = null, CancellationToken ct = default, long? maxBytes = null) => Task.Run(() =>
+    {
+        opLock ??= OpLock.Acquire(env.LockName);
+        if (source is null)
+        {
+            source = openSource();
+            parser = OpenParser(source);
+        }
+        var totalBytes = source.Length > 0 ? source.Length : (parser?.TotalClusters ?? 0) * (parser?.ClusterSize ?? 512);
+        var hint = parser is NtfsParser ntfs ? ntfs.ClusterSize : 4096;
+        return FormatRemnants.ScanFormattedMedia(source, totalBytes, hint, maxBytes, progress, ct);
     }, ct);
 
     /// <summary>Varre Copias de Sombra (VSS) do Windows comparando contra o volume ativo.</summary>
@@ -97,6 +122,17 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         }
         if (file.Resident is not null)
             return file.Resident.Length <= cap ? file.Resident : file.Resident[..cap];
+        if (file.ByteOffset is { } rawOff && source is not null)
+        {
+            try
+            {
+                source.Position = rawOff;
+                var buf = new byte[cap];
+                var got = source.ReadAtLeast(buf, cap, throwOnEndOfStream: false);
+                return got > 0 ? buf[..got] : null;
+            }
+            catch (Exception e) when (e is IOException or ArgumentException) { return null; }
+        }
         if (parser is null || file.Runs.Count == 0) return null;
 
         var clusterSize = parser.ClusterSize;
@@ -129,7 +165,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
 
     public Task<RecoverResult> RecoverAsync(IReadOnlyList<DeletedFile> files, string destination, IProgress<int>? progress = null, CancellationToken ct = default) => Task.Run(() =>
     {
-        if (parser is null && files.Any(f => f.DirectPath is null && f.Resident is null))
+        if (source is null && parser is null && files.Any(f => f.DirectPath is null && f.Resident is null))
             throw new InvalidOperationException("faca a varredura antes");
         var results = new List<RecoveredFile>();
         if (!Directory.Exists(destination)) return new RecoverResult(null, results, Error: "nao encontrado");
@@ -235,6 +271,21 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
                 }
             }
             else if (file.Resident is not null) output.Write(file.Resident);
+            else if (file.ByteOffset is { } rawOff && source is not null)
+            {
+                source.Position = rawOff;
+                var buf = new byte[65536];
+                long remaining = file.Size;
+                while (remaining > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var want = (int)Math.Min(buf.Length, remaining);
+                    var got = source.ReadAtLeast(buf.AsSpan(0, want), want, throwOnEndOfStream: false);
+                    if (got <= 0) { outcome = Recoverability.Partial; break; }
+                    output.Write(buf, 0, got);
+                    remaining -= got;
+                }
+            }
             else
             {
                 var size = parser!.ClusterSize;

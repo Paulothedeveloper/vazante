@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.5.0 (2026-12-14)
+
+- **Motor Forense de Recuperação de Mídia Formatada e `RAW` (Cartão SD, Pen Drive, SSD/HD Externo):**
+  - **Fim do teto de 2 GB + Leitura sequencial em blocos de 4 MB (`FileCarver.cs`, `Native.cs`):** consulta o tamanho físico exato do volume via `IOCTL_DISK_GET_LENGTH_INFO` e varre o dispositivo inteiro em blocos sequenciais de 4 MB alinhados por **setor de 512 bytes** (encontrando arquivos mesmo quando a formatação trocou o sistema de arquivos ou o tamanho/offset do cluster).
+  - **Parsers cirúrgicos de precisão forense:**
+    - **JPEG com parser real de marcadores (`SOI → APPn/EXIF → SOS → EOI`):** pula o thumbnail EXIF pelo tamanho exato do cabeçalho e nunca mais corta fotos de câmera/celular no `FF D9` interno (até 64 MB).
+    - **ISO BMFF 64-bit (`MP4`, `MOV`, `M4V`, `3GP`, `HEIC`, `CR3`):** caminha boxes reais (`ftyp`, `mdat`, `moov`, `wide`, `free`, `meta`, `largesize` 64-bit) recuperando vídeos de até **8 GB** (antes cortados em 16 MB) e validando `mdat + moov`.
+    - **Formatos profissionais de câmera e mídia:** Canon `CR2`/`CR3`, Nikon `NEF`, Sony `ARW`, Adobe `DNG`, Olympus `ORF`, Panasonic `RW2`, Fuji `RAF`, `HEIC`/`HEIF`, `TIFF`, `PNG` (walker real de chunks até `IEND`), `PDF` (até o último `%%EOF` em atualizações incrementais), `ZIP`/`DOCX`/`XLSX`/`PPTX`/`ODT`/`APK` (EOCD com comentário), `7Z`, `RAR4`/`RAR5`, `MKV`/`WebM`, `AVI`, `WAV`, `FLAC`, `MP3`, `SQLite`, `MSI` e `PE EXE`.
+  - **Reconstrução pós-Formatação Rápida (`FormatRemnants.cs`) + Suporte a unidades `RAW` (`RawVolumeParser`, `SystemInfo.RecoveryDisks`):** varre registros `FILE` da `$MFT` antiga sobreviventes fora da nova tabela para devolver **nomes, pastas e datas originais** mesmo com o setor de boot zerado; permite abrir unidades `RAW` / corrompidas e exibe progresso em `GB de GB` + **alerta automático imediato quando >= 98% dos setores estão zerados (TRIM ou formatação completa)**.
+
 ## 3.4.0 (2026-12-09)
 
 - **Armazenamento acionável (`StorageScreen.cs`):** a aba **Maiores arquivos** agora permite **Abrir pasta** e enviar arquivos grandes diretamente para a **Quarentena reversível** (`Quarentena…` com confirmação segura, bloqueando pastas críticas do sistema como Windows, Program Files, ProgramData e AppData); a aba **Pastas** também ganhou **Abrir pasta** para a subpasta selecionada.

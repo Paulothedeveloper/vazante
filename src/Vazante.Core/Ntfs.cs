@@ -9,14 +9,14 @@ public readonly record struct Run(long Lcn, long Clusters);
 
 public enum Recoverability { Good, Partial, Lost }
 
-public enum RecoverySource { Ntfs, Carved, Fat32, ExFat, ShadowCopy }
+public enum RecoverySource { Ntfs, Carved, Fat32, ExFat, ShadowCopy, Formatted }
 
 public sealed record DeletedFile(long Record, string Name, string Folder, long Size, long Initialized, DateTime? ModifiedUtc,
     byte[]? Resident, IReadOnlyList<Run> Runs, Recoverability State,
-    bool TrimZeroed = false, RecoverySource SourceKind = RecoverySource.Ntfs, string? DirectPath = null);
+    bool TrimZeroed = false, RecoverySource SourceKind = RecoverySource.Ntfs, string? DirectPath = null, long? ByteOffset = null);
 
-/// <summary>Leitura alinhada em setor (exigencia do volume bruto) sobre qualquer stream.</summary>
-public sealed class AlignedStream(Stream inner, int sector = 4096) : Stream
+/// <summary>Leitura alinhada em setor (exigencia do volume bruto) sobre qualquer stream ou volume Win32.</summary>
+public sealed class AlignedStream(Stream inner, int sector = 4096, long? knownLength = null) : Stream
 {
     long position;
 
@@ -50,7 +50,7 @@ public sealed class AlignedStream(Stream inner, int sector = 4096) : Stream
     public override bool CanRead => true;
     public override bool CanSeek => true;
     public override bool CanWrite => false;
-    public override long Length => inner.Length;
+    public override long Length => knownLength is > 0 ? knownLength.Value : inner.Length;
     public override long Seek(long offset, SeekOrigin origin) => origin switch
     {
         SeekOrigin.Begin => position = offset,
