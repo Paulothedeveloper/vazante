@@ -167,6 +167,23 @@ public static class Native
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
 
+    [DllImport("shell32.dll")]
+    static extern int SHUpdateRecycleBinIcon();
+
+    [DllImport("shell32.dll")]
+    static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+    /// <summary>Avisa o Explorer e o Desktop que a Lixeira mudou (atualiza o icone imediatamente).</summary>
+    public static void NotifyRecycleBinChanged()
+    {
+        try
+        {
+            _ = SHUpdateRecycleBinIcon();
+            SHChangeNotify(0x00001000 /* SHCNE_UPDATEDIR */, 0x0000 /* SHCNF_IDLIST */, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch (Exception) { }
+    }
+
     /// <summary>Codigo estavel de motivo (a UI traduz).</summary>
     public static string Reason(Exception e) => e is UnauthorizedAccessException ? "acesso negado" : (e.HResult & 0xFFFF) switch
     {

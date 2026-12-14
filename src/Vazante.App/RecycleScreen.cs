@@ -77,7 +77,7 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
             delete!.Offer(can);
             if (toggle is not null)
             {
-                var label = Loc.T(shown.SelectedItems.Count == shown.Items.Count ? "sel.none" : "sel.all");
+                var label = Loc.T(shown.Items.Count > 0 && shown.SelectedItems.Count == shown.Items.Count ? "sel.none" : "sel.all");
                 toggle.Content = label;
                 System.Windows.Automation.AutomationProperties.SetName(toggle, label);
             }

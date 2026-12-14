@@ -51,7 +51,7 @@ internal sealed class Data
     public static Data Real()
     {
         var env = KnownLocations.Env();
-        var recycle = new RecycleBin(env, KnownLocations.RecycleRoots());
+        var recycle = new RecycleBin(env, KnownLocations.RecycleRoots);
         var data = new Data
         {
             Env = env,

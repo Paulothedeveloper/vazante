@@ -346,9 +346,9 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             return session.CarveAsync(progress, ct);
         }, carved =>
         {
-            var seen = existing.Select(e => (e.Runs.FirstOrDefault().Lcn, e.Size)).ToHashSet();
+            var seen = existing.Select(e => (e.ByteOffset ?? e.Runs.FirstOrDefault().Lcn, e.Size, e.Name)).ToHashSet();
             foreach (var item in carved)
-                if (seen.Add((item.Runs.FirstOrDefault().Lcn, item.Size))) existing.Add(item);
+                if (seen.Add((item.ByteOffset ?? item.Runs.FirstOrDefault().Lcn, item.Size, item.Name))) existing.Add(item);
             found = existing;
         }, abandon: false);
     }

@@ -8,12 +8,16 @@ public sealed record RecycleItem(string InfoPath, string DataPath, string Origin
 /// Le os pares $I (metadados) / $R (conteudo) das pastas injetadas. Nunca esvazia a Lixeira inteira:
 /// so apaga os itens recebidos, um a um.
 /// </summary>
-public sealed class RecycleBin(Env env, IReadOnlyList<string> roots)
+public sealed class RecycleBin(Env env, Func<IReadOnlyList<string>> rootsProvider)
 {
+    public RecycleBin(Env env, IReadOnlyList<string> roots) : this(env, () => roots) { }
+
+    IReadOnlyList<string> CurrentRoots() => rootsProvider();
+
     public Task<IReadOnlyList<RecycleItem>> ListAsync(CancellationToken ct = default) => Task.Run<IReadOnlyList<RecycleItem>>(() =>
     {
         var items = new List<RecycleItem>();
-        foreach (var root in roots)
+        foreach (var root in CurrentRoots())
         {
             string[] infos;
             try { infos = Directory.GetFiles(root, "$I*"); }
@@ -52,7 +56,7 @@ public sealed class RecycleBin(Env env, IReadOnlyList<string> roots)
         if (PathUtil.Exists(item.OriginalPath)) return "conflito";
         Directory.CreateDirectory(Path.GetDirectoryName(item.OriginalPath)!);
         Native.Move(item.DataPath, item.OriginalPath);
-        File.Delete(item.InfoPath);
+        DeleteInfo(item.InfoPath);
         return null;
     });
 
@@ -65,14 +69,23 @@ public sealed class RecycleBin(Env env, IReadOnlyList<string> roots)
             PathUtil.ClearReadOnly(file);
             file.Delete();
         }
-        File.Delete(item.InfoPath);
+        DeleteInfo(item.InfoPath);
         return null;
     });
+
+    static void DeleteInfo(string infoPath)
+    {
+        var info = new FileInfo(infoPath);
+        if (!info.Exists) return;
+        PathUtil.ClearReadOnly(info);
+        info.Delete();
+    }
 
     Task<OpResult> Run(string action, IReadOnlyList<RecycleItem> items, IProgress<int>? progress, CancellationToken ct, Func<RecycleItem, string?> act) => Task.Run(() =>
     {
         env.RefuseElevated();
         using var opLock = OpLock.Acquire(env.LockName);
+        var roots = CurrentRoots();
         var done = 0;
         long bytes = 0;
         var skipped = new List<Skip>();
@@ -82,7 +95,7 @@ public sealed class RecycleBin(Env env, IReadOnlyList<string> roots)
             if (cancelled = ct.IsCancellationRequested) break;
             progress?.Report(++seq);
             string? reason;
-            try { reason = Check(item) ?? act(item); }
+            try { reason = Check(item, roots) ?? act(item); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { reason = Native.Reason(e); }
             if (reason is null)
             {
@@ -91,11 +104,13 @@ public sealed class RecycleBin(Env env, IReadOnlyList<string> roots)
             }
             else skipped.Add(new(item.OriginalPath, reason));
         }
+        if (done > 0 && roots.Any(r => r.Contains("$Recycle.Bin", StringComparison.OrdinalIgnoreCase)))
+            Native.NotifyRecycleBinChanged();
         env.Activity.Add(new(DateTime.UtcNow, "lixeira", action, done, skipped.Count, bytes, null));
         return new OpResult("", done, bytes, skipped, Cancelled: cancelled);
     });
 
-    string? Check(RecycleItem item)
+    string? Check(RecycleItem item, IReadOnlyList<string> roots)
     {
         var name = Path.GetFileName(item.DataPath);
         var dir = Path.GetDirectoryName(item.DataPath)!;
