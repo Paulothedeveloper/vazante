@@ -15,13 +15,13 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 {
     public override string Id => "recovery";
 
-    static readonly string[] SupportedFormats = ["NTFS", "exFAT", "FAT32"];
-    static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".svg", ".psd" };
+    static readonly string[] SupportedFormats = ["NTFS", "exFAT", "FAT32", "RAW"];
+    static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif", ".svg", ".psd", ".tif", ".tiff", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf" };
     static readonly HashSet<string> PreviewImageExts = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp" };
-    static readonly HashSet<string> VideoExts = new(StringComparer.OrdinalIgnoreCase) { ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm" };
-    static readonly HashSet<string> DocExts = new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".md", ".csv", ".rtf", ".sqlite", ".db", ".json", ".xml" };
+    static readonly HashSet<string> VideoExts = new(StringComparer.OrdinalIgnoreCase) { ".mp4", ".mkv", ".avi", ".mov", ".m4v", ".3gp", ".wmv", ".webm", ".ts", ".mts" };
+    static readonly HashSet<string> DocExts = new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".txt", ".md", ".csv", ".rtf", ".sqlite", ".db", ".json", ".xml" };
     static readonly HashSet<string> TextExts = new(StringComparer.OrdinalIgnoreCase) { ".txt", ".md", ".json", ".xml", ".csv", ".log", ".ini", ".cfg", ".reg", ".cs", ".js", ".ts", ".py", ".html", ".css" };
-    static readonly HashSet<string> ProgramExts = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".msix", ".appx", ".dll", ".bat", ".cmd", ".ps1" };
+    static readonly HashSet<string> ProgramExts = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".msix", ".appx", ".apk", ".dll", ".bat", ".cmd", ".ps1" };
     static readonly HashSet<string> ArchiveExts = new(StringComparer.OrdinalIgnoreCase) { ".zip", ".7z", ".rar", ".tar", ".gz", ".iso" };
     static readonly HashSet<string> AudioExts = new(StringComparer.OrdinalIgnoreCase) { ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg" };
 
@@ -51,7 +51,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         if (Shell.Mode == StartMode.Recovery && !volumesRead && !Loading) _ = ReadVolumes();
     }
 
-    Task ReadVolumes() => Load(ct => Task.Run(Data.Disks, ct), disks =>
+    Task ReadVolumes() => Load(ct => Task.Run(Data.RecoveryDisks, ct), disks =>
     {
         volumesRead = true;
         volumes = disks.Where(d => SupportedFormats.Any(f => d.Format.Equals(f, StringComparison.OrdinalIgnoreCase))).ToList();
@@ -105,6 +105,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         foreach (var button in Volumes()) yield return button;
         if (activeDrive is not null || volumes.Count > 0)
         {
+            yield return Ui.Button("rc.formatted", Loc.T("rc.formatted"), () => { _ = ScanFormatted(); }, enabled: !Shell.Busy);
             yield return Ui.Button("rc.deep", Loc.T("rc.deep"), () => { _ = DeepCarve(); }, enabled: !Shell.Busy);
             yield return Ui.Button("rc.vss", Loc.T("rc.vss"), () => { _ = ScanShadowCopies(); }, enabled: !Shell.Busy);
         }
@@ -231,6 +232,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     static (string Text, string Color) DescribeState(DeletedFile f)
     {
         if (f.TrimZeroed) return (Loc.T("rc.trimzero"), "RecBad");
+        if (f.SourceKind == RecoverySource.Formatted) return (Loc.T("rc.rebuilt"), "RecGood");
         if (f.SourceKind == RecoverySource.ShadowCopy) return (Loc.T("rc.shadow"), "RecGood");
         if (f.SourceKind == RecoverySource.Carved)
             return (Loc.T("rc.carved"), f.State == Recoverability.Good ? "RecGood" : "RecPartial");
@@ -294,12 +296,41 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         activeDrive = letter;
         session?.Dispose();
         session = null;
+        var disk = volumes.FirstOrDefault(v => char.ToUpperInvariant(v.Root[0]) == char.ToUpperInvariant(letter));
+        if (disk is { Format: "RAW" })
+        {
+            await ScanFormatted();
+            return;
+        }
         await Load(ct =>
         {
             session ??= Data.OpenRecovery(letter);
             var progress = new Progress<long>(n => SetProgress(() => Loc.T("rc.reading", Loc.Number(n))));
             return session.ScanAsync(progress, ct);
         }, r => found = r, abandon: false);
+    }
+
+    internal async Task ScanFormatted()
+    {
+        var letter = activeDrive ?? (volumes.Count > 0 ? volumes[0].Root[0] : (char?)null);
+        if (letter is null || Shell.Busy) return;
+        Notice = null;
+        var existing = found?.ToList() ?? [];
+        await Load(ct =>
+        {
+            session ??= Data.OpenRecovery(letter.Value);
+            var progress = new Progress<ForensicScanProgress>(p => SetProgress(() =>
+                Loc.T("rc.formatted.reading", Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes), Loc.Number(p.FilesFound), ((int)Math.Round(p.ZeroPercent)).ToString())));
+            return session.ScanFormattedAsync(progress, ct);
+        }, res =>
+        {
+            var seen = existing.Select(e => (e.ByteOffset ?? -1L, e.Size, e.Name)).ToHashSet();
+            foreach (var item in res.Files)
+                if (seen.Add((item.ByteOffset ?? -1L, item.Size, item.Name))) existing.Add(item);
+            found = existing;
+            if (res.TrimSuspected)
+                Notice = new(() => Loc.T("rc.trim.allzero", ((int)Math.Round(res.ZeroPercent)).ToString()), Failed: true);
+        }, abandon: false);
     }
 
     internal async Task DeepCarve()

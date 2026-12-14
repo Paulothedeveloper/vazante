@@ -15,7 +15,7 @@ Windows utility (WPF, .NET 8) to see and free disk space, in Brazilian Portugues
 - Organize: moves loose files into subfolders by type in the current language (reusing existing category folders), with undo.
 - Programs: shows each app's real icon, filters by uninstaller/size/publisher, runs the official uninstaller and performs deep leftover cleanup (folders, shortcuts and allowlisted registry entries), sending files to reversible quarantine with automatic `.reg` backup for full restoration.
 - Recycle Bin: restores or deletes only the listed items.
-- Recovery: finds deleted files on **NTFS** (with `$ATTRIBUTE_LIST` and TRIM zero-cluster detection), **exFAT** and **FAT32** drives, supports **deep signature scanning** (file carving) and **Windows Volume Shadow Copies (VSS)**, with state/category filters, modified timestamps, and safe in-memory preview before copying to another drive.
+- Recovery: read-only forensic engine for **NTFS** (`$ATTRIBUTE_LIST` + TRIM detection), **exFAT**, **FAT32** (LFN), **formatted / `RAW` drives** (post-Quick-Format `$MFT` remnant reconstruction + 4 MB buffered 512-byte sector carving with real EXIF-safe JPEG, 64-bit ISO BMFF MP4/MOV/CR3 up to 8 GB, camera RAW CR2/CR3/NEF/ARW/DNG/HEIC, and live TRIM zero-fill diagnostics) and **Windows Volume Shadow Copies (VSS)**, with state/category filters and safe in-memory preview before writing to another drive.
 - Performance and Activity: memory and process manager with app icons, description/publisher, filter tabs (`Apps`, `Heavy`, `System`), **Live** 3s refresh, **Details** safety verdict modal, actions to **End task / End tree / Set priority / Trim RAM / Open folder** (protecting critical Windows processes), and an auditable **Activity** log with impact summary, linked batch inspection, CSV export, and log clearing.
 - Sortable table headers, live tab/list filters, and quick select-all / clear controls on checkable lists.
 
@@ -28,7 +28,7 @@ Windows utility (WPF, .NET 8) to see and free disk space, in Brazilian Portugues
 ## Limits
 
 - The quarantine is on the same drive: space is only freed when you delete the batch.
-- Recovery needs administrator rights, reads NTFS, exFAT, FAT32 and Volume Shadow Copies (VSS) read-only, and writes only to another drive. Compressed or overwritten files do not come back; on SSDs, TRIM usually zeroes free clusters on the live drive (though active Shadow Copies can still recover intact versions).
+- Recovery needs administrator rights, reads NTFS, exFAT, FAT32, formatted/RAW drives and Volume Shadow Copies (VSS) read-only, and writes only to another drive. Quick-formatted SD cards, USB drives and non-TRIM external drives achieve high recovery; full-formatted or TRIM-zeroed SSD blocks cannot be recovered by any software (Vazante alerts immediately when >= 98% of sectors are zeroed).
 - The elevated window only does Recovery.
 - Each operation can be cancelled between items; what was done stays done.
 

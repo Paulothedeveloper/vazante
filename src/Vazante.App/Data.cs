@@ -15,6 +15,7 @@ internal sealed class Data
     public string MutexSuffix { get; init; } = "";
 
     public Func<IReadOnlyList<Disk>> Disks { get; set; } = SystemInfo.Disks;
+    public Func<IReadOnlyList<Disk>> RecoveryDisks { get; set; } = SystemInfo.RecoveryDisks;
     /// <summary>Varredura usada pela Visao geral (somente leitura).</summary>
     public Func<string, IProgress<ScanProgress>, CancellationToken, Task<ScanResult>> Scan { get; set; } =
         (root, progress, ct) => SystemInfo.ScanAsync(root, 500, 4, progress, ct);
@@ -118,6 +119,7 @@ internal sealed class Data
             var used = Meter.Total(Meter.Files(root));
             return [new(root, "teste", "NTFS", DriveType.Fixed, used + (1L << 30), 1L << 30)];
         };
+        data.RecoveryDisks = () => data.Disks();
         return data;
     }
 }

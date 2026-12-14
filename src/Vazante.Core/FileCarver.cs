@@ -1,24 +1,146 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 
 namespace Vazante.Core;
 
+public sealed record ForensicScanProgress(long BytesRead, long TotalBytes, int FilesFound, long ZeroSectors, long TotalSectors)
+{
+    public double ZeroPercent => TotalSectors <= 0 ? 0 : ZeroSectors * 100.0 / TotalSectors;
+}
+
+public sealed record ForensicScanResult(IReadOnlyList<DeletedFile> Files, long BytesScanned, long ZeroSectors, long TotalSectors)
+{
+    public double ZeroPercent => TotalSectors <= 0 ? 0 : ZeroSectors * 100.0 / TotalSectors;
+    public bool TrimSuspected => TotalSectors >= 64 && ZeroPercent >= 98.0;
+}
+
 /// <summary>
-/// Varredura profunda somente leitura por assinatura de arquivo (File Carving) sobre clusters livres.
-/// Recupera fotos, documentos, arquivos compactados, midia e executaveis mesmo quando a entrada na $MFT/FAT sumiu.
+/// Motor forense somente leitura de File Carving em alta velocidade (blocos sequenciais de 4 MB,
+/// alinhamento por setor de 512 B independente do sistema de arquivos, sem teto de 2 GB).
+/// Inclui parsers reais de marcadores JPEG (ignora thumbnail EXIF), boxes ISO BMFF 64-bit
+/// (MP4/MOV/HEIC/CR3 ate 8 GB), chunks PNG, RAW de cameras (CR2/CR3/NEF/ARW/DNG/ORF/RW2/RAF),
+/// PDF com ultimo %%EOF, ZIP/Office EOCD, 7Z, RAR, MKV, AVI, WAV, FLAC, MP3, SQLite, MSI e PE EXE.
 /// </summary>
 public static class FileCarver
 {
-    const int MaxFiles = 4096;
-    const long MaxScanClusters = 1L << 19; // teto seguro (~2 GB de clusters livres por passagem em 4 KB)
-    const long MaxCarveBytes = 32L << 20;  // teto de 32 MB por arquivo esculpido
+    const int Sector = 512;
+    const int ChunkBytes = 4 << 20;      // 4 MB por leitura sequencial
+    const int MaxFiles = 50_000;
+    const long MaxJpegBytes = 64L << 20;
+    const long MaxIsoBmffBytes = 8L << 30; // 8 GB para videos 4K/MOV/MP4
+    const long MaxRawPhotoBytes = 128L << 20;
+    const long MaxPdfBytes = 128L << 20;
+    const long MaxZipBytes = 512L << 20;
+    const long MaxGenericBytes = 64L << 20;
 
     static readonly byte[] PngSig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-    static readonly byte[] PngIend = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
     static readonly byte[] SevenZipSig = [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C];
+    static readonly byte[] Rar4Sig = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00];
+    static readonly byte[] Rar5Sig = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00];
     static readonly byte[] SqliteSig = "SQLite format 3\0"u8.ToArray();
     static readonly byte[] OleSig = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    static readonly byte[] EbmlSig = [0x1A, 0x45, 0xDF, 0xA3];
+    static readonly byte[] FujiSig = "FUJIFILMCCD-RAW "u8.ToArray();
 
+    static readonly HashSet<string> ValidIsoBoxes = new(StringComparer.Ordinal)
+    {
+        "ftyp", "wide", "free", "skip", "mdat", "moov", "pnot", "uuid",
+        "meta", "udta", "meco", "styp", "sidx", "moof", "mfra", "pdin", "edts", "prft",
+    };
+
+    /// <summary>
+    /// Varredura forense sequencial em blocos de 4 MB sobre qualquer stream (volume formatado, RAW ou imagem).
+    /// Checa fronteiras de 512 bytes (encontra arquivos mesmo quando o tamanho/offset de cluster mudou apos formatar).
+    /// </summary>
+    public static ForensicScanResult CarveStream(
+        Stream stream,
+        long totalBytes,
+        Func<long, bool>? skipByteOffset = null,
+        long startOffset = 0,
+        long? maxBytes = null,
+        IProgress<ForensicScanProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        var limit = maxBytes is > 0 ? Math.Min(totalBytes, startOffset + maxBytes.Value) : totalBytes;
+        if (limit <= startOffset) return new([], 0, 0, 0);
+
+        var results = new List<DeletedFile>();
+        var chunk = ArrayPool<byte>.Shared.Rent(ChunkBytes);
+        long zeroSectors = 0, totalSectors = 0;
+        long pos = startOffset / Sector * Sector;
+
+        try
+        {
+            while (pos < limit && results.Count < MaxFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                var toRead = (int)Math.Min(ChunkBytes, limit - pos);
+                var got = ReadExact(stream, pos, chunk, toRead);
+                if (got < Sector) break;
+
+                long jumpedTo = -1;
+                for (var off = 0; off + Sector <= got && results.Count < MaxFiles; off += Sector)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var absPos = pos + off;
+                    totalSectors++;
+
+                    var sec = chunk.AsSpan(off, Sector);
+                    if (IsBlankSector(sec)) { zeroSectors++; continue; }
+                    if (skipByteOffset is not null && skipByteOffset(absPos)) continue;
+
+                    var avail = got - off;
+                    if (Detect(chunk.AsSpan(off, Math.Min(avail, 4096))) is not { } hit) continue;
+
+                    var (size, complete) = MeasureFromStream(hit, stream, absPos, limit, chunk, off, got, ct);
+                    if (size <= 0) continue;
+
+                    var id = results.Count + 1;
+                    var name = $"carved_{id:0000}_{absPos / Sector}.{hit.Ext}";
+                    var folder = @"_assinaturas\" + hit.Category;
+                    results.Add(new DeletedFile(
+                        Record: -(absPos / Sector + 1),
+                        Name: name,
+                        Folder: folder,
+                        Size: size,
+                        Initialized: size,
+                        ModifiedUtc: null,
+                        Resident: null,
+                        Runs: [],
+                        State: complete ? Recoverability.Good : Recoverability.Partial,
+                        TrimZeroed: false,
+                        SourceKind: RecoverySource.Carved,
+                        DirectPath: null,
+                        ByteOffset: absPos));
+
+                    // Avanca alem do arquivo esculpido (alinhado ao proximo setor de 512 B).
+                    var nextAbs = ((absPos + size + Sector - 1) / Sector) * Sector;
+                    var advanceBytes = nextAbs - absPos;
+                    if (off + advanceBytes < got)
+                    {
+                        off = (int)(nextAbs - pos) - Sector; // loop somara +Sector
+                    }
+                    else
+                    {
+                        jumpedTo = nextAbs;
+                        break;
+                    }
+                }
+
+                pos = jumpedTo > pos ? jumpedTo : pos + got;
+                progress?.Report(new(Math.Min(pos, limit), limit, results.Count, zeroSectors, totalSectors));
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk);
+        }
+
+        return new(results, Math.Min(pos, limit) - startOffset, zeroSectors, totalSectors);
+    }
+
+    /// <summary>Compatibilidade com chamadas por cluster (usa os mesmos parsers cirurgicos de alta precisao).</summary>
     public static IReadOnlyList<DeletedFile> CarveFreeClusters(
         int clusterSize,
         long totalClusters,
@@ -29,156 +151,247 @@ public static class FileCarver
         IProgress<long>? progress = null,
         CancellationToken ct = default)
     {
-        if (clusterSize < 512 || totalClusters <= startCluster) return [];
-        var results = new List<DeletedFile>();
-        var buf = new byte[clusterSize];
-        var nextBuf = new byte[clusterSize];
-        var limit = Math.Min(totalClusters, startCluster + Math.Min(maxClusters ?? MaxScanClusters, MaxScanClusters));
-        long scanned = 0;
+        if (clusterSize < Sector || totalClusters <= startCluster) return [];
+        var adapter = new ClusterStreamAdapter(clusterSize, totalClusters, isAllocated, readCluster);
+        var startByte = startCluster * clusterSize;
+        var maxBytes = maxClusters is > 0 ? maxClusters.Value * clusterSize : (long?)null;
+        var prog = progress is null ? null : new Progress<ForensicScanProgress>(p => progress.Report(p.BytesRead / clusterSize));
+        var scan = CarveStream(adapter, totalClusters * clusterSize,
+            skipByteOffset: off => (off % clusterSize != 0) || isAllocated(off / clusterSize) != false,
+            startOffset: startByte,
+            maxBytes: maxBytes,
+            progress: prog,
+            ct: ct);
 
-        for (long lcn = startCluster; lcn < limit && results.Count < MaxFiles; lcn++)
+        // Converte ByteOffset -> Runs para consumidores baseados em cluster.
+        return scan.Files.Select(f =>
         {
-            ct.ThrowIfCancellationRequested();
-            scanned++;
-            if ((scanned & 255) == 0) progress?.Report(scanned);
-            if (isAllocated(lcn) != false) continue;
-            if (!readCluster(lcn, buf)) continue;
-
-            if (Detect(buf) is not { } match) continue;
-
-            var (size, complete) = Measure(match, lcn, clusterSize, totalClusters, isAllocated, readCluster, buf, nextBuf, ct);
-            if (size <= 0) continue;
-            var clusters = Math.Max(1, (size + clusterSize - 1) / clusterSize);
-            var id = results.Count + 1;
-            var name = $"carved_{id:0000}_{lcn}.{match.Ext}";
-            var folder = @"_assinaturas\" + match.Category;
-            results.Add(new DeletedFile(
-                Record: -lcn,
-                Name: name,
-                Folder: folder,
-                Size: size,
-                Initialized: size,
-                ModifiedUtc: null,
-                Resident: null,
-                Runs: [new(lcn, clusters)],
-                State: complete ? Recoverability.Good : Recoverability.Partial,
-                TrimZeroed: false,
-                SourceKind: RecoverySource.Carved));
-
-            // Avanca alem dos clusters ja atribuidos a este arquivo.
-            lcn += clusters - 1;
-        }
-        progress?.Report(scanned);
-        return results;
+            var lcn = f.ByteOffset!.Value / clusterSize;
+            var clusters = Math.Max(1, (f.Size + clusterSize - 1) / clusterSize);
+            return f with { Record = -lcn, Runs = [new(lcn, clusters)], ByteOffset = null };
+        }).ToList();
     }
 
-    sealed record SigMatch(string Ext, string Category, long? ExactSize, byte[]? Footer, long MaxBytes);
+    enum ParseMode { Exact, Jpeg, IsoBmff, Png, Pdf, Zip, TiffRaw, Footer, Contiguous }
 
-    static SigMatch? Detect(byte[] b)
+    sealed record SigHit(string Ext, string Category, ParseMode Mode, long ExactSize, byte[]? Footer, long MaxBytes);
+
+    static SigHit? Detect(ReadOnlySpan<byte> b)
     {
         if (b.Length < 64) return null;
 
-        // JPEG: FF D8 FF (E0/E1/E2/DB/EE)
-        if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF && b[3] is 0xE0 or 0xE1 or 0xE2 or 0xDB or 0xEE)
-            return new("jpg", "Imagens", null, [0xFF, 0xD9], 16L << 20);
+        // 1. JPEG: FF D8 FF + marcador valido (APP0..APP15, DQT, SOF, DHT, COM)
+        if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF && (b[3] is >= 0xE0 and <= 0xEF || b[3] is 0xDB or 0xC0 or 0xC2 or 0xFE))
+            return new("jpg", "Imagens", ParseMode.Jpeg, 0, null, MaxJpegBytes);
 
-        // PNG
-        if (b.AsSpan(0, 8).SequenceEqual(PngSig))
-            return new("png", "Imagens", null, PngIend, 16L << 20);
+        // 2. PNG
+        if (b[..8].SequenceEqual(PngSig))
+            return new("png", "Imagens", ParseMode.Png, 0, null, MaxRawPhotoBytes);
 
-        // GIF87a / GIF89a
+        // 3. ISO BMFF: MP4 / MOV / M4V / 3GP / HEIC / CR3 (Canon RAW)
+        if (b[4] == (byte)'f' && b[5] == (byte)'t' && b[6] == (byte)'y' && b[7] == (byte)'p')
+        {
+            uint ftypSize = BinaryPrimitives.ReadUInt32BigEndian(b[..4]);
+            if (ftypSize is >= 16 and <= 256)
+            {
+                var brand = Encoding.ASCII.GetString(b.Slice(8, 4));
+                var classified = ClassifyIsoBrand(brand);
+                if (classified is not null)
+                    return new(classified.Value.Ext, classified.Value.Cat, ParseMode.IsoBmff, 0, null, MaxIsoBmffBytes);
+            }
+        }
+
+        // 4. Camera RAW baseados em TIFF: Canon CR2, Nikon NEF, Sony ARW, Adobe DNG, TIF
+        if ((b[0] == (byte)'I' && b[1] == (byte)'I' && b[2] == 0x2A && b[3] == 0x00)
+            || (b[0] == (byte)'M' && b[1] == (byte)'M' && b[2] == 0x00 && b[3] == 0x2A))
+        {
+            if (b[0] == (byte)'I' && b[8] == (byte)'C' && b[9] == (byte)'R' && b[10] == 0x02 && b[11] == 0x00)
+                return new("cr2", "Imagens", ParseMode.TiffRaw, 0, null, MaxRawPhotoBytes);
+            var ext = ClassifyTiffExt(b);
+            return new(ext, "Imagens", ParseMode.TiffRaw, 0, null, MaxRawPhotoBytes);
+        }
+
+        // Olympus ORF / Panasonic RW2 / Fuji RAF
+        if (b[0] == (byte)'I' && b[1] == (byte)'I' && b[2] == (byte)'R' && b[3] is (byte)'O' or (byte)'S')
+            return new("orf", "Imagens", ParseMode.Contiguous, 0, null, MaxRawPhotoBytes);
+        if (b[0] == (byte)'I' && b[1] == (byte)'I' && b[2] == 0x55 && b[3] == 0x00)
+            return new("rw2", "Imagens", ParseMode.Contiguous, 0, null, MaxRawPhotoBytes);
+        if (b[..16].SequenceEqual(FujiSig))
+        {
+            var cfaOff = BinaryPrimitives.ReadUInt32BigEndian(b.Slice(0x64, 4));
+            var cfaLen = BinaryPrimitives.ReadUInt32BigEndian(b.Slice(0x68, 4));
+            long rafTotal = (long)cfaOff + cfaLen;
+            if (rafTotal is >= 1024 and <= MaxRawPhotoBytes)
+                return new("raf", "Imagens", ParseMode.Exact, rafTotal, null, rafTotal);
+            return new("raf", "Imagens", ParseMode.Contiguous, 0, null, MaxRawPhotoBytes);
+        }
+
+        // 5. GIF87a / GIF89a
         if (b[0] == (byte)'G' && b[1] == (byte)'I' && b[2] == (byte)'F' && b[3] == (byte)'8' && b[4] is (byte)'7' or (byte)'9' && b[5] == (byte)'a')
-            return new("gif", "Imagens", null, [0x00, 0x3B], 8L << 20);
+            return new("gif", "Imagens", ParseMode.Footer, 0, [0x00, 0x3B], 16L << 20);
 
-        // RIFF -> WEBP ou WAV
+        // 6. RIFF: WEBP / WAV / AVI
         if (b[0] == (byte)'R' && b[1] == (byte)'I' && b[2] == (byte)'F' && b[3] == (byte)'F')
         {
-            var riffLen = (long)BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(4)) + 8;
-            if (riffLen is >= 16 and <= MaxCarveBytes)
+            var riffLen = (long)BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(4, 4)) + 8;
+            if (riffLen is >= 16 and <= MaxIsoBmffBytes)
             {
-                if (b[8] == (byte)'W' && b[9] == (byte)'E' && b[10] == (byte)'B' && b[11] == (byte)'P')
-                    return new("webp", "Imagens", riffLen, null, riffLen);
-                if (b[8] == (byte)'W' && b[9] == (byte)'A' && b[10] == (byte)'V' && b[11] == (byte)'E')
-                    return new("wav", "Audio", riffLen, null, riffLen);
+                if (b.Slice(8, 4).SequenceEqual("WEBP"u8)) return new("webp", "Imagens", ParseMode.Exact, riffLen, null, riffLen);
+                if (b.Slice(8, 4).SequenceEqual("WAVE"u8)) return new("wav", "Audio", ParseMode.Exact, riffLen, null, riffLen);
+                if (b.Slice(8, 4).SequenceEqual("AVI "u8)) return new("avi", "Videos", ParseMode.Exact, riffLen, null, riffLen);
             }
         }
 
-        // BMP: BM + tamanho + 4 bytes reservados zerados
+        // 7. BMP
         if (b[0] == (byte)'B' && b[1] == (byte)'M' && b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0)
         {
-            var bmpLen = (long)BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(2));
-            if (bmpLen is >= 54 and <= MaxCarveBytes) return new("bmp", "Imagens", bmpLen, null, bmpLen);
+            var bmpLen = (long)BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(2, 4));
+            if (bmpLen is >= 54 and <= MaxRawPhotoBytes) return new("bmp", "Imagens", ParseMode.Exact, bmpLen, null, bmpLen);
         }
 
-        // PDF
+        // 8. PDF
         if (b[0] == (byte)'%' && b[1] == (byte)'P' && b[2] == (byte)'D' && b[3] == (byte)'F' && b[4] == (byte)'-' && b[5] is (byte)'1' or (byte)'2' && b[6] == (byte)'.')
-            return new("pdf", "Documentos", null, "%%EOF"u8.ToArray(), 32L << 20);
+            return new("pdf", "Documentos", ParseMode.Pdf, 0, null, MaxPdfBytes);
 
-        // ZIP / DOCX / XLSX / PPTX
+        // 9. ZIP / DOCX / XLSX / PPTX / ODT / APK
         if (b[0] == 0x50 && b[1] == 0x4B && b[2] == 0x03 && b[3] == 0x04)
         {
-            var ascii = Encoding.ASCII.GetString(b, 0, Math.Min(b.Length, 512));
-            if (ascii.Contains("word/", StringComparison.OrdinalIgnoreCase)) return new("docx", "Documentos", null, [0x50, 0x4B, 0x05, 0x06], 32L << 20);
-            if (ascii.Contains("xl/", StringComparison.OrdinalIgnoreCase)) return new("xlsx", "Documentos", null, [0x50, 0x4B, 0x05, 0x06], 32L << 20);
-            if (ascii.Contains("ppt/", StringComparison.OrdinalIgnoreCase)) return new("pptx", "Documentos", null, [0x50, 0x4B, 0x05, 0x06], 32L << 20);
-            return new("zip", "Compactados", null, [0x50, 0x4B, 0x05, 0x06], 32L << 20);
-        }
-
-        // 7-Zip
-        if (b.AsSpan(0, 6).SequenceEqual(SevenZipSig))
-        {
-            var nextOff = (long)BinaryPrimitives.ReadUInt64LittleEndian(b.AsSpan(12));
-            var nextSize = (long)BinaryPrimitives.ReadUInt64LittleEndian(b.AsSpan(20));
-            var total = 32L + nextOff + nextSize;
-            if (nextOff >= 0 && nextSize > 0 && total is > 32 and <= MaxCarveBytes)
-                return new("7z", "Compactados", total, null, total);
-        }
-
-        // SQLite 3
-        if (b.AsSpan(0, 16).SequenceEqual(SqliteSig))
-        {
-            int pageSize = BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(16));
-            if (pageSize == 1) pageSize = 65536;
-            long pages = BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(28));
-            if (pageSize is >= 512 and <= 65536 && pages is > 0 and <= 65536)
+            var nameLen = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(26, 2));
+            if (nameLen is >= 1 and <= 260)
             {
-                var total = Math.Min(MaxCarveBytes, pageSize * pages);
-                return new("sqlite", "Documentos", total, null, total);
+                var ascii = Encoding.ASCII.GetString(b[..Math.Min(b.Length, 512)]);
+                if (ascii.Contains("word/", StringComparison.OrdinalIgnoreCase)) return new("docx", "Documentos", ParseMode.Zip, 0, null, MaxZipBytes);
+                if (ascii.Contains("xl/", StringComparison.OrdinalIgnoreCase)) return new("xlsx", "Documentos", ParseMode.Zip, 0, null, MaxZipBytes);
+                if (ascii.Contains("ppt/", StringComparison.OrdinalIgnoreCase)) return new("pptx", "Documentos", ParseMode.Zip, 0, null, MaxZipBytes);
+                if (ascii.Contains("AndroidManifest.xml", StringComparison.OrdinalIgnoreCase)) return new("apk", "Programas", ParseMode.Zip, 0, null, MaxZipBytes);
+                if (ascii.Contains("mimetypeapplication/vnd.oasis", StringComparison.OrdinalIgnoreCase)) return new("odt", "Documentos", ParseMode.Zip, 0, null, MaxZipBytes);
+                return new("zip", "Compactados", ParseMode.Zip, 0, null, MaxZipBytes);
             }
         }
 
-        // OLE Compound Document (MSI / DOC / XLS)
-        if (b.AsSpan(0, 8).SequenceEqual(OleSig))
-            return new("msi", "Programas", null, null, 4L << 20);
+        // 10. 7-Zip / RAR4 / RAR5
+        if (b[..6].SequenceEqual(SevenZipSig))
+        {
+            var nextOff = (long)BinaryPrimitives.ReadUInt64LittleEndian(b.Slice(12, 8));
+            var nextSize = (long)BinaryPrimitives.ReadUInt64LittleEndian(b.Slice(20, 8));
+            var total = 32L + nextOff + nextSize;
+            if (nextOff >= 0 && nextSize > 0 && total is > 32 and <= MaxZipBytes)
+                return new("7z", "Compactados", ParseMode.Exact, total, null, total);
+        }
+        if (b[..8].SequenceEqual(Rar5Sig) || b[..7].SequenceEqual(Rar4Sig))
+            return new("rar", "Compactados", ParseMode.Contiguous, 0, null, MaxZipBytes);
 
-        // MP4 / MOV: box size + "ftyp"
-        if (b[4] == (byte)'f' && b[5] == (byte)'t' && b[6] == (byte)'y' && b[7] == (byte)'p' && b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] is >= 16 and <= 64)
-            return new("mp4", "Videos", null, null, 16L << 20);
+        // 11. SQLite 3
+        if (b[..16].SequenceEqual(SqliteSig))
+        {
+            int pageSize = BinaryPrimitives.ReadUInt16BigEndian(b.Slice(16, 2));
+            if (pageSize == 1) pageSize = 65536;
+            long pages = BinaryPrimitives.ReadUInt32BigEndian(b.Slice(28, 4));
+            if (pageSize is >= 512 and <= 65536 && pages is > 0 and <= 1_000_000)
+            {
+                var total = Math.Min(MaxZipBytes, pageSize * pages);
+                return new("sqlite", "Documentos", ParseMode.Exact, total, null, total);
+            }
+        }
 
-        // MP3 (ID3v2)
+        // 12. MKV / WebM (EBML)
+        if (b[..4].SequenceEqual(EbmlSig))
+        {
+            var ascii = Encoding.ASCII.GetString(b[..Math.Min(b.Length, 128)]);
+            if (ascii.Contains("matroska", StringComparison.OrdinalIgnoreCase)) return new("mkv", "Videos", ParseMode.Contiguous, 0, null, MaxIsoBmffBytes);
+            if (ascii.Contains("webm", StringComparison.OrdinalIgnoreCase)) return new("webm", "Videos", ParseMode.Contiguous, 0, null, MaxIsoBmffBytes);
+        }
+
+        // 13. FLAC / MP3
+        if (b[0] == (byte)'f' && b[1] == (byte)'L' && b[2] == (byte)'a' && b[3] == (byte)'C' && (b[4] & 0x7F) == 0)
+            return new("flac", "Audio", ParseMode.Contiguous, 0, null, MaxRawPhotoBytes);
         if (b[0] == (byte)'I' && b[1] == (byte)'D' && b[2] == (byte)'3' && b[3] is 2 or 3 or 4 && b[4] == 0)
-            return new("mp3", "Audio", null, null, 12L << 20);
+            return new("mp3", "Audio", ParseMode.Contiguous, 0, null, MaxGenericBytes);
 
-        // PE Executable (EXE/DLL): MZ + e_lfanew valido apontando para "PE\0\0"
+        // 14. OLE (MSI/DOC/XLS)
+        if (b[..8].SequenceEqual(OleSig))
+            return new("msi", "Programas", ParseMode.Contiguous, 0, null, MaxGenericBytes);
+
+        // 15. PE Executable (EXE/DLL)
         if (b[0] == (byte)'M' && b[1] == (byte)'Z')
         {
-            var peOff = BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(0x3C));
+            var peOff = BinaryPrimitives.ReadInt32LittleEndian(b.Slice(0x3C, 4));
             if (peOff is >= 0x40 and <= 0x200 && peOff + 24 < b.Length
                 && b[peOff] == (byte)'P' && b[peOff + 1] == (byte)'E' && b[peOff + 2] == 0 && b[peOff + 3] == 0)
             {
                 var size = EstimatePeSize(b, peOff);
-                if (size is >= 512 and <= MaxCarveBytes)
-                    return new("exe", "Programas", size, null, size);
+                if (size is >= 512 and <= MaxZipBytes)
+                    return new("exe", "Programas", ParseMode.Exact, size, null, size);
             }
         }
 
         return null;
     }
 
-    static long EstimatePeSize(byte[] b, int peOff)
+    static readonly Dictionary<string, (string Ext, string Cat)> IsoBrands = new(StringComparer.Ordinal)
     {
-        int sections = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(peOff + 6));
-        int optSize = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(peOff + 20));
+        ["qt  "] = ("mov", "Videos"),
+        ["crx "] = ("cr3", "Imagens"),
+        ["heic"] = ("heic", "Imagens"),
+        ["heix"] = ("heic", "Imagens"),
+        ["hevc"] = ("heic", "Imagens"),
+        ["hevx"] = ("heic", "Imagens"),
+        ["mif1"] = ("heic", "Imagens"),
+        ["msf1"] = ("heic", "Imagens"),
+        ["M4V "] = ("m4v", "Videos"),
+        ["M4A "] = ("m4a", "Audio"),
+        ["3gp4"] = ("3gp", "Videos"),
+        ["3gp5"] = ("3gp", "Videos"),
+        ["3gp6"] = ("3gp", "Videos"),
+        ["3gp7"] = ("3gp", "Videos"),
+        ["3g2a"] = ("3gp", "Videos"),
+        ["isom"] = ("mp4", "Videos"),
+        ["iso2"] = ("mp4", "Videos"),
+        ["mp41"] = ("mp4", "Videos"),
+        ["mp42"] = ("mp4", "Videos"),
+        ["avc1"] = ("mp4", "Videos"),
+        ["av01"] = ("mp4", "Videos"),
+        ["XAVC"] = ("mp4", "Videos"),
+        ["nvr1"] = ("mp4", "Videos"),
+        ["mp71"] = ("mp4", "Videos"),
+        ["f4v "] = ("mp4", "Videos"),
+        ["dash"] = ("mp4", "Videos"),
+    };
+
+    static (string Ext, string Cat)? ClassifyIsoBrand(string brand) =>
+        IsoBrands.TryGetValue(brand, out var found) ? found : null;
+
+    static string ClassifyTiffExt(ReadOnlySpan<byte> b)
+    {
+        var text = Encoding.ASCII.GetString(b[..Math.Min(b.Length, 2048)]);
+        var ext = ".tif";
+        if (text.Contains("NIKON", StringComparison.OrdinalIgnoreCase)) ext = ".nef";
+        else if (text.Contains("SONY", StringComparison.OrdinalIgnoreCase)) ext = ".arw";
+        else if (text.Contains("Adobe DNG", StringComparison.OrdinalIgnoreCase) || HasTiffTag(b, 0xC612)) ext = ".dng";
+        return ext[1..];
+    }
+
+    static bool HasTiffTag(ReadOnlySpan<byte> b, ushort targetTag)
+    {
+        if (b.Length < 16) return false;
+        var le = b[0] == (byte)'I';
+        int ifd = (int)(le ? BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(4, 4)) : BinaryPrimitives.ReadUInt32BigEndian(b.Slice(4, 4)));
+        if (ifd < 8 || ifd + 2 > b.Length) return false;
+        int count = le ? BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(ifd, 2)) : BinaryPrimitives.ReadUInt16BigEndian(b.Slice(ifd, 2));
+        for (var i = 0; i < Math.Min(count, 64); i++)
+        {
+            var e = ifd + 2 + i * 12;
+            if (e + 12 > b.Length) break;
+            var tag = le ? BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(e, 2)) : BinaryPrimitives.ReadUInt16BigEndian(b.Slice(e, 2));
+            if (tag == targetTag) return true;
+        }
+        return false;
+    }
+
+    static long EstimatePeSize(ReadOnlySpan<byte> b, int peOff)
+    {
+        int sections = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(peOff + 6, 2));
+        int optSize = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(peOff + 20, 2));
         int table = peOff + 24 + optSize;
         if (sections is <= 0 or > 96 || table < 0) return 0;
         long end = table + sections * 40L;
@@ -186,65 +399,386 @@ public static class FileCarver
         {
             var off = table + i * 40;
             if (off + 40 > b.Length) break;
-            long rawSize = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(off + 16));
-            long rawPtr = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(off + 20));
+            long rawSize = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(off + 16, 4));
+            long rawPtr = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(off + 20, 4));
             if (rawPtr + rawSize > end) end = rawPtr + rawSize;
         }
         return end;
     }
 
-    static (long Size, bool Complete) Measure(SigMatch m, long startLcn, int clusterSize, long totalClusters,
-        Func<long, bool?> isAllocated, Func<long, byte[], bool> readCluster, byte[] firstBuf, byte[] scratch, CancellationToken ct)
+    static (long Size, bool Complete) MeasureFromStream(SigHit hit, Stream stream, long startPos, long limit, byte[] curChunk, int curOff, int curGot, CancellationToken ct)
     {
-        var maxClusters = Math.Min((m.MaxBytes + clusterSize - 1) / clusterSize, totalClusters - startLcn);
+        var maxLen = Math.Min(hit.MaxBytes, limit - startPos);
+        if (maxLen <= 0) return (0, false);
 
-        if (m.ExactSize is { } exact)
+        return hit.Mode switch
         {
-            var need = Math.Min((exact + clusterSize - 1) / clusterSize, totalClusters - startLcn);
-            long free = 0;
-            for (long i = 0; i < need; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (isAllocated(startLcn + i) != false) break;
-                free++;
-            }
-            return free == need ? (exact, true) : (free * clusterSize, false);
-        }
-
-        if (m.Footer is { } footer)
-        {
-            for (long i = 0; i < maxClusters; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (i > 0 && isAllocated(startLcn + i) != false) return (i * clusterSize, false);
-                var data = i == 0 ? firstBuf : scratch;
-                if (i > 0 && !readCluster(startLcn + i, data)) return (i * clusterSize, false);
-                var idx = data.AsSpan().IndexOf(footer);
-                if (idx >= 0)
-                {
-                    var extra = m.Ext is "zip" or "docx" or "xlsx" or "pptx" ? 22 : footer.Length;
-                    var total = Math.Min(m.MaxBytes, i * clusterSize + idx + extra);
-                    return (total, true);
-                }
-            }
-            return (Math.Min(m.MaxBytes, maxClusters * clusterSize), false);
-        }
-
-        // Sem rodape deterministico (ex: MP4/MP3/MSI): coleta clusters livres contiguos nao-zerados ate o limite.
-        long contiguous = 1;
-        for (long i = 1; i < maxClusters; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (isAllocated(startLcn + i) != false || !readCluster(startLcn + i, scratch)) break;
-            if (IsAllZero(scratch)) break;
-            contiguous++;
-        }
-        return (Math.Min(m.MaxBytes, contiguous * clusterSize), false);
+            ParseMode.Exact => (Math.Min(hit.ExactSize, maxLen), hit.ExactSize <= maxLen),
+            ParseMode.Jpeg => WalkJpeg(stream, startPos, maxLen, ct),
+            ParseMode.IsoBmff => WalkIsoBmff(stream, startPos, maxLen, hit.Ext, ct),
+            ParseMode.Png => WalkPng(stream, startPos, maxLen, ct),
+            ParseMode.Pdf => WalkPdf(stream, startPos, maxLen, ct),
+            ParseMode.Zip => WalkZip(stream, startPos, maxLen, ct),
+            ParseMode.TiffRaw => WalkTiffRaw(stream, startPos, maxLen, ct),
+            ParseMode.Footer => WalkFooter(stream, startPos, maxLen, hit.Footer!, ct),
+            _ => WalkContiguous(stream, startPos, maxLen, ct),
+        };
     }
 
-    static bool IsAllZero(byte[] b)
+    /// <summary>
+    /// Parser real de marcadores JPEG: pula segmentos APPn (inclusive thumbnail EXIF com FF D9 interno)
+    /// pelo tamanho exato do cabecalho e localiza o verdadeiro marcador EOI (FF D9) apos o SOS (FF DA).
+    /// </summary>
+    internal static (long Size, bool Complete) WalkJpeg(Stream stream, long startPos, long maxLen, CancellationToken ct)
     {
-        for (var i = 0; i < b.Length; i++) if (b[i] != 0) return false;
+        var buf = ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            long pos = 2; // pula SOI (FF D8)
+            var hdr = new byte[4];
+            var sawSos = false;
+
+            while (pos + 2 <= maxLen)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (ReadExact(stream, startPos + pos, hdr, 2) < 2) return (pos, false);
+                if (hdr[0] != 0xFF) return (sawSos ? pos : 0, false);
+
+                // Pula bytes 0xFF de preenchimento
+                while (hdr[1] == 0xFF)
+                {
+                    pos++;
+                    if (pos + 2 > maxLen || ReadExact(stream, startPos + pos, hdr, 2) < 2) return (pos, false);
+                }
+
+                byte marker = hdr[1];
+                if (marker == 0xD9) return (pos + 2, sawSos); // EOI verdadeiro!
+                if (marker is 0x00 or 0x01 || marker is >= 0xD0 and <= 0xD7)
+                {
+                    pos += 2;
+                    continue;
+                }
+
+                // Segmento com tamanho big-endian de 2 bytes (inclui APP0/APP1 EXIF, DQT, DHT, SOF, SOS)
+                if (pos + 4 > maxLen || ReadExact(stream, startPos + pos + 2, hdr, 2) < 2) return (pos, false);
+                int segLen = BinaryPrimitives.ReadUInt16BigEndian(hdr.AsSpan(0, 2));
+                if (segLen < 2 || pos + 2 + segLen > maxLen) return (pos, false);
+                pos += 2 + segLen;
+
+                if (marker == 0xDA) // SOS: entra no fluxo de entropia ate o proximo marcador real
+                {
+                    sawSos = true;
+                    while (pos < maxLen)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var n = ReadExact(stream, startPos + pos, buf, (int)Math.Min(buf.Length, maxLen - pos));
+                        if (n <= 0) return (pos, false);
+                        var foundNext = false;
+                        for (var i = 0; i < n; i++)
+                        {
+                            if (buf[i] != 0xFF) continue;
+                            byte next;
+                            if (i + 1 < n) next = buf[i + 1];
+                            else
+                            {
+                                if (pos + i + 1 >= maxLen || ReadExact(stream, startPos + pos + i + 1, hdr, 1) < 1) return (pos + i, false);
+                                next = hdr[0];
+                            }
+                            if (next == 0x00) { i++; continue; } // byte stuffing
+                            if (next == 0xFF) continue;
+                            if (next is >= 0xD0 and <= 0xD7) { i++; continue; } // RSTn
+                            if (next == 0xD9) return (pos + i + 2, true); // EOI final!
+                            // Outro marcador (ex: multi-scan progressivo) -> volta ao loop externo
+                            pos += i;
+                            foundNext = true;
+                            break;
+                        }
+                        if (foundNext) break;
+                        pos += n;
+                    }
+                }
+            }
+            return (sawSos ? maxLen : 0, false);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buf); }
+    }
+
+    /// <summary>
+    /// Parser real de boxes ISO BMFF (MP4 / MOV / M4V / 3GP / HEIC / CR3) com suporte a 64-bit largesize
+    /// (videos > 4 GB), confirmando presenca de mdat + moov.
+    /// </summary>
+    internal static (long Size, bool Complete) WalkIsoBmff(Stream stream, long startPos, long maxLen, string ext, CancellationToken ct)
+    {
+        var hdr = new byte[16];
+        long pos = 0;
+        bool hasMdat = false, hasMoov = false, hasMeta = false;
+        int boxes = 0;
+
+        while (pos + 8 <= maxLen && boxes < 2048)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (ReadExact(stream, startPos + pos, hdr, 8) < 8) break;
+            uint size32 = BinaryPrimitives.ReadUInt32BigEndian(hdr.AsSpan(0, 4));
+            var fourcc = Encoding.ASCII.GetString(hdr, 4, 4);
+            if (!ValidIsoBoxes.Contains(fourcc)) break;
+
+            long boxSize = size32;
+            if (size32 == 1)
+            {
+                if (pos + 16 > maxLen || ReadExact(stream, startPos + pos + 8, hdr, 8) < 8) break;
+                boxSize = (long)BinaryPrimitives.ReadUInt64BigEndian(hdr.AsSpan(0, 8));
+                if (boxSize < 16) break;
+            }
+            else if (size32 == 0)
+            {
+                // Box ate EOF (raro fora de fim de arquivo) — encerra com seguranca
+                break;
+            }
+            else if (boxSize < 8) break;
+
+            if (pos + boxSize > maxLen)
+            {
+                // Box maior que o restante do disco -> truncado/parcial
+                return (pos > 0 ? maxLen : 0, false);
+            }
+
+            if (fourcc == "mdat") hasMdat = true;
+            else if (fourcc == "moov") hasMoov = true;
+            else if (fourcc == "meta") hasMeta = true;
+
+            pos += boxSize;
+            boxes++;
+        }
+
+        if (pos < 24) return (0, false);
+        var complete = ext is "heic" or "cr3" ? (hasMeta || hasMoov) && hasMdat : hasMdat && hasMoov;
+        return (pos, complete);
+    }
+
+    /// <summary>Parser real de chunks PNG ate IEND + CRC.</summary>
+    internal static (long Size, bool Complete) WalkPng(Stream stream, long startPos, long maxLen, CancellationToken ct)
+    {
+        var hdr = new byte[8];
+        long pos = 8;
+        int chunks = 0;
+        while (pos + 12 <= maxLen && chunks < 4096)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (ReadExact(stream, startPos + pos, hdr, 8) < 8) return (pos, false);
+            long len = BinaryPrimitives.ReadUInt32BigEndian(hdr.AsSpan(0, 4));
+            if (len > 32L << 20) return (pos, false);
+            // Tipo deve ser 4 letras ASCII
+            for (var i = 4; i < 8; i++)
+                if (hdr[i] is not ((>= (byte)'A' and <= (byte)'Z') or (>= (byte)'a' and <= (byte)'z')))
+                    return (pos, false);
+            long next = pos + 12 + len;
+            if (next > maxLen) return (maxLen, false);
+            if (hdr[4] == (byte)'I' && hdr[5] == (byte)'E' && hdr[6] == (byte)'N' && hdr[7] == (byte)'D')
+                return (next, true);
+            pos = next;
+            chunks++;
+        }
+        return (pos, false);
+    }
+
+    /// <summary>Caminha PDF ate o ULTIMO %%EOF (suporta PDFs com atualizacoes incrementais).</summary>
+    static (long Size, bool Complete) WalkPdf(Stream stream, long startPos, long maxLen, CancellationToken ct)
+    {
+        ReadOnlySpan<byte> eof = "%%EOF"u8;
+        var buf = ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            long pos = 0, lastEof = 0;
+            while (pos < maxLen)
+            {
+                ct.ThrowIfCancellationRequested();
+                var n = ReadExact(stream, startPos + pos, buf, (int)Math.Min(buf.Length, maxLen - pos));
+                if (n <= 0) break;
+
+                // Se apos ja ter achado %%EOF encontrarmos um setor zerado ou nova assinatura, encerra no ultimo %%EOF!
+                if (lastEof > 0 && n >= Sector && (IsBlankSector(buf.AsSpan(0, Sector)) || Detect(buf.AsSpan(0, Math.Min(n, 512))) is not null))
+                    return (lastEof, true);
+
+                var span = buf.AsSpan(0, n);
+                int idx = 0;
+                while (idx < span.Length)
+                {
+                    var f = span[idx..].IndexOf(eof);
+                    if (f < 0) break;
+                    var end = idx + f + eof.Length;
+                    while (end < span.Length && span[end] is (byte)'\r' or (byte)'\n') end++;
+                    lastEof = pos + end;
+                    idx = end;
+                }
+
+                // Se passou de 2 MB depois do ultimo %%EOF sem outro %%EOF, ja acabou o PDF.
+                if (lastEof > 0 && pos + n - lastEof >= (2 << 20)) return (lastEof, true);
+                pos += n;
+            }
+            return lastEof > 0 ? (lastEof, true) : (Math.Min(maxLen, 4L << 20), false);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buf); }
+    }
+
+    /// <summary>Localiza EOCD (PK\x05\x06) + tamanho real do comentario do ZIP/DOCX/XLSX/PPTX.</summary>
+    static (long Size, bool Complete) WalkZip(Stream stream, long startPos, long maxLen, CancellationToken ct)
+    {
+        ReadOnlySpan<byte> eocd = [0x50, 0x4B, 0x05, 0x06];
+        var buf = ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            long pos = 0;
+            while (pos < maxLen)
+            {
+                ct.ThrowIfCancellationRequested();
+                var n = ReadExact(stream, startPos + pos, buf, (int)Math.Min(buf.Length, maxLen - pos));
+                if (n < 22) break;
+                var span = buf.AsSpan(0, n);
+                var idx = span.IndexOf(eocd);
+                if (idx >= 0 && idx + 22 <= n)
+                {
+                    int commentLen = BinaryPrimitives.ReadUInt16LittleEndian(span.Slice(idx + 20, 2));
+                    long total = Math.Min(maxLen, pos + idx + 22 + commentLen);
+                    return (total, true);
+                }
+                pos += Math.Max(1, n - 24);
+            }
+            return (Math.Min(maxLen, 16L << 20), false);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buf); }
+    }
+
+    /// <summary>Calcula o tamanho de TIFF / CR2 / NEF / ARW / DNG inspecionando os offsets do IFD0.</summary>
+    static (long Size, bool Complete) WalkTiffRaw(Stream stream, long startPos, long maxLen, CancellationToken ct)
+    {
+        var head = new byte[Math.Min(65536, (int)maxLen)];
+        var got = ReadExact(stream, startPos, head, head.Length);
+        if (got < 16) return (0, false);
+
+        var le = head[0] == (byte)'I';
+        long maxEnd = 0;
+        long ifd = le ? BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(4, 4)) : BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(4, 4));
+        var guard = 0;
+        while (ifd >= 8 && ifd + 2 <= got && guard++ < 8)
+        {
+            ct.ThrowIfCancellationRequested();
+            int count = le ? BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan((int)ifd, 2)) : BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan((int)ifd, 2));
+            long stripOff = 0, stripBytes = 0, jpegOff = 0, jpegLen = 0;
+            for (var i = 0; i < Math.Min(count, 128); i++)
+            {
+                var e = (int)ifd + 2 + i * 12;
+                if (e + 12 > got) break;
+                ushort tag = le ? BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan(e, 2)) : BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan(e, 2));
+                uint cnt = le ? BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(e + 4, 4)) : BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(e + 4, 4));
+                uint val = le ? BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(e + 8, 4)) : BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(e + 8, 4));
+                if (tag == 0x0111 && cnt == 1) stripOff = val;
+                else if (tag == 0x0117 && cnt == 1) stripBytes = val;
+                else if (tag == 0x0201) jpegOff = val;
+                else if (tag == 0x0202) jpegLen = val;
+            }
+            if (stripOff + stripBytes > maxEnd && stripOff + stripBytes <= maxLen) maxEnd = stripOff + stripBytes;
+            if (jpegOff + jpegLen > maxEnd && jpegOff + jpegLen <= maxLen) maxEnd = jpegOff + jpegLen;
+            var nextPtr = (int)ifd + 2 + count * 12;
+            if (nextPtr + 4 > got) break;
+            ifd = le ? BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(nextPtr, 4)) : BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(nextPtr, 4));
+        }
+
+        if (maxEnd >= 1024) return (maxEnd, true);
+        return WalkContiguous(stream, startPos, maxLen, ct);
+    }
+
+    static (long Size, bool Complete) WalkFooter(Stream stream, long startPos, long maxLen, byte[] footer, CancellationToken ct)
+    {
+        var buf = ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            long pos = 0;
+            while (pos < maxLen)
+            {
+                ct.ThrowIfCancellationRequested();
+                var n = ReadExact(stream, startPos + pos, buf, (int)Math.Min(buf.Length, maxLen - pos));
+                if (n <= 0) break;
+                var idx = buf.AsSpan(0, n).IndexOf(footer);
+                if (idx >= 0) return (Math.Min(maxLen, pos + idx + footer.Length), true);
+                pos += Math.Max(1, n - footer.Length);
+            }
+            return (Math.Min(maxLen, 4L << 20), false);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buf); }
+    }
+
+    static (long Size, bool Complete) WalkContiguous(Stream stream, long startPos, long maxLen, CancellationToken ct)
+    {
+        var buf = ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            long pos = Sector;
+            while (pos < maxLen)
+            {
+                ct.ThrowIfCancellationRequested();
+                var n = ReadExact(stream, startPos + pos, buf, (int)Math.Min(buf.Length, maxLen - pos));
+                if (n < Sector) break;
+                for (var off = 0; off + Sector <= n; off += Sector)
+                {
+                    var sec = buf.AsSpan(off, Sector);
+                    if (IsBlankSector(sec)) return (pos + off, false);
+                    if (Detect(sec) is not null) return (pos + off, false);
+                }
+                pos += n;
+            }
+            return (Math.Min(pos, maxLen), false);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buf); }
+    }
+
+    static int ReadExact(Stream stream, long position, byte[] buffer, int count)
+    {
+        if (position < 0 || count <= 0) return 0;
+        try
+        {
+            stream.Position = position;
+            return stream.ReadAtLeast(buffer.AsSpan(0, count), count, throwOnEndOfStream: false);
+        }
+        catch (Exception e) when (e is IOException or ArgumentException) { return 0; }
+    }
+
+    internal static bool IsBlankSector(ReadOnlySpan<byte> sector)
+    {
+        byte first = sector[0];
+        if (first is not (0x00 or 0xFF)) return false;
+        for (var i = 1; i < sector.Length; i++)
+            if (sector[i] != first) return false;
         return true;
+    }
+
+    sealed class ClusterStreamAdapter(int clusterSize, long totalClusters, Func<long, bool?> isAllocated, Func<long, byte[], bool> readCluster) : Stream
+    {
+        long pos;
+        readonly byte[] one = new byte[clusterSize];
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => totalClusters * clusterSize;
+        public override long Position { get => pos; set => pos = value; }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => pos = origin switch { SeekOrigin.Begin => offset, SeekOrigin.Current => pos + offset, _ => Length + offset };
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (pos < 0 || pos >= Length || count <= 0) return 0;
+            var total = 0;
+            while (total < count && pos < Length)
+            {
+                var lcn = pos / clusterSize;
+                var inCluster = (int)(pos % clusterSize);
+                var take = (int)Math.Min(count - total, clusterSize - inCluster);
+                if (isAllocated(lcn) != false || !readCluster(lcn, one)) Array.Clear(buffer, offset + total, take);
+                else Array.Copy(one, inCluster, buffer, offset + total, take);
+                pos += take;
+                total += take;
+            }
+            return total;
+        }
     }
 }

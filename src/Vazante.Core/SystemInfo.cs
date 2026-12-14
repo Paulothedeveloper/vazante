@@ -47,6 +47,33 @@ public static class SystemInfo
         return disks;
     }
 
+    /// <summary>Unidades para Recuperacao: inclui NTFS, exFAT, FAT32 e unidades RAW/corrompidas (cartao SD/SSD externo).</summary>
+    public static IReadOnlyList<Disk> RecoveryDisks()
+    {
+        var disks = new List<Disk>();
+        foreach (var d in DriveInfo.GetDrives())
+        {
+            if (d.DriveType is not (DriveType.Fixed or DriveType.Removable)) continue;
+            try
+            {
+                if (d.IsReady)
+                {
+                    var fmt = string.IsNullOrWhiteSpace(d.DriveFormat) ? "RAW" : d.DriveFormat;
+                    disks.Add(new(d.Name, d.VolumeLabel, fmt, d.DriveType, d.TotalSize, d.AvailableFreeSpace));
+                }
+                else
+                {
+                    // Unidade RAW ou recem-corrompida: tenta consultar tamanho fisico via handle somente leitura.
+                    var (s, len) = Native.OpenVolumeReadOnlyWithLength(d.Name[0]);
+                    using (s)
+                        if (len > 0) disks.Add(new(d.Name, "RAW", "RAW", d.DriveType, len, 0));
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return disks;
+    }
+
     public static MemoryInfo Memory()
     {
         var m = new Native.MemoryStatus { Length = 64 };
