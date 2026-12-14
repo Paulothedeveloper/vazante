@@ -1,0 +1,12 @@
+{
+  "nome": "vazante",
+  "url": null,
+  "dist": null,
+  "tipo": "desktop",
+  "portao": {
+    "bloqueia": [
+      "critica",
+      "alta"
+    ]
+  }
+}

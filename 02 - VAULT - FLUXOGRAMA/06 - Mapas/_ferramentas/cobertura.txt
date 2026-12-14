@@ -1,0 +1,14 @@
+Cobertura de ALVA contra 767a5cc: 4 de 4 itens do código aparecem nos 1 mapas (100.0% com 0 justificados).
+
+tipo                total  mapeado  falta  justif.
+entrada                 1        1      0        0
+tela                    3        3      0        0
+
+FALTA NO MAPA: nenhuma
+
+MAPA CITA O QUE NÃO EXISTE MAIS: nada
+
+FEATURES (1): 1 com fluxo, 0 sem fluxo; itens dentro de um fluxo de feature: 100.0%
+  - vazante: 4 itens, 4 mapeados, fluxo: 00 Feature vazante
+
+PORTÃO: APROVADO (cobertura 100% ou faltas justificadas, nenhum fantasma)
