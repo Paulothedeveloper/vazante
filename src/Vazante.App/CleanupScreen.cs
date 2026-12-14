@@ -113,7 +113,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             move.Offer(chosen.Count > 0 && !Shell.Busy);
             if (toggle is not null && list is not null)
             {
-                var label = Loc.T(chosen.Count == list.Items.Count ? "sel.none" : "sel.all");
+                var label = Loc.T(list.Items.Count > 0 && chosen.Count == list.Items.Count ? "sel.none" : "sel.all");
                 toggle.Content = label;
                 System.Windows.Automation.AutomationProperties.SetName(toggle, label);
             }

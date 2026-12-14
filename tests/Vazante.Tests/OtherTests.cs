@@ -59,6 +59,42 @@ static class OtherTests
             Assert.True(!Directory.Exists(folder.Data) && File.Exists(target));
         });
 
+        test("lixeira: apaga $I somente leitura e detecta novas raizes dinamicamente", s =>
+        {
+            var a = Recycled(s, "ro.txt");
+            var infoPath = Path.Combine(s.Dir("bin"), "$Iro.txt");
+            File.SetAttributes(infoPath, FileAttributes.ReadOnly);
+            var roots = new List<string> { s.Dir("bin") };
+            var bin = new RecycleBin(s.Env, () => roots.ToList());
+            var first = bin.ListAsync().Result;
+            Assert.Equal(1, first.Count);
+            var del = bin.DeleteAsync(first).Result;
+            Assert.Equal(1, del.Done);
+            Assert.Equal(0, del.Skipped.Count);
+            Assert.True(!File.Exists(a.Data) && !File.Exists(infoPath));
+
+            // Nova unidade plugada depois da abertura do app aparece sem reiniciar.
+            var extraBin = s.Dir("bin2");
+            var orig2 = Path.Combine(s.Vol, "origem", "usb.txt");
+            var data2 = Path.Combine(extraBin, "$Rusb.txt");
+            File.WriteAllText(data2, "usb");
+            using (var w = new BinaryWriter(File.Create(Path.Combine(extraBin, "$Iusb.txt"))))
+            {
+                w.Write(2L);
+                w.Write(3L);
+                w.Write(DateTime.UtcNow.ToFileTimeUtc());
+                var p = Encoding.Unicode.GetBytes(orig2 + "\0");
+                w.Write(p.Length / 2);
+                w.Write(p);
+            }
+            roots.Add(extraBin);
+            var after = bin.ListAsync().Result;
+            Assert.Equal(1, after.Count);
+            Assert.Equal(orig2, after[0].OriginalPath);
+            Assert.Equal(1, bin.DeleteAsync(after).Result.Done);
+            Assert.Equal(0, bin.ListAsync().Result.Count);
+        });
+
         test("C1: item trocado, forjado ou travado fica", s =>
         {
             var a = Recycled(s, "a.txt");

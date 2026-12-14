@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.5.1 (2026-12-14)
+
+- **Lixeira mais confiável e sincronizada com o Windows (`RecycleBin.cs`, `Native.cs`, `Data.cs`):**
+  - Notifica o Windows Explorer imediatamente após excluir ou restaurar itens (`SHUpdateRecycleBinIcon` + `SHChangeNotify`), atualizando o ícone da Lixeira na Área de Trabalho sem precisar reiniciar o Explorer.
+  - Limpa o atributo `ReadOnly` nos arquivos de metadados `$I*` antes da exclusão/restauração, evitando sobras órfãs.
+  - Consulta `KnownLocations.RecycleRoots` dinamicamente a cada leitura/operação, reconhecendo pendrives e SSDs externos conectados com o app já aberto.
+- **Recuperação profunda e filtros (`RecoveryScreen.cs`, `RecycleScreen.cs`, `CleanupScreen.cs`):**
+  - Corrigida a deduplicação do botão **Varredura profunda** (`DeepCarve`) para usar `ByteOffset` (antes itens esculpidos com o mesmo tamanho colidiam em `Lcn = 0` e eram descartados).
+  - Corrigido o rótulo do botão `Marcar tudo` / `Desmarcar tudo` na Lixeira e na Limpeza quando a busca filtra para 0 resultados.
+
 ## 3.5.0 (2026-12-14)
 
 - **Motor Forense de Recuperação de Mídia Formatada e `RAW` (Cartão SD, Pen Drive, SSD/HD Externo):**
