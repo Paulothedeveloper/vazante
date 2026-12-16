@@ -815,6 +815,27 @@ static class Program
         pgScreen.SetIconSize(IconViewSize.Compact);
         await Idle();
 
+        // Versao na barra lateral + verificacao de atualizacao (Atualizado e Nova versao disponivel, 100% offline)
+        Check("3.8.0 barra lateral exibe versao e botao Atualizar",
+            Find(shell, "app.version") is TextBlock tb && tb.Text.StartsWith("v" + SetupWindow.Version, StringComparison.Ordinal)
+            && Find(shell, "app.update") is Button { IsEnabled: true });
+        await Click(shell, "app.update");
+        await Until(() => shell.DialogOpen, "modal atualizado");
+        Check("3.8.0 atualizacao: informa versao mais recente", string.Join(" | ", Texts((DependencyObject)shell.Content)).Contains(SetupWindow.Version));
+        await Click(shell, "keep");
+        await Until(() => !shell.DialogOpen, "fechar modal atualizado");
+
+        data.CheckUpdate = (v, _) => Task.FromResult(new UpdateCheckResult(UpdateStatus.Available, v,
+            new ReleaseInfo("9.9.9", AppUpdater.ReleasesPageUrl, null, null, "Novidades da versao de teste.")));
+        await Click(shell, "app.update");
+        await Until(() => shell.DialogOpen, "modal nova versao");
+        var updTexts = string.Join(" | ", Texts((DependencyObject)shell.Content));
+        Check("3.8.0 atualizacao: modal mostra nova versao disponivel e notas", updTexts.Contains("9.9.9") && updTexts.Contains("Novidades da versao de teste."), updTexts);
+        Measured(shell, "v380 modal atualizacao");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v380-atualizacao.png"));
+        await Click(shell, "keep");
+        await Until(() => !shell.DialogOpen, "fechar modal nova versao");
+
         await Go(shell, "storage");
         await Click(shell, "st.largest");
         await Idle();

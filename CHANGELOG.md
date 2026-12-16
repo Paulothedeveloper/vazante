@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.8.0 (2026-12-16)
+
+- **Versão visível e Atualizador oficial sob demanda (`AppUpdater.cs`, `Shell.cs`, `Shell.Chrome.cs`):**
+  - Rodapé discreto na barra lateral exibindo a versão instalada (`v3.8.0` em `IBM Plex Mono`, também exibida na barra de título da janela elevada de Recuperação) e o botão **Atualizar**.
+  - Verificação **100% sob demanda** (nunca acessa a rede em segundo plano): ao clicar em **Atualizar**, consulta a última release oficial do Vazante no GitHub (`api.github.com`), exibe se já está atualizado ou mostra a nova versão + notas de lançamento.
+  - Instalação segura com **allowlist estrita de domínios HTTPS do GitHub**, **verificação criptográfica SHA-256** contra `SHA256SUMS.txt`, proteção contra **Zip Slip** na extração e troca silenciosa preservando quarentena e preferências.
+
 ## 3.7.0 (2026-12-16)
 
 - **Navegação estilo Windows Explorer, Cópia de Caminho, Detalhes Avançados e Tamanho de Ícones em Armazenamento e Programas (`StorageScreen.cs`, `ProgramsScreen.cs`, `StorageAdvisor.cs`, `Theme.xaml`, `Ui.cs`, `ProgramIcons.cs`):**

@@ -36,6 +36,7 @@ internal sealed partial class Shell : Window
     readonly Grid overlay = new() { Visibility = Visibility.Collapsed };
     readonly Border side = new();
     readonly StackPanel rail = new();
+    readonly ContentControl sideFooter = new() { Focusable = false };
     readonly ContentControl theme = new() { Focusable = false };
     readonly ContentControl language = new() { Focusable = false };
     readonly StackPanel banner = new();
@@ -102,7 +103,7 @@ internal sealed partial class Shell : Window
         side.BorderBrush = Ui.Brush("Borda");
         side.BorderThickness = new(0, 0, 1, 0);
         side.SnapsToDevicePixels = true;
-        side.Child = Ui.Fill(mark.Dock(Dock.Top), navScroll);
+        side.Child = Ui.Fill(mark.Dock(Dock.Top), sideFooter.Dock(Dock.Bottom), navScroll);
         if (mode != StartMode.Normal) side.Visibility = Visibility.Collapsed;
         body.Children.Add(side);
         Grid.SetColumn(host, 1);

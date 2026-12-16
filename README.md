@@ -17,7 +17,7 @@ Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR,
 - Lixeira: restaura ou apaga somente os itens listados.
 - Recuperação: motor forense somente leitura para unidades **NTFS** (`$ATTRIBUTE_LIST` + detecção TRIM), **exFAT**, **FAT32** (LFN), **unidades `RAW` / formatadas** (reconstrução pós-Quick Format por vestígios da `$MFT` + *File Carving* em setores de 512 B com blocos sequenciais de 4 MB, parser real de JPEG/EXIF, vídeos MP4/MOV/CR3 até 8 GB, RAW de câmeras CR2/CR3/NEF/ARW/DNG/HEIC e diagnóstico TRIM ao vivo) e **Cópias de Sombra (VSS)**, com filtros por estado/categoria e prévia segura em memória antes de gravar em outra unidade.
 - Desempenho e Atividade: diagnóstico de memória e processos com ícone, descrição/fabricante, filtros (`Aplicativos`, `Pesados`, `Sistema`), modo **Ao vivo**, modal de **Detalhes** com veredito de segurança, ações para **Encerrar / Encerrar árvore / Prioridade / Liberar RAM / Abrir pasta** (protegendo processos críticos do Windows) e central de **Atividade** com resumo de impacto, inspeção de lotes, exportação CSV e limpeza do histórico.
-- Tabelas ordenáveis pelos cabeçalhos, filtros instantâneos nas abas e listas, e seleção em lote nas listas marcáveis.
+- Tabelas ordenáveis pelos cabeçalhos, filtros instantâneos nas abas e listas, seleção em lote nas listas marcáveis, versão sempre visível na barra lateral e botão **Atualizar** sob demanda (GitHub Releases com conferência SHA-256).
 
 ### Telas
 

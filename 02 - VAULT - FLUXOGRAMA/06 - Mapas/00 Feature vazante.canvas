@@ -114,7 +114,7 @@
 			"y": 980,
 			"width": 440,
 			"height": 170,
-			"text": "### Motor seguro de limpeza, armazenamento, programas e processos\n`src/Vazante.Core/Journal.cs:7`, `src/Vazante.Core/Batches.cs:18`, `src/Vazante.Core/StorageAdvisor.cs:42`, `src/Vazante.Core/DeepUninstall.cs:9`, `src/Vazante.Core/ProcessControl.cs:15`\nRegistra diario antes de mover para quarentena, classifica importancia de arquivos/pastas no Armazenamento (Nao apagar, Programa, Revisar, Seguro limpar), limpa sobras de programas com backup `.reg` (`src/Vazante.Core/RegBackup.cs:10`) e gerencia processos com guarda anti-BSOD."
+			"text": "### Motor seguro de limpeza, armazenamento, programas, processos e atualizacao\n`src/Vazante.Core/Journal.cs:7`, `src/Vazante.Core/Batches.cs:18`, `src/Vazante.Core/StorageAdvisor.cs:42`, `src/Vazante.Core/DeepUninstall.cs:9`, `src/Vazante.Core/ProcessControl.cs:15`, `src/Vazante.Core/AppUpdater.cs:31`\nRegistra diario antes de mover para quarentena, classifica importancia de arquivos/pastas no Armazenamento, limpa sobras de programas com backup `.reg` (`src/Vazante.Core/RegBackup.cs:10`), gerencia processos com guarda anti-BSOD e verifica atualizacoes sob demanda via GitHub Releases com SHA-256."
 		},
 		{
 			"id": "a1b2c3d4e5f60708",
