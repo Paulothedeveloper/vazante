@@ -189,9 +189,9 @@ internal abstract partial class Screen(Shell shell) : IDisposable
         {
             Background = Ui.Brush("Painel"),
             BorderBrush = Ui.Brush(notice.Failed ? "Vermelho" : "Borda"),
-            BorderThickness = new(1.5),
-            CornerRadius = new(8),
-            Padding = new(12, 8, 8, 8),
+            BorderThickness = new(1),
+            CornerRadius = new(12),
+            Padding = new(14, 10, 10, 10),
             Margin = new(0, 0, 0, 12),
         };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
