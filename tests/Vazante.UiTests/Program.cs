@@ -903,6 +903,24 @@ static class Program
             && ctxHeaders.Contains(Loc.T("ctx.delete")) && ctxHeaders.Contains(Loc.T("st.details")),
             string.Join(" | ", ctxHeaders));
 
+        // 4.1.0: Multi-selecao estilo Explorer (2+ itens) + menu em lote + UAC Admin
+        var secondRow = stList.Items.Cast<Row>().First(r => !ReferenceEquals(r, videoRow) && r.Tag is FileEntry);
+        stList.SelectedItems.Clear();
+        stList.SelectedItems.Add(videoRow);
+        stList.SelectedItems.Add(secondRow);
+        await Idle();
+        var multiCtx = ((StorageScreen)shell.Current).BuildContextMenu(videoRow);
+        var multiHeaders = multiCtx?.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList() ?? [];
+        Check("4.1.0 armazenamento: multi-selecao habilita menu em lote (Mover, Apagar, Admin UAC)",
+            stList.SelectionMode == SelectionMode.Extended && stList.SelectedItems.Count == 2
+            && multiHeaders.Contains(Loc.T("ctx.move.multi", "2"))
+            && multiHeaders.Contains(Loc.T("ctx.delete.multi", "2"))
+            && multiHeaders.Contains(Loc.T("ctx.admindel.multi", "2")),
+            string.Join(" | ", multiHeaders));
+        stList.SelectedItems.Clear();
+        stList.SelectedItem = videoRow;
+        await Idle();
+
         stList.SelectedItem = videoRow;
         await Idle();
         Check("3.4.0 armazenamento: botao Quarentena visivel em Maiores arquivos", Find(shell, "st.quarantine") is Button { IsEnabled: true });
@@ -1255,7 +1273,8 @@ static class Program
         await Click(shell, "map.videos");
         await Settle(shell);
         Check("bloco leva a Armazenamento", shell.Current.Id == "storage", shell.Current.Id);
-        Check("bloco comum nao abre a aba dos tipos", Find(shell, "st.tree") is RadioButton { IsChecked: true });
+        Check("bloco Videos abre Maiores arquivos filtrado por categoria",
+            Find(shell, "st.largest") is RadioButton { IsChecked: true } && Find(shell, "st.catclear") is Button);
         await Go(shell, "overview");
         await Click(shell, "map.other");
         await Settle(shell);
@@ -1270,9 +1289,9 @@ static class Program
         Measured(shell, "aba Outros");
         Shot(shell, "storage-outros-1280x800");
         await Go(shell, "overview");
-        await Click(shell, "map.videos");
+        await Click(shell, "map.programs");
         await Settle(shell);
-        Check("outro bloco depois volta para Pastas", Find(shell, "st.tree") is RadioButton { IsChecked: true });
+        Check("bloco Programas depois de Outros volta para Pastas", Find(shell, "st.tree") is RadioButton { IsChecked: true });
 
         // Analise em andamento: ocupado e livre na hora, progresso e cancelar.
         var gate = new TaskCompletionSource<ScanResult>();

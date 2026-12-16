@@ -30,6 +30,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     string view = "st.tree";
     string filter = "";
     FileImportance? safetyFilter;
+    Category? categoryFilter;
     IconViewSize iconSize = IconViewSize.Compact;
     bool showHiddenFiles;
     bool prefsLoaded;
@@ -88,13 +89,82 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         backHistory.Clear();
         forwardHistory.Clear();
         editingAddress = false;
+        categoryFilter = null;
         Apply(r);
         Redraw();
+    }
+
+    /// <summary>Abre direto no destino real do bloco clicado na Visao geral (pasta ou categoria filtrada).</summary>
+    public void ShowCategory(ScanResult r, Category? category, bool unread = false)
+    {
+        Abandon();
+        backHistory.Clear();
+        forwardHistory.Clear();
+        editingAddress = false;
+        categoryFilter = null;
+        Apply(r);
+
+        if (unread)
+        {
+            view = "st.tree";
+            if (r.Unreadable > 0) Notice = new(() => Loc.T("st.unread.notice", Loc.Number(r.Unreadable)));
+            Redraw();
+            return;
+        }
+
+        if (category == Category.Other)
+        {
+            view = "st.other";
+            Redraw();
+            return;
+        }
+
+        if (category is Category.System or Category.Programs or Category.Games)
+        {
+            view = "st.tree";
+            var match = FindLargestCategoryFolder(r.Root, category.Value);
+            if (match is not null && TryFindNode(r.Root, PathUtil.Normalize(match.Path), out var trail) && trail.Count > 1)
+            {
+                parents.Clear();
+                for (var i = 0; i < trail.Count - 1; i++) parents.Push(trail[i]);
+                node = trail[^1];
+            }
+            Redraw();
+            return;
+        }
+
+        if (category is Category.Videos or Category.Images or Category.Documents or Category.Audio or Category.Archives)
+        {
+            view = "st.largest";
+            categoryFilter = category;
+            Redraw();
+            return;
+        }
+
+        if (view == "st.other") view = "st.tree";
+        Redraw();
+    }
+
+    static DirNode? FindLargestCategoryFolder(DirNode root, Category target)
+    {
+        DirNode? best = null;
+        void Walk(DirNode cur, int depth, Category? inherited)
+        {
+            foreach (var child in cur.Children)
+            {
+                var cat = Categorize.Folder(child.Name, cur.Name, depth == 0, inherited);
+                if (cat == target && (best is null || child.Bytes > best.Bytes)) best = child;
+                if (depth < 3) Walk(child, depth + 1, cat ?? inherited);
+            }
+        }
+        Walk(root, 0, null);
+        return best;
     }
 
     /// <summary>Bloco "Outros" do mapa abre a aba dos tipos; os demais voltam a uma das outras.</summary>
     public void Prefer(bool other)
     {
+        categoryFilter = null;
         if (other) view = "st.other";
         else if (view == "st.other") view = "st.tree";
         Redraw();
@@ -114,7 +184,8 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     }
 
     ListBox? list;
-    Button? enter, up, backBtn, forwardBtn, open, quarantine, details, safetyBtn, copyBtn;
+    Button? enter, up, backBtn, forwardBtn, open, moveBtn, quarantine, deleteBtn, details, safetyBtn, copyBtn;
+    TextBlock? summaryTextBlock;
 
     // De onde: unidades, acesso rapido e pasta na mesma linha.
     protected override IEnumerable<UIElement> Chooser()
@@ -168,11 +239,16 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         foreach (var id in new[] { "st.tree", "st.largest", "st.other" })
             yield return Ui.Tab(id, Loc.T(id), "st", view == id, () => Switch(id), "Modo");
         if (!Listing || Error is not null) yield break;
+        if (categoryFilter is { } activeCat)
+        {
+            var catKey = "kind." + activeCat.ToString().ToLowerInvariant();
+            yield return Ui.Button("st.catclear", Loc.T("st.cat.clear", Loc.T(catKey)), () => { categoryFilter = null; Render(); });
+        }
         yield return safetyBtn = BuildSafetyMenu();
         yield return Ui.BuildViewSizeMenu("st.viewsize", iconSize, SetIconSize);
     }
 
-    // Busca, atualizar e acoes contextuais em faixa propria.
+    // Busca, atualizar e acoes contextuais (suportam selecao simples e multipla) em faixa propria.
     protected override IEnumerable<UIElement> Toolbar()
     {
         if (result is null || !Listing || Error is not null) yield break;
@@ -181,7 +257,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             filter = text;
             if (list is not null) list.Items.Filter = Matches;
         });
-        box.Width = 190;
+        box.Width = 180;
         yield return box;
         yield return Ui.Button("refresh", Loc.T("refresh"), () => { _ = ScanInternal(node?.Path ?? result.Root.Path, recordBack: false); });
         yield return details = Ui.Button("st.details", Loc.T("st.details"), () => { _ = ShowDetails(); });
@@ -195,8 +271,12 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         {
             yield return open = Ui.Button("st.open", Loc.T("st.open"), Explore);
             open.Offer(false);
+            yield return moveBtn = Ui.Button("st.move", Loc.T("ctx.move"), () => { _ = MoveSelectedAsync(); });
+            moveBtn.Offer(false);
             yield return quarantine = Ui.Button("st.quarantine", Loc.T("st.quarantine"), () => { _ = QuarantineSelected(); });
             quarantine.Offer(false);
+            yield return deleteBtn = Ui.Button("st.delete", Loc.T("ctx.delete"), () => { _ = DeleteSelectedAsync(); }, "Perigo");
+            deleteBtn.Offer(false);
         }
         else
         {
@@ -204,8 +284,12 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             enter.Offer(false);
             yield return open = Ui.Button("st.open", Loc.T("st.open"), Explore);
             open.Offer(false);
+            yield return moveBtn = Ui.Button("st.move", Loc.T("ctx.move"), () => { _ = MoveSelectedAsync(); });
+            moveBtn.Offer(false);
             yield return quarantine = Ui.Button("st.quarantine", Loc.T("st.quarantine"), () => { _ = QuarantineSelected(); });
             quarantine.Offer(false);
+            yield return deleteBtn = Ui.Button("st.delete", Loc.T("ctx.delete"), () => { _ = DeleteSelectedAsync(); }, "Perigo");
+            deleteBtn.Offer(false);
         }
     }
 
@@ -297,6 +381,11 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     bool Matches(object item)
     {
         if (item is not Row r) return false;
+        if (categoryFilter is { } wantedCat && view == "st.largest" && r.Tag is FileEntry fe)
+        {
+            var fileCat = Categorize.File(Path.GetFileName(fe.Path), false);
+            if (fileCat != wantedCat) return false;
+        }
         if (safetyFilter is { } wanted)
         {
             var advice = AdviceOf(r.Tag);
@@ -317,6 +406,20 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
 
     void CopyPath(string? specific = null)
     {
+        if (specific is null)
+        {
+            var multi = SelectedFileSystemItems();
+            if (multi.Count > 1)
+            {
+                var joined = string.Join(Environment.NewLine, multi.Select(m => m.Path));
+                if (Ui.TryCopyText(joined))
+                {
+                    Notice = new(() => Loc.T("copy.multi", Loc.Number(multi.Count)));
+                    Render();
+                }
+                return;
+            }
+        }
         var path = specific ?? ActivePath();
         if (string.IsNullOrWhiteSpace(path)) return;
         if (Ui.TryCopyText(path))
@@ -540,28 +643,74 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
 
     async Task QuarantineSelected()
     {
-        if (list?.SelectedItem is not Row { Tag: FileEntry file } || result is null) return;
-        var advice = StorageAdvisor.Evaluate(file.Path, isDirectory: false, AllowSandboxOverride);
-        if (Data.Sandbox is null && (!advice.CanDirectQuarantine || KnownLocations.IsProtectedSystemPath(file.Path)))
+        if (result is null || Shell.Busy) return;
+        var items = SelectedFileSystemItems();
+        if (items.Count == 0) return;
+
+        var eligible = items.Where(i => CanDirectQuarantineItem(i.Path, i.IsDir)).ToList();
+        if (eligible.Count == 0)
         {
             Notice = new(() => Loc.T("error", Loc.Reason("pasta protegida")), Failed: true);
             Render();
             return;
         }
-        var name = Path.GetFileName(file.Path);
-        var note = Loc.T("st.quarantine.note", ImportanceLabel(advice.Importance), Loc.T("st.why." + advice.Reason));
-        if (!await Shell.Confirm(() => Loc.T("st.quarantine.title", name),
-            () => Ui.Wrap(Loc.T("st.quarantine.body", name, Loc.Bytes(file.Size)) + "\n\n" + note), "cl.confirm.go")) return;
-        await Operate(1, (p, ct) => new Batches(Data.Env).QuarantineAsync([file], p, ct), Summary);
+
+        var files = new List<FileEntry>();
+        foreach (var it in eligible)
+        {
+            if (!it.IsDir)
+            {
+                if (File.Exists(it.Path))
+                {
+                    var fi = new FileInfo(it.Path);
+                    files.Add(new(it.Path, fi.Length, fi.LastWriteTimeUtc));
+                }
+            }
+            else if (Directory.Exists(it.Path))
+            {
+                files.AddRange(await Task.Run(() => Meter.Files(it.Path).ToList()));
+            }
+        }
+        if (files.Count == 0) return;
+
+        var totalBytes = Meter.Total(files);
+        string title, body;
+        if (eligible.Count == 1 && !eligible[0].IsDir)
+        {
+            var name = Path.GetFileName(eligible[0].Path);
+            var advice = StorageAdvisor.Evaluate(eligible[0].Path, isDirectory: false, AllowSandboxOverride);
+            var note = Loc.T("st.quarantine.note", ImportanceLabel(advice.Importance), Loc.T("st.why." + advice.Reason));
+            title = Loc.T("st.quarantine.title", name);
+            body = Loc.T("st.quarantine.body", name, Loc.Bytes(totalBytes)) + "\n\n" + note;
+        }
+        else
+        {
+            title = Loc.T("st.qmulti.title", Loc.Number(eligible.Count));
+            body = Loc.T("st.qmulti.body", Loc.Number(eligible.Count), Loc.Number(files.Count), Loc.Bytes(totalBytes));
+        }
+
+        if (!await Shell.Confirm(() => title, () => Ui.Wrap(body), "cl.confirm.go")) return;
+        await Operate(files.Count, (p, ct) => new Batches(Data.Env).QuarantineAsync(files, p, ct), Summary);
         await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
     }
 
-    (string Path, bool IsDir)? SelectedFileSystemItem() => list?.SelectedItem switch
+    List<(string Path, bool IsDir, long Bytes)> SelectedFileSystemItems()
     {
-        Row { Tag: FileEntry file } => (file.Path, false),
-        Row { Tag: DirNode dir } => (dir.Path, true),
-        _ => null,
-    };
+        var items = new List<(string, bool, long)>();
+        if (list is null) return items;
+        foreach (var obj in list.SelectedItems)
+        {
+            if (obj is Row { Tag: FileEntry file }) items.Add((file.Path, false, file.Size));
+            else if (obj is Row { Tag: DirNode dir }) items.Add((dir.Path, true, dir.Bytes));
+        }
+        return items;
+    }
+
+    (string Path, bool IsDir)? SelectedFileSystemItem()
+    {
+        var items = SelectedFileSystemItems();
+        return items.Count == 1 ? (items[0].Path, items[0].IsDir) : null;
+    }
 
     bool CanModifyPath(string path, bool isDir)
     {
@@ -571,12 +720,26 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         return StorageAdvisor.Evaluate(path, isDir).Importance != FileImportance.CriticalSystem;
     }
 
+    bool CanDirectQuarantineItem(string path, bool isDir)
+    {
+        if (Shell.Busy) return false;
+        if (Data.Sandbox is not null) return true;
+        if (KnownLocations.IsProtectedSystemPath(path)) return false;
+        var adv = StorageAdvisor.Evaluate(path, isDir);
+        return adv.Importance != FileImportance.CriticalSystem && (isDir || adv.CanDirectQuarantine);
+    }
+
+    bool CanAdminDeletePath(string path) =>
+        !Shell.Busy && (Data.Sandbox is not null || !FileOps.IsFatalSystemPath(path));
+
     static string FileOpErrorText(FileOpError err) => Loc.T("fop.err." + err);
 
     internal async Task MoveSelectedAsync()
     {
-        if (SelectedFileSystemItem() is not { } target || result is null || Shell.Busy) return;
-        if (!CanModifyPath(target.Path, target.IsDir))
+        var items = SelectedFileSystemItems();
+        if (items.Count == 0 || result is null || Shell.Busy) return;
+        var allowed = items.Where(i => CanModifyPath(i.Path, i.IsDir)).ToList();
+        if (allowed.Count == 0)
         {
             Notice = new(() => FileOpErrorText(FileOpError.Protected), Failed: true);
             Render();
@@ -584,17 +747,28 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         }
         var dest = await Shell.PickFolder();
         if (string.IsNullOrWhiteSpace(dest)) return;
-        var res = await Data.MoveItem(target.Path, dest, CancellationToken.None);
-        if (res.Ok)
+
+        var done = 0;
+        var failed = new List<(string Path, FileOpError Err)>();
+        foreach (var it in allowed)
         {
-            Notice = new(() => Loc.T("ctx.moved", Path.GetFileName(target.Path), dest));
-            await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
+            var res = await Data.MoveItem(it.Path, dest, CancellationToken.None);
+            if (res.Ok) done++;
+            else failed.Add((it.Path, res.Error));
+        }
+        if (failed.Count == 0)
+        {
+            Notice = done == 1
+                ? new(() => Loc.T("ctx.moved", Path.GetFileName(allowed[0].Path), dest))
+                : new(() => Loc.T("ctx.moved.multi", Loc.Number(done), dest));
         }
         else
         {
-            Notice = new(() => FileOpErrorText(res.Error), Failed: true);
-            Render();
+            Notice = new(() => Loc.T("ctx.batch.partial", Loc.Number(done), Loc.Number(failed.Count)),
+                () => failed.Select(f => new Row { Title = f.Path, Extra = FileOpErrorText(f.Err) }).ToList(),
+                Failed: done == 0);
         }
+        await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
     }
 
     internal async Task RenameSelectedAsync()
@@ -622,71 +796,187 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         }
     }
 
-    internal async Task RecycleSelectedAsync()
+    internal async Task DeleteSelectedAsync()
     {
-        if (SelectedFileSystemItem() is not { } target || result is null || Shell.Busy) return;
-        if (!CanModifyPath(target.Path, target.IsDir))
+        var items = SelectedFileSystemItems();
+        if (items.Count == 0 || result is null || Shell.Busy) return;
+
+        var normalItems = items.Where(i => CanModifyPath(i.Path, i.IsDir)).ToList();
+        var adminOnlyItems = items.Where(i => !CanModifyPath(i.Path, i.IsDir) && CanAdminDeletePath(i.Path)).ToList();
+        var fatalItems = items.Where(i => !CanAdminDeletePath(i.Path)).ToList();
+
+        // Se todos os itens selecionados exigem Administrador (ex.: Program Files / ProgramData / AppData), ir direto ao fluxo UAC
+        if (normalItems.Count == 0 && adminOnlyItems.Count > 0)
         {
-            Notice = new(() => FileOpErrorText(FileOpError.Protected), Failed: true);
+            await AdminDeleteSelectedAsync(adminOnlyItems);
+            return;
+        }
+        if (normalItems.Count == 0)
+        {
+            var isDriverStore = fatalItems.Any(i => i.Path.Contains(@"\DriverStore\FileRepository", StringComparison.OrdinalIgnoreCase));
+            Notice = new(() => Loc.T(isDriverStore ? "fop.err.DriverStore" : "fop.err.Protected"), Failed: true);
             Render();
             return;
         }
-        var name = Path.GetFileName(target.Path);
-        var advice = StorageAdvisor.Evaluate(target.Path, target.IsDir, AllowSandboxOverride);
-        var confirm = Settings.LoadPrefs(Data.Env).ConfirmRecycle || advice.Importance == FileImportance.AppOrProgram;
-        if (confirm)
+
+        // Confirmacao segura (1 item ou lote)
+        if (normalItems.Count == 1)
         {
-            var note = Loc.T("st.quarantine.note", ImportanceLabel(advice.Importance), Loc.T("st.why." + advice.Reason));
+            var target = normalItems[0];
+            var name = Path.GetFileName(target.Path);
+            var advice = StorageAdvisor.Evaluate(target.Path, target.IsDir, AllowSandboxOverride);
+            var confirm = Settings.LoadPrefs(Data.Env).ConfirmRecycle || advice.Importance == FileImportance.AppOrProgram;
+            if (confirm)
+            {
+                var note = Loc.T("st.quarantine.note", ImportanceLabel(advice.Importance), Loc.T("st.why." + advice.Reason));
+                var ok = await Shell.Confirm(
+                    () => Loc.T("ctx.delete.title", name),
+                    () => Ui.Wrap(Loc.T("ctx.delete.body", name) + "\n\n" + note),
+                    "ctx.delete.go",
+                    danger: true);
+                if (!ok) return;
+            }
+        }
+        else
+        {
+            var totalBytes = normalItems.Sum(i => i.Bytes);
             var ok = await Shell.Confirm(
-                () => Loc.T("ctx.delete.title", name),
-                () => Ui.Wrap(Loc.T("ctx.delete.body", name) + "\n\n" + note),
+                () => Loc.T("ctx.delmulti.title", Loc.Number(normalItems.Count)),
+                () => Ui.Wrap(Loc.T("ctx.delmulti.body", Loc.Number(normalItems.Count), Loc.Bytes(totalBytes))),
                 "ctx.delete.go",
                 danger: true);
             if (!ok) return;
         }
-        var res = await Data.RecycleItem(target.Path, CancellationToken.None);
-        if (res.Ok)
+
+        var done = 0;
+        var failed = new List<(string Path, FileOpError Err)>();
+        var retryAdmin = new List<(string Path, bool IsDir, long Bytes)>(adminOnlyItems);
+        foreach (var it in normalItems)
         {
-            Notice = new(() => Loc.T("ctx.deleted", name));
-            await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
+            var res = await Data.RecycleItem(it.Path, CancellationToken.None);
+            if (res.Ok) done++;
+            else
+            {
+                failed.Add((it.Path, res.Error));
+                if (res.Error is FileOpError.AccessDenied or FileOpError.InUse && CanAdminDeletePath(it.Path))
+                    retryAdmin.Add(it);
+            }
+        }
+
+        if (failed.Count == 0 && adminOnlyItems.Count == 0)
+        {
+            Notice = done == 1
+                ? new(() => Loc.T("ctx.deleted", Path.GetFileName(normalItems[0].Path)))
+                : new(() => Loc.T("ctx.deleted.multi", Loc.Number(done)));
         }
         else
         {
-            Notice = new(() => FileOpErrorText(res.Error), Failed: true);
-            Render();
+            Notice = new(
+                () => Loc.T("ctx.batch.partial", Loc.Number(done), Loc.Number(failed.Count + adminOnlyItems.Count)),
+                () => failed.Select(f => new Row { Title = f.Path, Extra = FileOpErrorText(f.Err) })
+                    .Concat(adminOnlyItems.Select(a => new Row { Title = a.Path, Extra = Loc.T("pg.tag.admin") })).ToList(),
+                Failed: done == 0,
+                ActionLabel: retryAdmin.Count > 0 && Data.Sandbox is null ? () => Loc.T("pg.deep.retryadmin") : null,
+                Action: retryAdmin.Count > 0 && Data.Sandbox is null ? () => { _ = AdminDeleteSelectedAsync(retryAdmin); } : null,
+                ActionId: "st.retryadmin");
         }
+        await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
+    }
+
+    internal async Task AdminDeleteSelectedAsync(List<(string Path, bool IsDir, long Bytes)>? explicitItems = null)
+    {
+        var items = (explicitItems ?? SelectedFileSystemItems()).Where(i => CanAdminDeletePath(i.Path)).ToList();
+        if (items.Count == 0 || result is null || Shell.Busy)
+        {
+            var raw = explicitItems ?? SelectedFileSystemItems();
+            var isDriverStore = raw.Any(i => i.Path.Contains(@"\DriverStore\FileRepository", StringComparison.OrdinalIgnoreCase));
+            Notice = new(() => Loc.T(isDriverStore ? "fop.err.DriverStore" : "fop.err.Protected"), Failed: true);
+            Render();
+            return;
+        }
+        var totalBytes = items.Sum(i => i.Bytes);
+        var preview = string.Join("\n", items.Take(6).Select(i => i.Path)) + (items.Count > 6 ? $"\n(+{items.Count - 6})" : "");
+        var ok = await Shell.Confirm(
+            () => Loc.T("st.admindel.title", Loc.Number(items.Count)),
+            () => Ui.Wrap(Loc.T("st.admindel.body", Loc.Number(items.Count), Loc.Bytes(totalBytes)) + "\n\n" + preview),
+            "st.admindel.go",
+            danger: true);
+        if (!ok) return;
+
+        var paths = items.Select(i => i.Path).ToList();
+        var res = await Data.AdminDeleteItems(paths, true, CancellationToken.None);
+        if (res.Skipped == 0 && res.Failed.Count == 0)
+        {
+            Notice = new(() => Loc.T("st.admindel.done", Loc.Number(res.Done), Loc.Bytes(res.Bytes)));
+        }
+        else
+        {
+            Notice = new(
+                () => Loc.T("ctx.batch.partial", Loc.Number(res.Done), Loc.Number(res.Skipped)),
+                () => res.Failed.Select(f => new Row { Title = f.Path, Extra = FileOpErrorText(f.Error) }).ToList(),
+                Failed: res.Done == 0);
+        }
+        await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
     }
 
     internal ContextMenu? BuildContextMenu(Row? row)
     {
         if (row?.Tag is null || Shell.Busy) return null;
         var menu = new ContextMenu();
+        var selected = SelectedFileSystemItems();
+
+        // Multi-selecao (2+ pastas/arquivos marcados com Ctrl/Shift/Ctrl+A)
+        if (selected.Count > 1 && row.Tag is DirNode or FileEntry)
+        {
+            var anyMod = selected.Any(i => CanModifyPath(i.Path, i.IsDir));
+            var anyQ = selected.Any(i => CanDirectQuarantineItem(i.Path, i.IsDir));
+            var anyAdmin = selected.Any(i => CanAdminDeletePath(i.Path));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.move.multi", Loc.Number(selected.Count)), () => { _ = MoveSelectedAsync(); }, enabled: anyMod));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.quarantine.multi", Loc.Number(selected.Count)), () => { _ = QuarantineSelected(); }, enabled: anyQ));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.delete.multi", Loc.Number(selected.Count)), () => { _ = DeleteSelectedAsync(); }, enabled: anyMod || anyAdmin, danger: true));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.admindel.multi", Loc.Number(selected.Count)), () => { _ = AdminDeleteSelectedAsync(); }, enabled: anyAdmin, danger: true));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("copy.paths"), () => CopyPath()));
+            menu.Items.Add(Ui.MenuAction(Loc.T("sel.all"), () => list?.SelectAll()));
+            return menu;
+        }
+
         if (row.Tag is DirNode dir)
         {
             var canMod = CanModifyPath(dir.Path, isDir: true);
+            var canQ = CanDirectQuarantineItem(dir.Path, isDir: true);
+            var canAdmin = CanAdminDeletePath(dir.Path);
             menu.Items.Add(Ui.MenuAction(Loc.T("st.enter"), Enter));
             menu.Items.Add(Ui.MenuAction(Loc.T("ctx.explorer"), () => Ui.ExploreSelect(Data, dir.Path, isDirectory: true), enabled: Data.Sandbox is null));
             menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => CopyPath(dir.Path)));
             menu.Items.Add(new Separator());
             menu.Items.Add(Ui.MenuAction(Loc.T("ctx.move"), () => { _ = MoveSelectedAsync(); }, enabled: canMod));
             menu.Items.Add(Ui.MenuAction(Loc.T("ctx.rename"), () => { _ = RenameSelectedAsync(); }, enabled: canMod));
-            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.delete"), () => { _ = RecycleSelectedAsync(); }, enabled: canMod, danger: true));
+            menu.Items.Add(Ui.MenuAction(Loc.T("st.quarantine"), () => { _ = QuarantineSelected(); }, enabled: canQ));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.delete"), () => { _ = DeleteSelectedAsync(); }, enabled: canMod || canAdmin, danger: true));
+            if (canAdmin && !canMod)
+                menu.Items.Add(Ui.MenuAction(Loc.T("ctx.admindel"), () => { _ = AdminDeleteSelectedAsync(); }, danger: true));
             menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("sel.all"), () => list?.SelectAll()));
             menu.Items.Add(Ui.MenuAction(Loc.T("st.details"), () => { _ = ShowDetails(); }));
             return menu;
         }
         if (row.Tag is FileEntry file)
         {
             var canMod = CanModifyPath(file.Path, isDir: false);
-            var canQ = Data.Sandbox is not null || (StorageAdvisor.Evaluate(file.Path, isDirectory: false).CanDirectQuarantine && !KnownLocations.IsProtectedSystemPath(file.Path));
+            var canQ = CanDirectQuarantineItem(file.Path, isDir: false);
+            var canAdmin = CanAdminDeletePath(file.Path);
             menu.Items.Add(Ui.MenuAction(Loc.T("ctx.explorer"), () => Ui.ExploreSelect(Data, file.Path, isDirectory: false), enabled: Data.Sandbox is null));
             menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => CopyPath(file.Path)));
             menu.Items.Add(new Separator());
             menu.Items.Add(Ui.MenuAction(Loc.T("ctx.move"), () => { _ = MoveSelectedAsync(); }, enabled: canMod));
             menu.Items.Add(Ui.MenuAction(Loc.T("ctx.rename"), () => { _ = RenameSelectedAsync(); }, enabled: canMod));
             menu.Items.Add(Ui.MenuAction(Loc.T("st.quarantine"), () => { _ = QuarantineSelected(); }, enabled: canQ));
-            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.delete"), () => { _ = RecycleSelectedAsync(); }, enabled: canMod, danger: true));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.delete"), () => { _ = DeleteSelectedAsync(); }, enabled: canMod || canAdmin, danger: true));
+            if (canAdmin && !canMod)
+                menu.Items.Add(Ui.MenuAction(Loc.T("ctx.admindel"), () => { _ = AdminDeleteSelectedAsync(); }, danger: true));
             menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("sel.all"), () => list?.SelectAll()));
             menu.Items.Add(Ui.MenuAction(Loc.T("st.details"), () => { _ = ShowDetails(); }));
             return menu;
         }
@@ -796,7 +1086,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     UIElement BuildAddressContent(string? customSummary)
     {
         var summaryText = customSummary ?? $"({Loc.Bytes(node!.Bytes)}, {Loc.T("files", Loc.Number(node.Files))})";
-        var meta = Ui.MonoLine(summaryText, Ui.Small, "Texto2", FontWeights.Medium);
+        var meta = summaryTextBlock = Ui.MonoLine(summaryText, Ui.Small, "Texto2", FontWeights.Medium);
         meta.VerticalAlignment = VerticalAlignment.Center;
         meta.Margin = new(8, 0, 0, 0);
 
@@ -886,6 +1176,48 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         return files.OrderByDescending(f => f.Size).ToList();
     }
 
+    void UpdateSelectionToolbar()
+    {
+        var items = SelectedFileSystemItems();
+        var count = items.Count;
+        var single = count == 1 ? items[0] : default;
+        var anyMod = items.Any(i => CanModifyPath(i.Path, i.IsDir));
+        var anyQ = items.Any(i => CanDirectQuarantineItem(i.Path, i.IsDir));
+        var anyAdmin = items.Any(i => CanAdminDeletePath(i.Path));
+
+        details?.Offer(count == 1 && !Shell.Busy);
+        enter?.Offer(count == 1 && single.IsDir && !Shell.Busy);
+        open?.Offer(count == 1 && Data.Sandbox is null && !Shell.Busy);
+        if (moveBtn is not null)
+        {
+            var lbl = count > 1 ? Loc.T("st.move.n", Loc.Number(count)) : Loc.T("ctx.move");
+            moveBtn.Content = lbl;
+            AutomationProperties.SetName(moveBtn, lbl);
+            moveBtn.Offer(anyMod && !Shell.Busy);
+        }
+        if (quarantine is not null)
+        {
+            var lbl = count > 1 ? Loc.T("st.quarantine.n", Loc.Number(count)) : Loc.T("st.quarantine");
+            quarantine.Content = lbl;
+            AutomationProperties.SetName(quarantine, lbl);
+            quarantine.Offer(anyQ && !Shell.Busy);
+        }
+        if (deleteBtn is not null)
+        {
+            var lbl = count > 1 ? Loc.T("st.delete.n", Loc.Number(count)) : Loc.T("ctx.delete");
+            deleteBtn.Content = lbl;
+            AutomationProperties.SetName(deleteBtn, lbl);
+            deleteBtn.Offer((anyMod || anyAdmin) && !Shell.Busy);
+        }
+        if (summaryTextBlock is not null && node is not null)
+        {
+            summaryTextBlock.Text = count > 1
+                ? Loc.T("st.sel.summary", Loc.Number(count), Loc.Bytes(items.Sum(i => i.Bytes)))
+                : $"({Loc.Bytes(node.Bytes)}, {Loc.T("files", Loc.Number(node.Files))})";
+            summaryTextBlock.ToolTip = summaryTextBlock.Text;
+        }
+    }
+
     void AttachNavigationKeys(ListBox target)
     {
         Ui.AttachContextMenu(target, BuildContextMenu);
@@ -896,8 +1228,9 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             else if (Keyboard.Modifiers == ModifierKeys.Alt && e.SystemKey == Key.Up) { GoUp(); e.Handled = true; }
             else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.L) { editingAddress = true; Render(); Shell.Focus("st.address"); e.Handled = true; }
             else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.C) { CopyPath(); e.Handled = true; }
+            else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.A && target.SelectionMode == SelectionMode.Extended) { target.SelectAll(); e.Handled = true; }
             else if (e.Key == Key.F2 && SelectedFileSystemItem() is not null) { _ = RenameSelectedAsync(); e.Handled = true; }
-            else if (e.Key == Key.Delete && SelectedFileSystemItem() is not null) { _ = RecycleSelectedAsync(); e.Handled = true; }
+            else if (e.Key == Key.Delete && SelectedFileSystemItems().Count > 0) { _ = DeleteSelectedAsync(); e.Handled = true; }
         };
     }
 
@@ -932,19 +1265,11 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
                     SortValue = f.Size,
                     Tag = f,
                 };
-            }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.safety", 148), extra: ("col.modified", 144), value: ("col.size", 112)));
+            }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.safety", 148), extra: ("col.modified", 144), value: ("col.size", 112)), multiSelect: true);
             Ui.ApplyIconView(list, iconSize);
             list.Items.Filter = Matches;
             var largestList = list;
-            largestList.SelectionChanged += (_, _) =>
-            {
-                var file = (largestList.SelectedItem as Row)?.Tag as FileEntry?;
-                details?.Offer(file is not null && !Shell.Busy);
-                open?.Offer(file is not null && Data.Sandbox is null && !Shell.Busy);
-                var canQ = file is { } fe && !Shell.Busy &&
-                    (Data.Sandbox is not null || (StorageAdvisor.Evaluate(fe.Path, isDirectory: false).CanDirectQuarantine && !KnownLocations.IsProtectedSystemPath(fe.Path)));
-                quarantine?.Offer(canQ);
-            };
+            largestList.SelectionChanged += (_, _) => UpdateSelectionToolbar();
             largestList.MouseDoubleClick += (_, e) => { if (e.ChangedButton == MouseButton.Left && largestList.SelectedItem is Row { Tag: FileEntry }) _ = ShowDetails(); };
             AttachNavigationKeys(largestList);
             return Ui.Fill(ExplorerBar().Dock(Dock.Top), list);
@@ -1013,22 +1338,11 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             });
         }
 
-        list = Ui.List(Loc.T("st.tree"), rows, new Cols("col.folder", detail: ("col.what", 0), info: ("col.safety", 148), extra: ("col.files", 112), value: ("col.size", 112)));
+        list = Ui.List(Loc.T("st.tree"), rows, new Cols("col.folder", detail: ("col.what", 0), info: ("col.safety", 148), extra: ("col.files", 112), value: ("col.size", 112)), multiSelect: true);
         Ui.ApplyIconView(list, iconSize);
         list.Items.Filter = Matches;
         var current = list;
-        current.SelectionChanged += (_, _) =>
-        {
-            var tag = (current.SelectedItem as Row)?.Tag;
-            var isDir = tag is DirNode;
-            var file = tag as FileEntry?;
-            details?.Offer((isDir || file is not null) && !Shell.Busy);
-            enter?.Offer(isDir);
-            open?.Offer((isDir || file is not null) && Data.Sandbox is null && !Shell.Busy);
-            var canQ = file is { } fe && !Shell.Busy &&
-                (Data.Sandbox is not null || (StorageAdvisor.Evaluate(fe.Path, isDirectory: false).CanDirectQuarantine && !KnownLocations.IsProtectedSystemPath(fe.Path)));
-            quarantine?.Offer(canQ);
-        };
+        current.SelectionChanged += (_, _) => UpdateSelectionToolbar();
         current.MouseDoubleClick += (_, e) => { if (e.ChangedButton == MouseButton.Left) Enter(); };
         current.KeyDown += (_, e) =>
         {

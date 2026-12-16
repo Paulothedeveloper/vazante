@@ -124,8 +124,8 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
 
     string Progressing() => seen is null ? Loc.T("loading") : Loc.T("scanning", Loc.Number(seen.Files), Loc.Bytes(seen.Bytes));
 
-    /// <summary>Clicar num bloco leva a Armazenamento, aproveitando a analise pronta.</summary>
-    void Inspect(string root, bool other = false)
+    /// <summary>Clicar num bloco leva direto ao destino real da categoria em Armazenamento (nunca despeja sempre na raiz geral).</summary>
+    void Inspect(string root, Category? category = null, bool unread = false)
     {
         var done = scans.GetValueOrDefault(root);
         if (scanning == root)
@@ -136,9 +136,12 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         }
         Shell.Go("storage");
         var storage = (StorageScreen)Shell.Current;
-        storage.Prefer(other);
-        if (done is not null) storage.Show(done);
-        else _ = storage.Scan(root);
+        if (done is not null) storage.ShowCategory(done, category, unread);
+        else
+        {
+            storage.Prefer(category == Category.Other);
+            _ = storage.Scan(root);
+        }
     }
 
     protected override UIElement Body()
@@ -204,10 +207,14 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         else
         {
             for (var i = 0; i < Kinds.Length; i++)
+            {
+                var cat = (Category)i;
                 tiles.Add(new("map." + Kinds[i].Key, Loc.T("kind." + Kinds[i].Key), result.Categories[i], Kinds[i].Color, Kinds[i].Ink,
-                    i == (int)Category.Other ? () => Inspect(disk.Root, other: true) : Click));
+                    () => Inspect(disk.Root, cat)));
+            }
             // O que o disco diz que esta ocupado e a varredura nao somou aparece como tal.
-            tiles.Add(new("map.unread", Loc.T(result.Cancelled ? "kind.pending" : "kind.unread"), used - result.Categories.Sum(), "CatUnread", "CatInkOnLight", Click));
+            tiles.Add(new("map.unread", Loc.T(result.Cancelled ? "kind.pending" : "kind.unread"), used - result.Categories.Sum(), "CatUnread", "CatInkOnLight",
+                () => Inspect(disk.Root, unread: true)));
         }
         tiles.Add(new("map.free", Loc.T("kind.free"), disk.Free, null, "CatInkOnDark", Click));
         var map = new Treemap(tiles, Loc.T("st.map", Ui.DiskLabel(disk)));
@@ -226,20 +233,15 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
     /// <summary>Dock "Da para liberar" (Atlas de Mares): cabecalho com Total + Revisar limpeza, aviso e grade de fontes em 3 colunas.</summary>
     UIElement ReleaseDock()
     {
-        long? Sum(Func<string, bool> match) => caches?.Where(p => match(p.Def.Id)).Sum(p => p.Bytes);
-        static bool Temp(string id) => id is "temp" or "crashdumps";
-        static bool Browser(string id) => id.StartsWith("chrome-", StringComparison.Ordinal) || id.StartsWith("edge-", StringComparison.Ordinal)
-            || id.StartsWith("brave-", StringComparison.Ordinal) || id.StartsWith("opera-", StringComparison.Ordinal)
-            || id.StartsWith("vivaldi-", StringComparison.Ordinal) || id.StartsWith("firefox-", StringComparison.Ordinal);
-        static bool Shader(string id) => id is "d3d" or "nvidia" or "amd";
-        (string Key, long? Bytes, string Area)[] all =
+        long? Sum(Func<CachePreview, bool> match) => caches?.Where(match).Sum(p => p.Bytes);
+        (string Key, long? Bytes, Action Open)[] all =
         [
-            ("recycle", recycle, "recycle"),
-            ("temp", Sum(Temp), "cleanup"),
-            ("browsers", Sum(Browser), "cleanup"),
-            ("shaders", Sum(Shader), "cleanup"),
-            ("tools", Sum(id => !Temp(id) && !Browser(id) && !Shader(id)), "cleanup"),
-            ("quarantine", quarantine, "cleanup"),
+            ("recycle", recycle, () => Shell.Go("recycle")),
+            ("temp", Sum(p => p.Def.Category == CleanupCategory.SystemAndLogs), () => OpenCleanup(CleanupCategory.SystemAndLogs)),
+            ("browsers", Sum(p => p.Def.Category == CleanupCategory.BrowsersAndSites), () => OpenCleanup(CleanupCategory.BrowsersAndSites)),
+            ("shaders", Sum(p => p.Def.Category == CleanupCategory.GamesAndGpu), () => OpenCleanup(CleanupCategory.GamesAndGpu)),
+            ("tools", Sum(p => p.Def.Category is CleanupCategory.AppsAndSoftware or CleanupCategory.DevTools), () => OpenCleanup(CleanupCategory.AppsAndSoftware)),
+            ("quarantine", quarantine, OpenQuarantine),
         ];
 
         var total = (recycle ?? 0) + (quarantine ?? 0) + (caches?.Sum(p => p.Bytes) ?? 0);
@@ -284,8 +286,8 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
                 var number = Ui.MonoLine(value, Ui.Small, "Texto", FontWeights.Medium);
                 number.Margin = new(8, 0, 0, 0);
                 var label = Ui.Line(name, Ui.Small, "Texto", FontWeights.Normal);
-                var area = item.Area;
-                var row = Ui.Button("free." + item.Key, name, () => Shell.Go(area), "Item");
+                var openAction = item.Open;
+                var row = Ui.Button("free." + item.Key, name, openAction, "Item");
                 row.Content = Ui.Fill(number.Dock(Dock.Right), label);
                 row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 row.Margin = new(0, 0, 8, 6);
@@ -311,6 +313,18 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
             SnapsToDevicePixels = true,
             Child = stack,
         };
+    }
+
+    void OpenCleanup(CleanupCategory? cat)
+    {
+        Shell.Go("cleanup");
+        if (Shell.Current is CleanupScreen cl) cl.OpenCategory(cat);
+    }
+
+    void OpenQuarantine()
+    {
+        Shell.Go("cleanup");
+        if (Shell.Current is CleanupScreen cl) cl.OpenQuarantine();
     }
 
     public override void Dispose()

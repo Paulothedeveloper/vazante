@@ -41,6 +41,8 @@ internal sealed class Data
         (_, _, _) => Task.FromResult(new FileOpResult(false, Error: FileOpError.Protected));
     public Func<string, CancellationToken, Task<FileOpResult>> RecycleItem { get; set; } =
         (_, _) => Task.FromResult(new FileOpResult(false, Error: FileOpError.Protected));
+    public Func<IReadOnlyList<string>, bool, CancellationToken, Task<BatchFileOpResult>> AdminDeleteItems { get; set; } =
+        (paths, _, _) => Task.FromResult(new BatchFileOpResult(0, paths.Count, 0, paths.Select(p => (p, FileOpError.AccessDenied)).ToList()));
     public Func<IReadOnlyList<RegBackupRecord>> RegBackups { get; set; } = () => [];
     public Func<string, CancellationToken, Task<RegRestoreResult>> RestoreRegBackup { get; set; } =
         (_, _) => Task.FromResult(new RegRestoreResult(0, 0, []));
@@ -86,6 +88,8 @@ internal sealed class Data
         data.MoveItem = (src, dst, ct) => FileOps.MoveAsync(env, src, dst, null, ct);
         data.RenameItem = (src, name, ct) => FileOps.RenameAsync(env, src, name, null, ct);
         data.RecycleItem = (src, ct) => FileOps.SendToRecycleBinAsync(env, src, null, ct);
+        data.AdminDeleteItems = (paths, closeLocking, ct) =>
+            FileOps.RunElevatedDeleteAsync(Environment.ProcessPath ?? "", paths, closeLocking, ct);
         data.RegBackups = () => RegBackup.List(env);
         data.RestoreRegBackup = (id, ct) => RegBackup.RestoreAsync(env, id, ct);
         data.DeleteRegBackup = id => RegBackup.Delete(env, id);
@@ -132,6 +136,20 @@ internal sealed class Data
         data.MoveItem = (src, dst, ct) => FileOps.MoveAsync(env, src, dst, root, ct);
         data.RenameItem = (src, name, ct) => FileOps.RenameAsync(env, src, name, root, ct);
         data.RecycleItem = (src, ct) => FileOps.SendToRecycleBinAsync(env, src, root, ct);
+        data.AdminDeleteItems = async (paths, _, ct) =>
+        {
+            var done = 0;
+            var skipped = 0;
+            long total = 0;
+            var fails = new List<(string, FileOpError)>();
+            foreach (var p in paths)
+            {
+                var r = await FileOps.SendToRecycleBinAsync(env, p, root, ct).ConfigureAwait(false);
+                if (r.Ok) { done++; total += r.Bytes; }
+                else { skipped++; fails.Add((p, r.Error)); }
+            }
+            return new BatchFileOpResult(done, skipped, total, fails);
+        };
         data.RegBackups = () => RegBackup.List(env);
         data.RestoreRegBackup = (id, ct) => RegBackup.RestoreAsync(env, id, ct);
         data.DeleteRegBackup = id => RegBackup.Delete(env, id);

@@ -518,9 +518,7 @@ public static partial class DeepUninstall
                     try
                     {
                         if (IsReparse(f.Path)) { skipped++; failed.Add(new(f.Path, "link")); continue; }
-                        var attrs = File.GetAttributes(f.Path);
-                        if ((attrs & FileAttributes.ReadOnly) != 0) File.SetAttributes(f.Path, attrs & ~FileAttributes.ReadOnly);
-                        File.Delete(f.Path);
+                        FileOps.ForceDeleteFile(f.Path);
                         removed++;
                         bytes += f.Size;
                     }

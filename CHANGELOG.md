@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.1.0 (2026-12-16)
+
+- **Seleção múltipla estilo Windows Explorer em Armazenamento (`StorageScreen.cs`, `Ui.cs`):**
+  - `Pastas` e `Maiores arquivos` agora usam `SelectionMode.Extended`: clique normal, **`Ctrl + Clique`**, **`Shift + Clique`** e **`Ctrl + A`** para selecionar múltiplas pastas e arquivos ao mesmo tempo.
+  - Barra de ferramentas, contador da barra de endereço (`N selecionados (X MB)`) e **menu de contexto com botão direito** se adaptam automaticamente ao lote: **Mover (N)...**, **Quarentena (N)**, **Apagar (N)** (Lixeira), **Apagar N itens como Admin (UAC)** e **Copiar caminhos**.
+- **Navegação real ao clicar nos blocos da Visão geral (`OverviewScreen.cs`, `StorageScreen.cs`, `CleanupScreen.cs`):**
+  - Clicar em **Sistema**, **Programas** ou **Jogos** no Treemap abre **diretamente a pasta correspondente** (`C:\Windows`, `C:\Program Files`, `SteamLibrary`/`Games`, etc.) em vez de cair sempre na raiz `C:\`.
+  - Clicar em **Vídeos**, **Imagens**, **Documentos**, **Áudio** ou **Compactados** abre **Maiores arquivos** já filtrado naquela categoria (com botão para limpar o filtro).
+  - Clicar em **Não lido** exibe explicação clara das pastas sem permissão de leitura; clicar nos itens do dock **Dá para liberar** (`Navegadores`, `Temporários`, `Shaders`, `Pacotes`, `Quarentena`) abre **Limpeza** já filtrado na categoria ou aba correspondente.
+- **Exclusão em lote como Administrador (UAC) (`FileOps.cs`, `DeepUninstall.cs`, `Program.cs`, `Data.cs`):**
+  - Novo auxiliar elevado sob demanda (`--excluir-admin` via UAC `runas`) para apagar pastas/arquivos bloqueados em `Program Files`, `Program Files (x86)`, `ProgramData`, `AppData`, `Windows\Temp` e pastas com ACL restrita: fecha processos não-críticos travando a pasta, limpa atributos `ReadOnly`/`Hidden`/`System` e ajusta ACL de Administradores (`FullControl`), mantendo bloqueio rigoroso apenas contra destruição do núcleo do Windows (`C:\Windows\System32`, `DriverStore`, `Boot`, `EFI`, `pagefile.sys`, raiz de unidade).
+
 ## 4.0.0 (2026-12-16)
 
 - **Novo Branding e Logo "Array de Discos" (`Theme.xaml`, `AppTheme.cs`, `Icon.cs`, `vazante.ico`, `splash.png`):**
