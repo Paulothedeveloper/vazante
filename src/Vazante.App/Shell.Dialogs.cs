@@ -141,6 +141,49 @@ internal sealed partial class Shell
     public Task Info(Func<string> title, Func<UIElement> content) => Open(() =>
         Frame(title(), Scroll(content()), Ui.Button("keep", Loc.T("ok"), () => Answer(true), "Primario")), "keep");
 
+    public Task InfoWide(Func<string> title, Func<UIElement> content) => Open(() =>
+        Frame(title(), Scroll(content()), danger: false, width: 680, Ui.Button("keep", Loc.T("ok"), () => Answer(true), "Primario")), "keep");
+
+    /// <summary>Dialogo de entrada de texto (ex.: Renomear arquivo/pasta). Enter confirma, Esc cancela.</summary>
+    public async Task<string?> PromptText(Func<string> title, Func<string> prompt, string initialValue, string goKey)
+    {
+        var current = initialValue;
+        var ok = await Open(() =>
+        {
+            var stack = new StackPanel();
+            var label = Ui.Wrap(prompt(), Ui.Small, "Texto2");
+            label.Margin = new(0, 0, 0, 10);
+            stack.Children.Add(label);
+            var box = new TextBox
+            {
+                Text = current,
+                FontFamily = Ui.Mono,
+                FontSize = Ui.Small,
+                Padding = new(10, 6, 10, 6),
+                MinHeight = 40,
+            };
+            AutomationProperties.SetAutomationId(box, "prompt.input");
+            AutomationProperties.SetName(box, title());
+            box.TextChanged += (_, _) => current = box.Text;
+            box.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter) { current = box.Text; Answer(true); e.Handled = true; }
+            };
+            box.Loaded += (_, _) =>
+            {
+                var dot = current.LastIndexOf('.');
+                box.Focus();
+                if (dot > 0) box.Select(0, dot);
+                else box.SelectAll();
+            };
+            stack.Children.Add(box);
+            return Frame(title(), stack, danger: false, width: 520,
+                Ui.Button("keep", Loc.T("cancel"), () => Answer(false)),
+                Ui.Button("go", Loc.T(goKey), () => { current = box.Text; Answer(true); }, "Primario"));
+        }, "prompt.input");
+        return ok ? current : null;
+    }
+
     /// <summary>Seletor de pasta proprio; nao sai das raizes dadas.</summary>
     public async Task<string?> PickFolder()
     {

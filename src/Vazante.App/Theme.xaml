@@ -83,6 +83,7 @@
     <Geometry x:Key="Icon.copy">M7.5,7.5 H16 V16 H7.5 Z M4,12.5 V4 H12.5</Geometry>
     <Geometry x:Key="Icon.edit">M4,16 L5,12 L13.5,3.5 L16.5,6.5 L8,15 Z</Geometry>
     <Geometry x:Key="Icon.update">M10,3.5 V12.5 M6.5,9.5 L10,13 L13.5,9.5 M4,15.5 H16</Geometry>
+    <Geometry x:Key="Icon.settings">M10,7 A3,3 0 1,1 9.99,7 M10,2.8 V4.6 M10,15.4 V17.2 M2.8,10 H4.6 M15.4,10 H17.2 M4.9,4.9 L6.2,6.2 M13.8,13.8 L15.1,15.1 M15.1,4.9 L13.8,6.2 M6.2,13.8 L4.9,15.1</Geometry>
 
     <Style x:Key="Foco">
         <Setter Property="Control.Template">
@@ -905,6 +906,16 @@
                             <Setter Property="Foreground" Value="{DynamicResource Texto2}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="Separator">
+        <Setter Property="Margin" Value="8,4"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Separator">
+                    <Border Height="1" Background="{DynamicResource Borda}" SnapsToDevicePixels="True"/>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

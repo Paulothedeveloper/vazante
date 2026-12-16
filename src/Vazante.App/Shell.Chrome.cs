@@ -142,8 +142,8 @@ internal sealed partial class Shell
         foreach (var area in Areas)
         {
             var tab = Ui.NavTab("nav." + area, area, Loc.T("nav." + area), Current.Id == area, () => Go(area));
-            // Grupos separados por 12 DIP: ver, liberar, recuperar, acompanhar.
-            if (area is "cleanup" or "recovery" or "performance") tab.Margin = new(8, 12, 8, 4);
+            // Grupos separados por 12 DIP: ver, liberar, recuperar, acompanhar, sistema.
+            if (area is "cleanup" or "recovery" or "performance" or "settings") tab.Margin = new(8, 12, 8, 4);
             rail.Children.Add(tab);
         }
         sideFooter.Content = Mode == StartMode.Normal ? BuildSidebarFooter() : null;
@@ -345,7 +345,7 @@ internal sealed partial class Shell
         Close();
     }
 
-    static void OpenExternalUrl(string url)
+    internal static void OpenExternalUrl(string url)
     {
         if (!AppUpdater.IsAllowedUrl(url)) return;
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }

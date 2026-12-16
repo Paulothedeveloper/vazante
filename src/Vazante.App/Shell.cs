@@ -18,7 +18,7 @@ namespace Vazante.App;
 /// <summary>Janela unica: barra de titulo propria, trilho, area da tela e camada de dialogos.</summary>
 internal sealed partial class Shell : Window
 {
-    public static readonly string[] Areas = ["overview", "storage", "cleanup", "recycle", "organize", "programs", "recovery", "performance", "activity"];
+    public static readonly string[] Areas = ["overview", "storage", "cleanup", "recycle", "organize", "programs", "recovery", "performance", "activity", "settings"];
 
     public Data Data { get; }
     public StartMode Mode { get; }
@@ -54,7 +54,7 @@ internal sealed partial class Shell : Window
         Screens = new Screen[]
         {
             new OverviewScreen(this), new StorageScreen(this), new CleanupScreen(this), new OrganizeScreen(this), new ProgramsScreen(this),
-            new RecycleScreen(this), new RecoveryScreen(this), new PerformanceScreen(this), new ActivityScreen(this),
+            new RecycleScreen(this), new RecoveryScreen(this), new PerformanceScreen(this), new ActivityScreen(this), new SettingsScreen(this),
         }.ToDictionary(s => s.Id);
         Current = Screens[mode == StartMode.Normal ? "overview" : "recovery"];
 
@@ -152,13 +152,30 @@ internal sealed partial class Shell : Window
         });
     }
 
+    internal void SelectLanguage(string language) => SetLanguage(language);
+
+    internal void SelectTheme(AppThemeId themeId)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            AppTheme.Apply(themeId);
+            Settings.SaveThemeId(Data.Env, themeId);
+        });
+    }
+
+    internal void ApplyPrefsChanged()
+    {
+        if (Screens.TryGetValue("storage", out var st) && st is StorageScreen storage) storage.ApplySavedPrefs();
+        if (Screens.TryGetValue("programs", out var pg) && pg is ProgramsScreen progs) progs.ApplySavedPrefs();
+    }
+
     void ToggleTheme()
     {
         Dispatcher.BeginInvoke(() =>
         {
-            var next = !AppTheme.IsLight;
+            var next = AppTheme.IsLight ? AppThemeId.Dark : AppThemeId.Light;
             AppTheme.Apply(next);
-            Settings.SaveTheme(Data.Env, next);
+            Settings.SaveThemeId(Data.Env, next);
             Focus("theme");
         });
     }
@@ -253,6 +270,11 @@ internal sealed partial class Shell : Window
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is >= Key.D1 and <= Key.D9)
         {
             Go(Areas[e.Key - Key.D1]);
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.OemComma)
+        {
+            Go("settings");
             e.Handled = true;
         }
     }

@@ -33,6 +33,14 @@ internal sealed class Data
         (p, ct) => DeepUninstall.ScanAsync(p, KnownLocations.DeepScanRoots(), ct);
     public Func<InstalledProgram, IReadOnlyList<LeftoverItem>, IProgress<int>?, CancellationToken, Task<DeepCleanResult>> CleanLeftovers { get; set; } =
         (_, _, _, _) => Task.FromResult(new DeepCleanResult(0, 0, 0, []));
+    public Func<InstalledProgram, IReadOnlyList<LeftoverItem>, bool, CancellationToken, Task<DeepCleanResult>> CleanLeftoversElevated { get; set; } =
+        (_, _, _, _) => Task.FromResult(new DeepCleanResult(0, 0, 0, []));
+    public Func<string, string, CancellationToken, Task<FileOpResult>> MoveItem { get; set; } =
+        (_, _, _) => Task.FromResult(new FileOpResult(false, Error: FileOpError.Protected));
+    public Func<string, string, CancellationToken, Task<FileOpResult>> RenameItem { get; set; } =
+        (_, _, _) => Task.FromResult(new FileOpResult(false, Error: FileOpError.Protected));
+    public Func<string, CancellationToken, Task<FileOpResult>> RecycleItem { get; set; } =
+        (_, _) => Task.FromResult(new FileOpResult(false, Error: FileOpError.Protected));
     public Func<IReadOnlyList<RegBackupRecord>> RegBackups { get; set; } = () => [];
     public Func<string, CancellationToken, Task<RegRestoreResult>> RestoreRegBackup { get; set; } =
         (_, _) => Task.FromResult(new RegRestoreResult(0, 0, []));
@@ -73,6 +81,11 @@ internal sealed class Data
         data.SetProcessPriority = (p, prio) => ProcessControl.SetPriority(env, p, prio);
         data.TrimProcessRam = p => ProcessControl.TrimWorkingSet(env, p);
         data.CleanLeftovers = (p, items, progress, ct) => DeepUninstall.CleanAsync(env, p, items, progress, ct);
+        data.CleanLeftoversElevated = (p, items, closeLocking, ct) =>
+            DeepUninstall.RunElevatedCleanAsync(Environment.ProcessPath ?? "", p, items, closeLocking, ct);
+        data.MoveItem = (src, dst, ct) => FileOps.MoveAsync(env, src, dst, null, ct);
+        data.RenameItem = (src, name, ct) => FileOps.RenameAsync(env, src, name, null, ct);
+        data.RecycleItem = (src, ct) => FileOps.SendToRecycleBinAsync(env, src, null, ct);
         data.RegBackups = () => RegBackup.List(env);
         data.RestoreRegBackup = (id, ct) => RegBackup.RestoreAsync(env, id, ct);
         data.DeleteRegBackup = id => RegBackup.Delete(env, id);
@@ -115,6 +128,10 @@ internal sealed class Data
         var progDirs = new DeepScanRoots([Path.Combine(root, "programas"), Path.Combine(root, "appdata")], [Path.Combine(root, "atalhos")], IncludeRegistry: false);
         data.ScanLeftovers = (p, ct) => DeepUninstall.ScanAsync(p, progDirs, ct);
         data.CleanLeftovers = (p, items, progress, ct) => DeepUninstall.CleanAsync(env, p, items, progress, ct);
+        data.CleanLeftoversElevated = (p, items, _, ct) => DeepUninstall.CleanAsync(env, p, items, null, ct);
+        data.MoveItem = (src, dst, ct) => FileOps.MoveAsync(env, src, dst, root, ct);
+        data.RenameItem = (src, name, ct) => FileOps.RenameAsync(env, src, name, root, ct);
+        data.RecycleItem = (src, ct) => FileOps.SendToRecycleBinAsync(env, src, root, ct);
         data.RegBackups = () => RegBackup.List(env);
         data.RestoreRegBackup = (id, ct) => RegBackup.RestoreAsync(env, id, ct);
         data.DeleteRegBackup = id => RegBackup.Delete(env, id);

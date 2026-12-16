@@ -281,6 +281,53 @@ internal static class Ui
             System.Diagnostics.Process.Start(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{folder}\"");
     }
 
+    /// <summary>Abre o Explorer selecionando o arquivo ou abrindo a pasta; desligado no modo de teste.</summary>
+    public static void ExploreSelect(Data data, string? path, bool isDirectory)
+    {
+        if (data.Sandbox is not null || string.IsNullOrWhiteSpace(path)) return;
+        var exe = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        var args = isDirectory ? $"\"{path}\"" : $"/select,\"{path}\"";
+        System.Diagnostics.Process.Start(exe, args);
+    }
+
+    public static MenuItem MenuAction(string label, Action click, bool enabled = true, bool danger = false)
+    {
+        var item = new MenuItem { Header = label, IsEnabled = enabled };
+        if (danger && enabled) item.Foreground = Brush("RecBad");
+        AutomationProperties.SetName(item, label);
+        item.Click += (_, _) => click();
+        return item;
+    }
+
+    /// <summary>Seleciona a linha sob o ponteiro ao clicar com o botao direito e abre o menu de contexto estilo Explorer.</summary>
+    public static void AttachContextMenu(ListBox list, Func<Row?, ContextMenu?> build)
+    {
+        list.PreviewMouseRightButtonDown += (_, e) =>
+        {
+            var dep = e.OriginalSource as DependencyObject;
+            while (dep is not null && dep is not ListBoxItem)
+                dep = VisualTreeHelper.GetParent(dep);
+            if (dep is ListBoxItem item && item.DataContext is Row row)
+            {
+                if (list.SelectionMode == SelectionMode.Single) list.SelectedItem = row;
+                else if (!list.SelectedItems.Contains(row)) list.SelectedItem = row;
+                item.Focus();
+            }
+        };
+        list.ContextMenuOpening += (_, e) =>
+        {
+            var row = list.SelectedItem as Row;
+            var menu = build(row);
+            if (menu is null || menu.Items.Count == 0)
+            {
+                list.ContextMenu = null;
+                e.Handled = true;
+                return;
+            }
+            list.ContextMenu = menu;
+        };
+    }
+
     public static string DiskLabel(Core.Disk d)
     {
         var name = d.Root.TrimEnd('\\');

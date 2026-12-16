@@ -391,5 +391,62 @@ internal static class SecurityAndStressTests
             Assert.True(!resBad.Ok && resBad.Error == UpdateError.ZipUnsafe, "bloqueia Zip Slip");
             Assert.True(!File.Exists(Path.Combine(stageBad, "fora.exe")), "nenhum arquivo escapou da extracao");
         });
+
+        test("FileOps: move, renomeia, envia para lixeira no sandbox e bloqueia nomes invalidos/mover para si mesmo", s =>
+        {
+            var srcDir = s.Dir("origem");
+            var dstDir = s.Dir("destino");
+            var file = s.File(@"origem\nota.txt", "ola mundo");
+
+            var renBad = FileOps.RenameAsync(s.Env, file, "CON.txt", s.Vol).GetAwaiter().GetResult();
+            Assert.True(!renBad.Ok && renBad.Error == FileOpError.InvalidName, "bloqueia nome reservado CON");
+
+            var renOk = FileOps.RenameAsync(s.Env, file, "nota-nova.txt", s.Vol).GetAwaiter().GetResult();
+            Assert.True(renOk.Ok && File.Exists(renOk.ResultPath!), "renomeia com sucesso");
+
+            var movOk = FileOps.MoveAsync(s.Env, renOk.ResultPath!, dstDir, s.Vol).GetAwaiter().GetResult();
+            Assert.True(movOk.Ok && File.Exists(Path.Combine(dstDir, "nota-nova.txt")), "move para destino");
+
+            var sub = s.Dir(@"origem\filho");
+            var intoSelf = FileOps.MoveAsync(s.Env, srcDir, sub, s.Vol).GetAwaiter().GetResult();
+            Assert.True(!intoSelf.Ok && intoSelf.Error == FileOpError.IntoSelf, "bloqueia mover pasta para dentro dela mesma");
+
+            var outside = FileOps.MoveAsync(s.Env, movOk.ResultPath!, Path.GetTempPath(), s.Vol).GetAwaiter().GetResult();
+            Assert.True(!outside.Ok && outside.Error == FileOpError.OutsideSandbox, "bloqueia escape de sandbox");
+
+            var recOk = FileOps.SendToRecycleBinAsync(s.Env, movOk.ResultPath!, s.Vol).GetAwaiter().GetResult();
+            Assert.True(recOk.Ok && !File.Exists(movOk.ResultPath!), "envia para quarentena no modo sandbox");
+        });
+
+        test("SmartCleanup: descobre caches de navegadores/sites, apps Electron, Adobe, GPU e DevTools com risco correto", s =>
+        {
+            var local = s.Dir("sim-local");
+            var roaming = s.Dir("sim-roaming");
+            var tmp = s.Dir("sim-temp");
+            s.File(@"sim-local\Google\Chrome\User Data\Default\Service Worker\CacheStorage\sw1.bin", "123456");
+            s.File(@"sim-local\Google\Chrome\User Data\Default\Cache\f_0001", "abcdef");
+            s.File(@"sim-roaming\MeuAppElectron\GPUCache\data_0", "xyz");
+            s.File(@"sim-roaming\Adobe\Common\Media Cache Files\clip.pek", "1234");
+            s.File(@"sim-local\D3DSCache\shader.bin", "999");
+            s.File(@"sim-local\npm-cache\_cacache\pkg.tgz", "888");
+
+            var defs = SmartCleanup.Discover(local, roaming, tmp);
+            Assert.True(defs.Any(d => d.Category == CleanupCategory.BrowsersAndSites && d.Dir.Contains("CacheStorage", StringComparison.OrdinalIgnoreCase)), "descobre Service Worker CacheStorage");
+            Assert.True(defs.Any(d => d.Category == CleanupCategory.AppsAndSoftware && d.AppName == "MeuAppElectron"), "auto-descobre app Electron");
+            Assert.True(defs.Any(d => d.Category == CleanupCategory.AppsAndSoftware && d.AppName == "Adobe"), "descobre Adobe Media Cache");
+            Assert.True(defs.Any(d => d.Category == CleanupCategory.GamesAndGpu && d.Id == "d3d"), "descobre D3DSCache");
+            var npm = defs.Single(d => d.Id == "npm");
+            Assert.Equal(CleanupCategory.DevTools, npm.Category);
+            Assert.Equal(CleanupRisk.Review, npm.Risk, "DevTools marcado como Review");
+        });
+
+        test("DeepUninstall: detecta pasta protegida do Windows/Edge (AppxSignature) e necessidade de Administrador", s =>
+        {
+            var edgeSim = s.Dir("edge-sim");
+            s.File(@"edge-sim\AppxSignature.p7x", "sig");
+            Assert.True(DeepUninstall.IsWindowsProtectedFolder(edgeSim), "detecta AppxSignature.p7x");
+            Assert.True(DeepUninstall.IsWindowsProtectedFolder(@"C:\Program Files (x86)\Microsoft\Edge\Application"), "detecta Edge Application");
+            Assert.True(DeepUninstall.NeedsAdminForFolder(@"C:\Program Files (x86)\QualquerApp"), "Program Files (x86) requer Admin");
+        });
     }
 }

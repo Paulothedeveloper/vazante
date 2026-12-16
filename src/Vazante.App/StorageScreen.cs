@@ -31,12 +31,30 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     string filter = "";
     FileImportance? safetyFilter;
     IconViewSize iconSize = IconViewSize.Compact;
+    bool showHiddenFiles;
+    bool prefsLoaded;
     bool editingAddress;
     IReadOnlyList<string>? roots;
     IReadOnlyList<Disk> disks = [];
 
+    internal void ApplySavedPrefs()
+    {
+        var prefs = Settings.LoadPrefs(Data.Env);
+        iconSize = prefs.DefaultIconSize;
+        showHiddenFiles = prefs.ShowHiddenFiles;
+        prefsLoaded = true;
+        if (Shell.Current == this && !Loading) Render();
+    }
+
     public override void Shown()
     {
+        if (!prefsLoaded)
+        {
+            var prefs = Settings.LoadPrefs(Data.Env);
+            iconSize = prefs.DefaultIconSize;
+            showHiddenFiles = prefs.ShowHiddenFiles;
+            prefsLoaded = true;
+        }
         if (roots is null) _ = LoadRoots();
     }
 
@@ -266,9 +284,9 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
 
     void Explore()
     {
-        if (list?.SelectedItem is Row { Tag: TypeTotal type }) Ui.Explore(Data, Path.GetDirectoryName(type.Largest));
-        else if (list?.SelectedItem is Row { Tag: FileEntry file }) Ui.Explore(Data, Path.GetDirectoryName(file.Path));
-        else if (list?.SelectedItem is Row { Tag: DirNode dir }) Ui.Explore(Data, dir.Path);
+        if (list?.SelectedItem is Row { Tag: TypeTotal type }) Ui.ExploreSelect(Data, type.Largest, isDirectory: false);
+        else if (list?.SelectedItem is Row { Tag: FileEntry file }) Ui.ExploreSelect(Data, file.Path, isDirectory: false);
+        else if (list?.SelectedItem is Row { Tag: DirNode dir }) Ui.ExploreSelect(Data, dir.Path, isDirectory: true);
     }
 
     void CopyPath(string? specific = null)
@@ -512,6 +530,151 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
     }
 
+    (string Path, bool IsDir)? SelectedFileSystemItem() => list?.SelectedItem switch
+    {
+        Row { Tag: FileEntry file } => (file.Path, false),
+        Row { Tag: DirNode dir } => (dir.Path, true),
+        _ => null,
+    };
+
+    bool CanModifyPath(string path, bool isDir)
+    {
+        if (Shell.Busy) return false;
+        if (Data.Sandbox is not null) return true;
+        if (KnownLocations.IsProtectedSystemPath(path)) return false;
+        return StorageAdvisor.Evaluate(path, isDir).Importance != FileImportance.CriticalSystem;
+    }
+
+    static string FileOpErrorText(FileOpError err) => Loc.T("fop.err." + err);
+
+    internal async Task MoveSelectedAsync()
+    {
+        if (SelectedFileSystemItem() is not { } target || result is null || Shell.Busy) return;
+        if (!CanModifyPath(target.Path, target.IsDir))
+        {
+            Notice = new(() => FileOpErrorText(FileOpError.Protected), Failed: true);
+            Render();
+            return;
+        }
+        var dest = await Shell.PickFolder();
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        var res = await Data.MoveItem(target.Path, dest, CancellationToken.None);
+        if (res.Ok)
+        {
+            Notice = new(() => Loc.T("ctx.moved", Path.GetFileName(target.Path), dest));
+            await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
+        }
+        else
+        {
+            Notice = new(() => FileOpErrorText(res.Error), Failed: true);
+            Render();
+        }
+    }
+
+    internal async Task RenameSelectedAsync()
+    {
+        if (SelectedFileSystemItem() is not { } target || result is null || Shell.Busy) return;
+        if (!CanModifyPath(target.Path, target.IsDir))
+        {
+            Notice = new(() => FileOpErrorText(FileOpError.Protected), Failed: true);
+            Render();
+            return;
+        }
+        var currentName = Path.GetFileName(target.Path);
+        var nextName = await Shell.PromptText(() => Loc.T("ctx.rename.title"), () => Loc.T("ctx.rename.body", currentName), currentName, "ctx.rename.go");
+        if (string.IsNullOrWhiteSpace(nextName)) return;
+        var res = await Data.RenameItem(target.Path, nextName, CancellationToken.None);
+        if (res.Ok)
+        {
+            Notice = new(() => Loc.T("ctx.renamed", currentName, nextName.Trim()));
+            await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
+        }
+        else
+        {
+            Notice = new(() => FileOpErrorText(res.Error), Failed: true);
+            Render();
+        }
+    }
+
+    internal async Task RecycleSelectedAsync()
+    {
+        if (SelectedFileSystemItem() is not { } target || result is null || Shell.Busy) return;
+        if (!CanModifyPath(target.Path, target.IsDir))
+        {
+            Notice = new(() => FileOpErrorText(FileOpError.Protected), Failed: true);
+            Render();
+            return;
+        }
+        var name = Path.GetFileName(target.Path);
+        var advice = StorageAdvisor.Evaluate(target.Path, target.IsDir, AllowSandboxOverride);
+        var confirm = Settings.LoadPrefs(Data.Env).ConfirmRecycle || advice.Importance == FileImportance.AppOrProgram;
+        if (confirm)
+        {
+            var note = Loc.T("st.quarantine.note", ImportanceLabel(advice.Importance), Loc.T("st.why." + advice.Reason));
+            var ok = await Shell.Confirm(
+                () => Loc.T("ctx.delete.title", name),
+                () => Ui.Wrap(Loc.T("ctx.delete.body", name) + "\n\n" + note),
+                "ctx.delete.go",
+                danger: true);
+            if (!ok) return;
+        }
+        var res = await Data.RecycleItem(target.Path, CancellationToken.None);
+        if (res.Ok)
+        {
+            Notice = new(() => Loc.T("ctx.deleted", name));
+            await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
+        }
+        else
+        {
+            Notice = new(() => FileOpErrorText(res.Error), Failed: true);
+            Render();
+        }
+    }
+
+    internal ContextMenu? BuildContextMenu(Row? row)
+    {
+        if (row?.Tag is null || Shell.Busy) return null;
+        var menu = new ContextMenu();
+        if (row.Tag is DirNode dir)
+        {
+            var canMod = CanModifyPath(dir.Path, isDir: true);
+            menu.Items.Add(Ui.MenuAction(Loc.T("st.enter"), Enter));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.explorer"), () => Ui.ExploreSelect(Data, dir.Path, isDirectory: true), enabled: Data.Sandbox is null));
+            menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => CopyPath(dir.Path)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.move"), () => { _ = MoveSelectedAsync(); }, enabled: canMod));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.rename"), () => { _ = RenameSelectedAsync(); }, enabled: canMod));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.delete"), () => { _ = RecycleSelectedAsync(); }, enabled: canMod, danger: true));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("st.details"), () => { _ = ShowDetails(); }));
+            return menu;
+        }
+        if (row.Tag is FileEntry file)
+        {
+            var canMod = CanModifyPath(file.Path, isDir: false);
+            var canQ = Data.Sandbox is not null || (StorageAdvisor.Evaluate(file.Path, isDirectory: false).CanDirectQuarantine && !KnownLocations.IsProtectedSystemPath(file.Path));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.explorer"), () => Ui.ExploreSelect(Data, file.Path, isDirectory: false), enabled: Data.Sandbox is null));
+            menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => CopyPath(file.Path)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.move"), () => { _ = MoveSelectedAsync(); }, enabled: canMod));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.rename"), () => { _ = RenameSelectedAsync(); }, enabled: canMod));
+            menu.Items.Add(Ui.MenuAction(Loc.T("st.quarantine"), () => { _ = QuarantineSelected(); }, enabled: canQ));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.delete"), () => { _ = RecycleSelectedAsync(); }, enabled: canMod, danger: true));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("st.details"), () => { _ = ShowDetails(); }));
+            return menu;
+        }
+        if (row.Tag is TypeTotal type)
+        {
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.explorer"), () => Ui.ExploreSelect(Data, type.Largest, isDirectory: false), enabled: Data.Sandbox is null && !string.IsNullOrWhiteSpace(type.Largest)));
+            menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => CopyPath(type.Largest), enabled: !string.IsNullOrWhiteSpace(type.Largest)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("st.details"), () => { _ = ShowDetails(); }));
+            return menu;
+        }
+        return null;
+    }
+
     void Enter()
     {
         if (list?.SelectedItem is Row { Tag: FileEntry })
@@ -677,14 +840,15 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         Shell.Focus("list");
     }
 
-    static List<FileEntry> DirectFilesOf(string dirPath)
+    List<FileEntry> DirectFilesOf(string dirPath)
     {
         var files = new List<FileEntry>();
         try
         {
             var di = new DirectoryInfo(dirPath);
             if (!di.Exists) return files;
-            var opts = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true };
+            var skip = showHiddenFiles ? FileAttributes.None : FileAttributes.Hidden | FileAttributes.System;
+            var opts = new EnumerationOptions { AttributesToSkip = skip, IgnoreInaccessible = true };
             foreach (var f in di.EnumerateFiles("*", opts))
             {
                 if (Meter.IsLink(f)) continue;
@@ -698,6 +862,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
 
     void AttachNavigationKeys(ListBox target)
     {
+        Ui.AttachContextMenu(target, BuildContextMenu);
         target.KeyDown += (_, e) =>
         {
             if (Keyboard.Modifiers == ModifierKeys.Alt && e.SystemKey == Key.Left) { GoBack(); e.Handled = true; }
@@ -705,6 +870,8 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             else if (Keyboard.Modifiers == ModifierKeys.Alt && e.SystemKey == Key.Up) { GoUp(); e.Handled = true; }
             else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.L) { editingAddress = true; Render(); Shell.Focus("st.address"); e.Handled = true; }
             else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.C) { CopyPath(); e.Handled = true; }
+            else if (e.Key == Key.F2 && SelectedFileSystemItem() is not null) { _ = RenameSelectedAsync(); e.Handled = true; }
+            else if (e.Key == Key.Delete && SelectedFileSystemItem() is not null) { _ = RecycleSelectedAsync(); e.Handled = true; }
         };
     }
 

@@ -836,11 +836,72 @@ static class Program
         await Click(shell, "keep");
         await Until(() => !shell.DialogOpen, "fechar modal nova versao");
 
+        // 3.9.0: Configuracoes + 5 temas oficiais (WCAG AA + layout) + persistencia de preferencias
+        await Go(shell, "settings");
+        await Idle();
+        Measured(shell, "v390 configuracoes escuro");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v390-configuracoes.png"));
+        foreach (var themeId in new[] { AppThemeId.Ocean, AppThemeId.Paper, AppThemeId.Slate, AppThemeId.Light, AppThemeId.Dark })
+        {
+            await Click(shell, "set.theme." + themeId);
+            await Idle();
+            Check($"3.9.0 tema {themeId} aplicado e salvo", AppTheme.Current == themeId && Settings.LoadThemeId(data.Env) == themeId);
+            Measured(shell, "v390 tema " + themeId);
+        }
+        await Click(shell, "set.size.Medium");
+        await Idle();
+        Check("3.9.0 preferencias: tamanho padrao salvo", Settings.LoadPrefs(data.Env).DefaultIconSize == IconViewSize.Medium);
+        await Click(shell, "set.size.Compact");
+        await Idle();
+
+        // 3.9.0: Limpeza Inteligente (categorias + inspetor completo de arquivos)
+        var smartDir = Path.Combine(data.Sandbox!, "smart-browser");
+        Directory.CreateDirectory(smartDir);
+        File.WriteAllBytes(Path.Combine(smartDir, "site-bundle.js"), new byte[8192]);
+        File.WriteAllBytes(Path.Combine(smartDir, "video-thumb.webp"), new byte[4096]);
+        var devDir = Path.Combine(data.Sandbox!, "smart-dev");
+        Directory.CreateDirectory(devDir);
+        File.WriteAllBytes(Path.Combine(devDir, "pkg-cache.tgz"), new byte[2048]);
+        data.Caches = ct => Vazante.Core.Caches.AnalyzeAsync(
+        [
+            new("chrome-test", "Chrome: Service Worker (Default)", smartDir, default, CleanupCategory.BrowsersAndSites, CleanupRisk.Safe, "Chrome"),
+            new("npm-test", "Cache do npm", devDir, default, CleanupCategory.DevTools, CleanupRisk.Review, "npm"),
+        ], ct);
+        await Go(shell, "cleanup");
+        await Settle(shell);
+        var clScreen = (CleanupScreen)shell.Current;
+        var clList = MainList(shell);
+        Check("3.9.0 limpeza inteligente: Safe selecionado por padrao e Review desmarcado",
+            clList.SelectedItems.Count == 1 && ((CachePreview)((Row)clList.SelectedItems[0]!).Tag!).Def.Id == "chrome-test",
+            $"selected={clList.SelectedItems.Count}");
+        Measured(shell, "v390 limpeza inteligente");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v390-limpeza-inteligente.png"));
+        clScreen.SetCategoryFilter(CleanupCategory.DevTools);
+        await Idle();
+        Check("3.9.0 limpeza inteligente: filtro de categoria isola Ferramentas Dev", MainList(shell).Items.Count == 1);
+        clScreen.SetCategoryFilter(null);
+        await Idle();
+        await Click(shell, "cl.inspect");
+        await Until(() => shell.DialogOpen, "modal inspetor limpeza");
+        var inspTexts = string.Join(" | ", Texts((DependencyObject)shell.Content));
+        Check("3.9.0 limpeza inteligente: inspetor lista arquivos individuais", inspTexts.Contains("site-bundle.js") && inspTexts.Contains("video-thumb.webp"), inspTexts);
+        Measured(shell, "v390 inspetor limpeza");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v390-limpeza-inspetor.png"));
+        await Click(shell, "keep");
+        await Until(() => !shell.DialogOpen, "fechar inspetor limpeza");
+
+        // 3.9.0: Menu de contexto estilo Explorer no Armazenamento
         await Go(shell, "storage");
         await Click(shell, "st.largest");
         await Idle();
         stList = MainList(shell);
         videoRow = stList.Items.Cast<Row>().Single(r => r.Title == "video-gigante.mp4");
+        var ctx = ((StorageScreen)shell.Current).BuildContextMenu(videoRow);
+        var ctxHeaders = ctx?.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList() ?? [];
+        Check("3.9.0 armazenamento: menu de contexto tem Mover, Renomear, Apagar e Detalhes",
+            ctxHeaders.Contains(Loc.T("ctx.move")) && ctxHeaders.Contains(Loc.T("ctx.rename"))
+            && ctxHeaders.Contains(Loc.T("ctx.delete")) && ctxHeaders.Contains(Loc.T("st.details")),
+            string.Join(" | ", ctxHeaders));
 
         stList.SelectedItem = videoRow;
         await Idle();

@@ -1,4 +1,7 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Security;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
@@ -6,11 +9,21 @@ namespace Vazante.Core;
 
 public enum LeftoverKind { Folder, Shortcut, RegistryKey, RegistryValue }
 
-public sealed record LeftoverItem(LeftoverKind Kind, string Path, string? ValueName, long Bytes, int Files);
+public sealed record LeftoverItem(
+    LeftoverKind Kind,
+    string Path,
+    string? ValueName,
+    long Bytes,
+    int Files,
+    bool RequiresAdmin = false,
+    bool IsWindowsProtected = false,
+    IReadOnlyList<string>? LockingProcesses = null);
 
 public sealed record DeepScanRoots(IReadOnlyList<string> SearchDirs, IReadOnlyList<string> ShortcutDirs, bool IncludeRegistry);
 
 public sealed record DeepCleanResult(int Removed, int Skipped, long Bytes, IReadOnlyList<(string Path, string Reason)> Failed, string? RegBackupId = null);
+
+public sealed record ElevatedCleanPlan(string ProgramName, string? AllowedUninstallKey, bool CloseLockingProcesses, IReadOnlyList<LeftoverItem> Items);
 
 /// <summary>
 /// Varredura e limpeza profunda de sobras apos desinstalacao (estilo Geek Uninstaller),
@@ -115,7 +128,10 @@ public static partial class DeepUninstall
                 var norm = PathUtil.Normalize(dir);
                 if (!seenPaths.Add(norm)) return;
                 var files = Meter.Files(norm, ct).ToList();
-                found.Add(new(LeftoverKind.Folder, norm, null, Meter.Total(files), files.Count));
+                var needsAdmin = NeedsAdminForFolder(norm);
+                var winProtected = IsWindowsProtectedFolder(norm);
+                var locking = FindLockingProcesses(norm);
+                found.Add(new(LeftoverKind.Folder, norm, null, Meter.Total(files), files.Count, needsAdmin, winProtected, locking));
             }
 
             // 1. InstallLocation (se ainda existir e nao for raiz/protegida)
@@ -176,7 +192,7 @@ public static partial class DeepUninstall
             {
                 using var baseKey = RegistryKey.OpenBaseKey(hive, view);
                 using var k = baseKey.OpenSubKey(subPath);
-                if (k is not null) found.Add(new(LeftoverKind.RegistryKey, full, null, 0, 1));
+                if (k is not null) found.Add(new(LeftoverKind.RegistryKey, full, null, 0, 1, RequiresAdmin: hive == RegistryHive.LocalMachine));
             }
             catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException) { }
         }
@@ -359,6 +375,227 @@ public static partial class DeepUninstall
 
         env.Activity.Add(new(DateTime.UtcNow, "programas", "limpeza profunda: " + program.Name, removed, skipped, bytes, null));
         return new(removed, skipped, bytes, failed, regBackupId);
+    }
+
+    public const string ElevatedCleanArg = "--limpar-sobras";
+
+    /// <summary>Detecta se a pasta exige Administrador (Program Files, ProgramData ou sem escrita para o usuario atual).</summary>
+    public static bool NeedsAdminForFolder(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var norm = PathUtil.Normalize(path);
+        string[] adminRoots =
+        [
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        ];
+        if (adminRoots.Where(r => !string.IsNullOrWhiteSpace(r)).Any(r => PathUtil.IsInside(norm, PathUtil.Normalize(r))))
+            return true;
+        return Directory.Exists(norm) && !Startup.IsWritable(norm);
+    }
+
+    /// <summary>Detecta pacotes protegidos pelo Windows/Appx (como Microsoft Edge/EdgeWebView/WindowsApps).</summary>
+    public static bool IsWindowsProtectedFolder(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var norm = PathUtil.Normalize(path);
+        if (norm.Contains(@"\WindowsApps", StringComparison.OrdinalIgnoreCase)
+            || norm.Contains(@"\Microsoft\Edge\Application", StringComparison.OrdinalIgnoreCase)
+            || norm.Contains(@"\Microsoft\EdgeCore", StringComparison.OrdinalIgnoreCase)
+            || norm.Contains(@"\Microsoft\EdgeWebView", StringComparison.OrdinalIgnoreCase))
+            return true;
+        try
+        {
+            return Directory.Exists(norm) && File.Exists(Path.Combine(norm, "AppxSignature.p7x"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>Lista processos ativos cujo executavel esta dentro da pasta alvo.</summary>
+    public static IReadOnlyList<string> FindLockingProcesses(string folderPath)
+    {
+        var norm = PathUtil.Normalize(folderPath);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    if (p.Id == Environment.ProcessId || p.Id <= 4) continue;
+                    var exe = ProcessControl.TryGetExecutablePath(p.Id);
+                    if (exe is not null && PathUtil.IsInside(PathUtil.Normalize(exe), norm))
+                        names.Add(p.ProcessName + ".exe");
+                }
+                catch (Exception e) when (e is Win32Exception or InvalidOperationException) { }
+                finally { p.Dispose(); }
+            }
+        }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException) { }
+        return names.Order(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Lanca o auxiliar elevado (UAC) para limpar sobras que exigem Administrador em Program Files / HKLM.</summary>
+    public static async Task<DeepCleanResult> RunElevatedCleanAsync(string exePath, InstalledProgram program, IReadOnlyList<LeftoverItem> items,
+        bool closeLockingProcesses, CancellationToken ct = default)
+    {
+        var id = Guid.NewGuid().ToString("N")[..12];
+        var planPath = Path.Combine(Path.GetTempPath(), $"vazante-plan-{id}.json");
+        var resultPath = Path.Combine(Path.GetTempPath(), $"vazante-res-{id}.json");
+        try
+        {
+            var plan = new ElevatedCleanPlan(program.Name, program.RegistryKey, closeLockingProcesses, items);
+            await File.WriteAllTextAsync(planPath, JsonSerializer.Serialize(plan), ct).ConfigureAwait(false);
+            var psi = new ProcessStartInfo(exePath, $"{ElevatedCleanArg} \"{planPath}\" \"{resultPath}\"")
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+            };
+            using var proc = Process.Start(psi);
+            if (proc is null) return new(0, items.Count, 0, [(program.Name, "acesso negado")]);
+            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+            if (!File.Exists(resultPath))
+                return new(0, items.Count, 0, [(program.Name, "acesso negado")]);
+            var json = await File.ReadAllTextAsync(resultPath, ct).ConfigureAwait(false);
+            var dto = JsonSerializer.Deserialize<ElevatedResultDto>(json);
+            if (dto is null) return new(0, items.Count, 0, [(program.Name, "acesso negado")]);
+            return new(dto.Removed, dto.Skipped, dto.Bytes, dto.Failed.Select(f => (f.Path, f.Reason)).ToList());
+        }
+        catch (Win32Exception)
+        {
+            return new(0, items.Count, 0, [(program.Name, "acesso negado")]);
+        }
+        finally
+        {
+            try { if (File.Exists(planPath)) File.Delete(planPath); } catch (IOException) { }
+            try { if (File.Exists(resultPath)) File.Delete(resultPath); } catch (IOException) { }
+        }
+    }
+
+    sealed record ElevatedFailDto(string Path, string Reason);
+    sealed record ElevatedResultDto(int Removed, int Skipped, long Bytes, List<ElevatedFailDto> Failed);
+
+    /// <summary>
+    /// Executado somente em processo elevado (--limpar-sobras). Revalida 100% dos caminhos contra a allowlist,
+    /// nunca grava em %LOCALAPPDATA%\Vazante, encerra processos travando (exceto criticos) e limpa com seguranca.
+    /// </summary>
+    public static int ExecuteElevatedPlan(string planPath, string resultPath)
+    {
+        if (!Startup.IsElevated()) return 2;
+        ElevatedCleanPlan? plan;
+        try { plan = JsonSerializer.Deserialize<ElevatedCleanPlan>(File.ReadAllText(planPath)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return 1; }
+        if (plan is null) return 1;
+
+        var roots = KnownLocations.DeepScanRoots();
+        var removed = 0;
+        var skipped = 0;
+        long bytes = 0;
+        var failed = new List<ElevatedFailDto>();
+
+        foreach (var item in plan.Items)
+        {
+            if (item.Kind == LeftoverKind.Folder)
+            {
+                if (!IsSafeFolderTarget(item.Path, roots.SearchDirs) || IsReparse(item.Path))
+                {
+                    skipped++;
+                    failed.Add(new(item.Path, "pasta protegida"));
+                    continue;
+                }
+                if (IsWindowsProtectedFolder(item.Path))
+                {
+                    skipped++;
+                    failed.Add(new(item.Path, "pasta protegida"));
+                    continue;
+                }
+                if (!Directory.Exists(item.Path)) continue;
+                if (plan.CloseLockingProcesses) TryCloseLockingProcesses(item.Path);
+                var files = Meter.Files(item.Path).ToList();
+                foreach (var f in files)
+                {
+                    try
+                    {
+                        if (IsReparse(f.Path)) { skipped++; failed.Add(new(f.Path, "link")); continue; }
+                        var attrs = File.GetAttributes(f.Path);
+                        if ((attrs & FileAttributes.ReadOnly) != 0) File.SetAttributes(f.Path, attrs & ~FileAttributes.ReadOnly);
+                        File.Delete(f.Path);
+                        removed++;
+                        bytes += f.Size;
+                    }
+                    catch (UnauthorizedAccessException) { skipped++; failed.Add(new(f.Path, "acesso negado")); }
+                    catch (IOException e) { skipped++; failed.Add(new(f.Path, Native.Reason(e))); }
+                }
+                TryDeleteEmptyTree(item.Path);
+                if (!Directory.Exists(item.Path) && files.Count == 0) removed++;
+            }
+            else if (item.Kind == LeftoverKind.Shortcut)
+            {
+                if (!File.Exists(item.Path) || IsReparse(item.Path)) continue;
+                try
+                {
+                    var len = new FileInfo(item.Path).Length;
+                    File.Delete(item.Path);
+                    removed++;
+                    bytes += len;
+                }
+                catch (UnauthorizedAccessException) { skipped++; failed.Add(new(item.Path, "acesso negado")); }
+                catch (IOException e) { skipped++; failed.Add(new(item.Path, Native.Reason(e))); }
+            }
+            else if (item.Kind == LeftoverKind.RegistryKey)
+            {
+                if (!IsSafeRegistryKey(item.Path, plan.AllowedUninstallKey) || ParseRegistryPath(item.Path) is not { } parsed)
+                {
+                    skipped++;
+                    failed.Add(new(item.Path, "pasta protegida"));
+                    continue;
+                }
+                try
+                {
+                    using var baseKey = RegistryKey.OpenBaseKey(parsed.Hive, parsed.View);
+                    baseKey.DeleteSubKeyTree(parsed.SubPath, throwOnMissingSubKey: false);
+                    removed++;
+                }
+                catch (Exception e) when (e is UnauthorizedAccessException or SecurityException) { skipped++; failed.Add(new(item.Path, "acesso negado")); }
+                catch (IOException e) { skipped++; failed.Add(new(item.Path, Native.Reason(e))); }
+            }
+        }
+
+        try
+        {
+            var dto = new ElevatedResultDto(removed, skipped, bytes, failed);
+            File.WriteAllText(resultPath, JsonSerializer.Serialize(dto));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 1; }
+        return 0;
+    }
+
+    static void TryCloseLockingProcesses(string folderPath)
+    {
+        var norm = PathUtil.Normalize(folderPath);
+        try
+        {
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    if (p.Id == Environment.ProcessId || ProcessControl.IsCriticalSystemName(p.ProcessName, p.Id)) continue;
+                    var exe = ProcessControl.TryGetExecutablePath(p.Id);
+                    if (exe is null || !PathUtil.IsInside(PathUtil.Normalize(exe), norm)) continue;
+                    if (p.MainWindowHandle != IntPtr.Zero)
+                    {
+                        p.CloseMainWindow();
+                        if (p.WaitForExit(1200)) continue;
+                    }
+                    p.Kill(entireProcessTree: true);
+                    p.WaitForExit(2000);
+                }
+                catch (Exception e) when (e is Win32Exception or InvalidOperationException) { }
+                finally { p.Dispose(); }
+            }
+        }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException) { }
     }
 
     static bool IsReparse(string path)

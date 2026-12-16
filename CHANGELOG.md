@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.9.0 (2026-12-16)
+
+- **Menu de contexto estilo Windows Explorer (`FileOps.cs`, `Ui.cs`, `StorageScreen.cs`, `ProgramsScreen.cs`, `CleanupScreen.cs`, `RecycleScreen.cs`):**
+  - Clique com o botão direito nas listas de **Armazenamento** seleciona a linha e abre menu de contexto completo: **Entrar na pasta**, **Abrir no Explorador** (selecionando o arquivo exato com `/select`), **Copiar caminho**, **Mover para...** (com seletor de pasta seguro), **Renomear...** (`F2`, com validação contra nomes reservados e sobrescrita), **Enviar para quarentena**, **Apagar (Lixeira)** (`Delete`, enviando para a Lixeira do Windows via `SHFileOperationW` `FOF_ALLOWUNDO`, sempre bloqueando pastas protegidas do sistema e links/junctions) e **Detalhes**.
+  - Menu de contexto também disponível em **Programas**, **Limpeza** (incluindo Quarentena) e **Lixeira**.
+- **Tela dedicada de Configurações e 5 Temas oficiais (`SettingsScreen.cs`, `AppTheme.cs`, `Program.cs`, `Shell.cs`):**
+  - Nova aba **Configurações** (`Ctrl+,`) com **5 temas oficiais** validados em contraste WCAG AA (`>= 4,5:1`): **Atlas Escuro**, **Atlas Claro**, **Oceano Profundo**, **Papel Editorial** e **Ardósia Grafite** (persistidos em `tema.txt`).
+  - Seletor de idioma, tamanho padrão dos ícones (`Lista` / `Médio` / `Grande`), opção de exibir arquivos ocultos/sistema no Armazenamento, confirmação de envio para a Lixeira (persistidos em `preferencias.json`), status de permissão, pasta de dados, restaurar dicas e verificação de atualizações.
+- **Resolução de "acesso negado" em Programas com elevação UAC (`DeepUninstall.cs`, `ProgramsScreen.cs`, `Program.cs`, `Screen.cs`):**
+  - Varredura de sobras agora identifica itens que exigem **Administrador** (`Program Files`, `Program Files (x86)`, `ProgramData`, `HKLM`), processos travando arquivos em uso (ex.: `msedge.exe`) e componentes protegidos pelo Windows/Appx (`AppxSignature.p7x`, Microsoft Edge, WindowsApps — desmarcados automaticamente com aviso claro).
+  - Auxiliar elevado sob demanda (`--limpar-sobras` via UAC `runas`) que revalida 100% dos caminhos contra a allowlist, fecha processos não-críticos em uso quando autorizado e nunca grava na pasta do usuário; botão **Tentar como Administrador** também exibido direto no aviso de falha caso ocorra `acesso negado`.
+- **Limpeza Inteligente com análise completa (`SmartCleanup.cs`, `Caches.cs`, `KnownLocations.cs`, `CleanupScreen.cs`):**
+  - Auto-descoberta inteligente em 5 categorias: **Navegadores e sites** (Chrome, Edge, Brave, Vivaldi, Opera, Opera GX, Arc, Firefox/Zen — `Cache`, `Code Cache`, `GPUCache`, `DawnWebGPUCache`, `Service Worker\CacheStorage`, `Media Cache`, nunca tocando senhas, cookies ou favoritos), **Apps e softwares** (auto-descoberta Electron/CEF + Adobe Media Cache/Peak Files, Spotify, Teams, Office, Discord, VS Code, JetBrains), **Jogos e GPU** (DirectX, NVIDIA, AMD, Intel, Steam, Epic), **Sistema e logs** (`Temp`, `CrashDumps`, `WER`, `INetCache`) e **Ferramentas Dev** (`npm`, `Yarn`, `pip`, `NuGet`, `uv`, `Go`, `Gradle` marcados como `Revisar` e desmarcados por padrão).
+  - Filtro por categoria, resumo por categoria e botão **Analisar arquivos** (duplo clique ou botão direito) abrindo o inspetor completo com cada arquivo individual (ícone de extensão, pasta relativa, data, tamanho, abrir no Explorador e copiar caminho) antes de limpar.
+
 ## 3.8.0 (2026-12-16)
 
 - **Versão visível e Atualizador oficial sob demanda (`AppUpdater.cs`, `Shell.cs`, `Shell.Chrome.cs`):**

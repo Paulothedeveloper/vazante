@@ -1,7 +1,29 @@
 namespace Vazante.Core;
 
+public enum CleanupCategory
+{
+    BrowsersAndSites,
+    AppsAndSoftware,
+    GamesAndGpu,
+    SystemAndLogs,
+    DevTools,
+}
+
+public enum CleanupRisk
+{
+    Safe,
+    Review,
+}
+
 /// <param name="MinAge">So entra o que nao foi alterado ha pelo menos isso (ex.: %TEMP% em uso).</param>
-public sealed record CacheDef(string Id, string Name, string Dir, TimeSpan MinAge = default);
+public sealed record CacheDef(
+    string Id,
+    string Name,
+    string Dir,
+    TimeSpan MinAge = default,
+    CleanupCategory Category = CleanupCategory.SystemAndLogs,
+    CleanupRisk Risk = CleanupRisk.Safe,
+    string? AppName = null);
 
 public sealed record CachePreview(CacheDef Def, IReadOnlyList<FileEntry> Files, long Bytes);
 

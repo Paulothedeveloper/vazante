@@ -3,13 +3,26 @@ using System.Windows.Media;
 
 namespace Vazante.App;
 
-/// <summary>Paletas Escuro (padrao) e Claro do sistema Atlas de Mares (todos os pares verificados em sRGB >= 4,5:1).</summary>
+/// <summary>Temas oficiais do Vazante (todos verificados em sRGB >= 4,5:1 WCAG AA).</summary>
+internal enum AppThemeId
+{
+    Dark,
+    Light,
+    Ocean,
+    Paper,
+    Slate,
+}
+
+/// <summary>Paletas do sistema Atlas de Mares e variacoes oficiais do software.</summary>
 internal static class AppTheme
 {
-    public static bool IsLight { get; private set; }
+    public static AppThemeId Current { get; private set; } = AppThemeId.Dark;
+    public static bool IsLight => Current is AppThemeId.Light or AppThemeId.Paper;
     public static event Action? Changed;
 
-    static readonly (string Key, string Dark, string Light)[] Palette =
+    public static readonly AppThemeId[] All = [AppThemeId.Dark, AppThemeId.Light, AppThemeId.Ocean, AppThemeId.Paper, AppThemeId.Slate];
+
+    static readonly (string Key, string Dark, string Light)[] BasePalette =
     [
         ("Fundo",            "#121720", "#F1F3F7"),
         ("Painel",           "#1B222E", "#FFFFFF"),
@@ -48,19 +61,96 @@ internal static class AppTheme
         ("RecBad",           "#FF9BAA", "#A81935"),
     ];
 
-    static readonly Dictionary<string, Brush> DarkBrushes = Build(light: false);
-    static readonly Dictionary<string, Brush> LightBrushes = Build(light: true);
-
-    static Dictionary<string, Brush> Build(bool light)
+    static readonly Dictionary<string, string> OceanOverrides = new()
     {
-        var map = new Dictionary<string, Brush>(Palette.Length + 1);
-        foreach (var (key, darkHex, lightHex) in Palette)
+        ["Fundo"] = "#0D1821",
+        ["Painel"] = "#142330",
+        ["Realce"] = "#1E3345",
+        ["Musgo"] = "#2C4C63",
+        ["Borda"] = "#2D4559",
+        ["BordaControle"] = "#7B97AD",
+        ["Texto"] = "#EEF5FA",
+        ["Texto2"] = "#AEC6D8",
+        ["Ambar"] = "#7CD6E3",
+        ["Tinta"] = "#0B1A22",
+        ["CorFoco"] = "#7CD6E3",
+        ["CapacidadeTrilho"] = "#263F52",
+        ["CapacidadeUso"] = "#7CD6E3",
+        ["LivreFundo"] = "#192C3D",
+        ["LivreLinha"] = "#56758C",
+    };
+
+    static readonly Dictionary<string, string> PaperOverrides = new()
+    {
+        ["Fundo"] = "#F5F1E8",
+        ["Painel"] = "#FFFDF8",
+        ["Realce"] = "#E9E2D4",
+        ["Musgo"] = "#D6E3DC",
+        ["Borda"] = "#CFC5B4",
+        ["BordaControle"] = "#6E655B",
+        ["Texto"] = "#1C1917",
+        ["Texto2"] = "#4E4842",
+        ["Ambar"] = "#1F5C4B",
+        ["Tinta"] = "#FFFFFF",
+        ["CorFoco"] = "#1F5C4B",
+        ["CapacidadeTrilho"] = "#D6CEC0",
+        ["CapacidadeUso"] = "#1F5C4B",
+        ["LivreFundo"] = "#EDE7DA",
+        ["LivreLinha"] = "#9E9484",
+        ["RecGood"] = "#155B37",
+        ["RecPartial"] = "#6F4C00",
+        ["RecBad"] = "#A61D33",
+        ["Vermelho"] = "#A61D33",
+    };
+
+    static readonly Dictionary<string, string> SlateOverrides = new()
+    {
+        ["Fundo"] = "#141517",
+        ["Painel"] = "#1D1F23",
+        ["Realce"] = "#2A2D33",
+        ["Musgo"] = "#3E434D",
+        ["Borda"] = "#3A3E47",
+        ["BordaControle"] = "#8C93A0",
+        ["Texto"] = "#F4F5F7",
+        ["Texto2"] = "#BCC2CC",
+        ["Ambar"] = "#F0B954",
+        ["Tinta"] = "#1E1505",
+        ["CorFoco"] = "#F0B954",
+        ["CapacidadeTrilho"] = "#353942",
+        ["CapacidadeUso"] = "#F0B954",
+        ["LivreFundo"] = "#24272D",
+        ["LivreLinha"] = "#636975",
+    };
+
+    static readonly Dictionary<AppThemeId, Dictionary<string, Brush>> Themes = new()
+    {
+        [AppThemeId.Dark] = Build(light: false, null),
+        [AppThemeId.Light] = Build(light: true, null),
+        [AppThemeId.Ocean] = Build(light: false, OceanOverrides),
+        [AppThemeId.Paper] = Build(light: true, PaperOverrides),
+        [AppThemeId.Slate] = Build(light: false, SlateOverrides),
+    };
+
+    public static (string Bg, string Panel, string Accent) Swatch(AppThemeId id)
+    {
+        var map = Themes[id];
+        return (Hex(map["Fundo"]), Hex(map["Painel"]), Hex(map["Ambar"]));
+    }
+
+    static string Hex(Brush b) => b is SolidColorBrush s ? s.Color.ToString() : "#000000";
+
+    static Dictionary<string, Brush> Build(bool light, Dictionary<string, string>? overrides)
+    {
+        var map = new Dictionary<string, Brush>(BasePalette.Length + 1);
+        foreach (var (key, darkHex, lightHex) in BasePalette)
         {
-            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(light ? lightHex : darkHex));
+            var hex = overrides is not null && overrides.TryGetValue(key, out var custom) ? custom : (light ? lightHex : darkHex);
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
             brush.Freeze();
             map[key] = brush;
         }
-        map["HachuraLivre"] = BuildWaterlines(light ? "#A0AEC1" : "#647389");
+        var lineHex = overrides is not null && overrides.TryGetValue("LivreLinha", out var lh) ? lh : (light ? "#A0AEC1" : "#647389");
+        map["HachuraLivre"] = BuildWaterlines(lineHex);
         return map;
     }
 
@@ -85,15 +175,36 @@ internal static class AppTheme
         return brush;
     }
 
-    public static void Apply(bool light, bool notify = true)
+    public static void Apply(bool light, bool notify = true) =>
+        Apply(light ? AppThemeId.Light : AppThemeId.Dark, notify);
+
+    public static void Apply(AppThemeId id, bool notify = true)
     {
-        IsLight = light;
+        Current = id;
         var resources = Application.Current?.Resources;
         if (resources is not null)
         {
-            var source = light ? LightBrushes : DarkBrushes;
+            var source = Themes[id];
             foreach (var (key, brush) in source) resources[key] = brush;
         }
         if (notify) Changed?.Invoke();
     }
+
+    public static AppThemeId Parse(string? raw) => raw?.Trim().ToLowerInvariant() switch
+    {
+        "light" => AppThemeId.Light,
+        "ocean" => AppThemeId.Ocean,
+        "paper" => AppThemeId.Paper,
+        "slate" => AppThemeId.Slate,
+        _ => AppThemeId.Dark,
+    };
+
+    public static string Serialize(AppThemeId id) => id switch
+    {
+        AppThemeId.Light => "light",
+        AppThemeId.Ocean => "ocean",
+        AppThemeId.Paper => "paper",
+        AppThemeId.Slate => "slate",
+        _ => "dark",
+    };
 }
