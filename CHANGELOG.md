@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.7.0 (2026-12-16)
+
+- **Navegação estilo Windows Explorer, Cópia de Caminho, Detalhes Avançados e Tamanho de Ícones em Armazenamento e Programas (`StorageScreen.cs`, `ProgramsScreen.cs`, `StorageAdvisor.cs`, `Theme.xaml`, `Ui.cs`, `ProgramIcons.cs`):**
+  - **Armazenamento estilo Explorer:** barra de navegação com **Voltar** (`←` / `Alt+Left`), **Avançar** (`→` / `Alt+Right`), **Subir** (`↑` / `Alt+Up` / `Backspace`), caminho clicável por breadcrumb **e editável** (`Ctrl+L` ou duplo clique para digitar/colar qualquer caminho e navegar com `Enter`), botão **Copiar caminho** (`Ctrl+C`) e listagem direta dos arquivos soltos dentro de cada pasta logo abaixo das subpastas.
+  - **Detalhes avançados (`Posso apagar?` / `Detalhes`):** além do veredito de segurança, agora exibe tamanho exato em bytes, datas de criação/modificação, contagem direta de subpastas/arquivos, atributos do Windows, metadados internos de executáveis/DLLs (`FileVersionInfo`: descrição, produto, fabricante e versão) e botão **Copiar caminho** dentro do modal.
+  - **Tamanho de ícones (`Ícones: Lista / Médio / Grande`):** alternância entre lista compacta (`22 DIP`), lista média (`34 DIP` / `56 DIP` por linha) e grade de ícones grandes estilo Explorer (`48 DIP` em cartões responsivos) tanto em **Armazenamento** quanto em **Programas (Desinstalador)**.
+  - **Programas (Desinstalador) com a mesma experiência:** barra de caminho exibindo a pasta de instalação (com fallback automático pelo desinstalador/ícone), botões **Copiar caminho** e **Abrir pasta**, modal **Detalhes** (ícone `48×48`, fabricante, versão, tamanho, pasta de instalação, comando de desinstalação e chave do Registro) e seletor **Ícones: Lista / Médio / Grande** com extração em `48×48`.
+
 ## 3.6.1 (2026-12-16)
 
 - **Ícone de pasta e selo de extensão nas listas (`FileIcons.cs`, `StorageScreen.cs`, `RecycleScreen.cs`, `OrganizeScreen.cs`, `RecoveryScreen.cs`):**

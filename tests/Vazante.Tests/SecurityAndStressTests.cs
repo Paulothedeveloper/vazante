@@ -309,5 +309,25 @@ internal static class SecurityAndStressTests
             Assert.Equal(AdviceReason.VazanteQuarantine, q.Reason);
             Assert.True(!q.CanDirectQuarantine);
         });
+
+        test("StorageAdvisor.InspectDetails: le bytes exatos, datas, atributos e contagem direta sem erro", s =>
+        {
+            var dir = s.Dir("detalhes");
+            Directory.CreateDirectory(Path.Combine(dir, "sub"));
+            var f = s.File(@"detalhes\doc.txt", "conteudo-teste");
+            File.SetAttributes(f, FileAttributes.ReadOnly);
+
+            var fDet = StorageAdvisor.InspectDetails(f, isDirectory: false);
+            Assert.Equal((long?)"conteudo-teste".Length, fDet.ExactBytes, "bytes exatos do arquivo");
+            Assert.True(fDet.CreatedUtc is not null && fDet.ModifiedUtc is not null, "datas preenchidas");
+            Assert.True((fDet.Attributes & FileAttributes.ReadOnly) != 0, "atributo ReadOnly lido");
+
+            var dDet = StorageAdvisor.InspectDetails(dir, isDirectory: true);
+            Assert.Equal((int?)1, dDet.DirectSubdirs, "1 subpasta");
+            Assert.Equal((int?)1, dDet.DirectFiles, "1 arquivo direto");
+
+            var missing = StorageAdvisor.InspectDetails(Path.Combine(dir, "nao-existe.bin"), isDirectory: false);
+            Assert.True(missing.ExactBytes is null, "caminho inexistente nao lanca excecao");
+        });
     }
 }
