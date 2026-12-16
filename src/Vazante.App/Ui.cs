@@ -255,11 +255,12 @@ internal static class Ui
         return tab;
     }
 
-    public static ListBox List(string name, IReadOnlyList<Row> rows, Cols columns)
+    public static ListBox List(string name, IReadOnlyList<Row> rows, Cols columns, bool multiSelect = false)
     {
         string[] heads = [columns.RawDetailHead, columns.RawInfoHead, columns.RawExtraHead, columns.RawValueHead];
         foreach (var row in rows) row.Heads = heads;
-        var list = new ListBox { ItemsSource = rows.ToList(), SelectionMode = columns.Checks ? SelectionMode.Multiple : SelectionMode.Single, Tag = columns };
+        var mode = columns.Checks ? SelectionMode.Multiple : multiSelect ? SelectionMode.Extended : SelectionMode.Single;
+        var list = new ListBox { ItemsSource = rows.ToList(), SelectionMode = mode, Tag = columns };
         columns.Attach(list);
         if (columns.Checks) list.ItemContainerStyle = Style("Marcavel");
         AutomationProperties.SetAutomationId(list, "list");
@@ -310,6 +311,14 @@ internal static class Ui
             if (dep is ListBoxItem item && item.DataContext is Row row)
             {
                 if (list.SelectionMode == SelectionMode.Single) list.SelectedItem = row;
+                else if (list.SelectionMode == SelectionMode.Extended)
+                {
+                    if (!list.SelectedItems.Contains(row))
+                    {
+                        list.SelectedItems.Clear();
+                        list.SelectedItem = row;
+                    }
+                }
                 else if (!list.SelectedItems.Contains(row)) list.SelectedItem = row;
                 item.Focus();
             }

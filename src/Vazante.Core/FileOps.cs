@@ -1,4 +1,9 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text.Json;
 
 namespace Vazante.Core;
 
@@ -19,6 +24,8 @@ public enum FileOpError
 }
 
 public sealed record FileOpResult(bool Ok, string? ResultPath = null, FileOpError Error = FileOpError.None, long Bytes = 0);
+
+public sealed record BatchFileOpResult(int Done, int Skipped, long Bytes, IReadOnlyList<(string Path, FileOpError Error)> Failed);
 
 /// <summary>
 /// Operacoes de arquivo estilo Windows Explorer (Mover, Renomear, Enviar para a Lixeira)
@@ -279,4 +286,277 @@ public static class FileOps
             }
             return new FileOpResult(false, Error: rc == 5 ? FileOpError.AccessDenied : rc is 32 or 33 ? FileOpError.InUse : FileOpError.IoError);
         }, ct);
+
+    public const string ElevatedDeleteArg = "--excluir-admin";
+
+    /// <summary>
+    /// Caminhos fatais para o Windows que NUNCA podem ser apagados mesmo como Administrador (evita inutilizar o SO).
+    /// Subpastas de Program Files, ProgramData, AppData, Windows\Temp e pastas de usuario sao permitidas mediante UAC explicito.
+    /// </summary>
+    public static bool IsFatalSystemPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return true;
+        string norm;
+        try { norm = PathUtil.Normalize(path); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return true; }
+
+        // Nunca a raiz de uma unidade (ex.: C:\, D:\)
+        if (Path.GetDirectoryName(norm) is null) return true;
+
+        var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (!string.IsNullOrWhiteSpace(win))
+        {
+            var normWin = PathUtil.Normalize(win);
+            if (norm.Equals(normWin, StringComparison.OrdinalIgnoreCase)) return true;
+            // Dentro de C:\Windows, permite apenas subpastas dentro de Temp ou SoftwareDistribution\Download
+            var winTemp = Path.Combine(normWin, "Temp");
+            var winDl = Path.Combine(normWin, @"SoftwareDistribution\Download");
+            if (PathUtil.IsInside(norm, normWin)
+                && !(PathUtil.IsInside(norm, winTemp) && !norm.Equals(winTemp, StringComparison.OrdinalIgnoreCase))
+                && !(PathUtil.IsInside(norm, winDl) && !norm.Equals(winDl, StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+
+        // Nunca as raizes estruturais inteiras (mas subpastas especificas dentro delas podem ser apagadas via UAC)
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string[] exactRoots =
+        [
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            profile,
+            Path.Combine(profile, "AppData"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Vazante"),
+        ];
+        foreach (var r in exactRoots)
+        {
+            if (string.IsNullOrWhiteSpace(r)) continue;
+            if (norm.Equals(PathUtil.Normalize(r), StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        var vazanteDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Vazante");
+        if (PathUtil.IsInside(norm, PathUtil.Normalize(vazanteDir))) return true;
+
+        var parts = norm.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 2)
+        {
+            var top = parts[1];
+            if (top.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase)
+                || top.Equals("Recovery", StringComparison.OrdinalIgnoreCase)
+                || top.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase)
+                || top.Equals("Boot", StringComparison.OrdinalIgnoreCase)
+                || top.Equals("EFI", StringComparison.OrdinalIgnoreCase)
+                || top.Equals(Env.QuarantineName, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        if (parts.Length == 2)
+        {
+            var name = parts[1];
+            if (name.Equals("pagefile.sys", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("hiberfil.sys", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("swapfile.sys", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("bootmgr", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("BOOTNXT", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    sealed record ElevatedDeletePlan(List<string> Paths, bool CloseLockingProcesses);
+    sealed record ElevatedDeleteFailDto(string Path, FileOpError Error);
+    sealed record ElevatedDeleteResultDto(int Done, int Skipped, long Bytes, List<ElevatedDeleteFailDto> Failed);
+
+    /// <summary>Executa exclusao em lote elevada (UAC) para pastas/arquivos com acesso negado ou em Program Files/ProgramData/AppData.</summary>
+    public static async Task<BatchFileOpResult> RunElevatedDeleteAsync(string exePath, IReadOnlyList<string> paths,
+        bool closeLockingProcesses = true, CancellationToken ct = default)
+    {
+        var id = Guid.NewGuid().ToString("N")[..12];
+        var planPath = Path.Combine(Path.GetTempPath(), $"vazante-delplan-{id}.json");
+        var resultPath = Path.Combine(Path.GetTempPath(), $"vazante-delres-{id}.json");
+        try
+        {
+            var plan = new ElevatedDeletePlan(paths.ToList(), closeLockingProcesses);
+            await File.WriteAllTextAsync(planPath, JsonSerializer.Serialize(plan), ct).ConfigureAwait(false);
+            var psi = new ProcessStartInfo(exePath, $"{ElevatedDeleteArg} \"{planPath}\" \"{resultPath}\"")
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+            };
+            using var proc = Process.Start(psi);
+            if (proc is null)
+                return new(0, paths.Count, 0, paths.Select(p => (p, FileOpError.AccessDenied)).ToList());
+            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+            if (!File.Exists(resultPath))
+                return new(0, paths.Count, 0, paths.Select(p => (p, FileOpError.AccessDenied)).ToList());
+            var dto = JsonSerializer.Deserialize<ElevatedDeleteResultDto>(await File.ReadAllTextAsync(resultPath, ct).ConfigureAwait(false));
+            if (dto is null)
+                return new(0, paths.Count, 0, paths.Select(p => (p, FileOpError.IoError)).ToList());
+            return new(dto.Done, dto.Skipped, dto.Bytes, dto.Failed.Select(f => (f.Path, f.Error)).ToList());
+        }
+        catch (Win32Exception)
+        {
+            return new(0, paths.Count, 0, paths.Select(p => (p, FileOpError.AccessDenied)).ToList());
+        }
+        finally
+        {
+            try { if (File.Exists(planPath)) File.Delete(planPath); } catch (IOException) { }
+            try { if (File.Exists(resultPath)) File.Delete(resultPath); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>Executado apenas no auxiliar elevado (--excluir-admin). Revalida todos os caminhos, ajusta ACLs e limpa sem tocar %LOCALAPPDATA%\Vazante.</summary>
+    public static int ExecuteElevatedDelete(string planPath, string resultPath)
+    {
+        if (!Startup.IsElevated()) return 2;
+        ElevatedDeletePlan? plan;
+        try { plan = JsonSerializer.Deserialize<ElevatedDeletePlan>(File.ReadAllText(planPath)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return 1; }
+        if (plan is null) return 1;
+
+        var done = 0;
+        var skipped = 0;
+        long bytes = 0;
+        var failed = new List<ElevatedDeleteFailDto>();
+
+        foreach (var raw in plan.Paths)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var norm = PathUtil.Normalize(raw);
+            if (IsFatalSystemPath(norm))
+            {
+                skipped++;
+                failed.Add(new(norm, FileOpError.Protected));
+                continue;
+            }
+            var isFile = File.Exists(norm);
+            var isDir = !isFile && Directory.Exists(norm);
+            if (!isFile && !isDir)
+            {
+                skipped++;
+                failed.Add(new(norm, FileOpError.NotFound));
+                continue;
+            }
+            if (IsReparse(norm))
+            {
+                skipped++;
+                failed.Add(new(norm, FileOpError.Link));
+                continue;
+            }
+
+            var itemBytes = MeasureBytes(norm, isDir, CancellationToken.None);
+            if (plan.CloseLockingProcesses && isDir) TryCloseProcessesIn(norm);
+
+            try
+            {
+                if (isFile) ForceDeleteFile(norm);
+                else ForceDeleteDirectory(norm);
+                done++;
+                bytes += itemBytes;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                skipped++;
+                failed.Add(new(norm, MapIo(e)));
+            }
+        }
+
+        try
+        {
+            File.WriteAllText(resultPath, JsonSerializer.Serialize(new ElevatedDeleteResultDto(done, skipped, bytes, failed)));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 1; }
+        return 0;
+    }
+
+    internal static void ForceDeleteFile(string path)
+    {
+        try
+        {
+            var attrs = File.GetAttributes(path);
+            if ((attrs & (FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System)) != 0)
+                File.SetAttributes(path, FileAttributes.Normal);
+            File.Delete(path);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            GrantAdminFullControl(path, isDir: false);
+            File.SetAttributes(path, FileAttributes.Normal);
+            File.Delete(path);
+        }
+    }
+
+    internal static void ForceDeleteDirectory(string dir)
+    {
+        if (IsReparse(dir)) return;
+        try { GrantAdminFullControl(dir, isDir: true); } catch (Exception) { }
+        foreach (var f in Directory.EnumerateFiles(dir))
+        {
+            if (IsReparse(f)) continue;
+            ForceDeleteFile(f);
+        }
+        foreach (var sub in Directory.EnumerateDirectories(dir))
+        {
+            if (IsReparse(sub)) continue;
+            ForceDeleteDirectory(sub);
+        }
+        try
+        {
+            File.SetAttributes(dir, FileAttributes.Normal);
+            Directory.Delete(dir, recursive: false);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            GrantAdminFullControl(dir, isDir: true);
+            File.SetAttributes(dir, FileAttributes.Normal);
+            Directory.Delete(dir, recursive: false);
+        }
+    }
+
+    internal static void GrantAdminFullControl(string path, bool isDir)
+    {
+        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var rule = new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow);
+        if (isDir)
+        {
+            var di = new DirectoryInfo(path);
+            var sec = di.GetAccessControl();
+            sec.AddAccessRule(rule);
+            di.SetAccessControl(sec);
+        }
+        else
+        {
+            var fi = new FileInfo(path);
+            var sec = fi.GetAccessControl();
+            sec.AddAccessRule(rule);
+            fi.SetAccessControl(sec);
+        }
+    }
+
+    static void TryCloseProcessesIn(string folderPath)
+    {
+        var norm = PathUtil.Normalize(folderPath);
+        try
+        {
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    if (p.Id == Environment.ProcessId || ProcessControl.IsCriticalSystemName(p.ProcessName, p.Id)) continue;
+                    var exe = ProcessControl.TryGetExecutablePath(p.Id);
+                    if (exe is null || !PathUtil.IsInside(PathUtil.Normalize(exe), norm)) continue;
+                    if (p.MainWindowHandle != IntPtr.Zero)
+                    {
+                        p.CloseMainWindow();
+                        if (p.WaitForExit(1200)) continue;
+                    }
+                    p.Kill(entireProcessTree: true);
+                    p.WaitForExit(2000);
+                }
+                catch (Exception e) when (e is Win32Exception or InvalidOperationException) { }
+                finally { p.Dispose(); }
+            }
+        }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException) { }
+    }
 }

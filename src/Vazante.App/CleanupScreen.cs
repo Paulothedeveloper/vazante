@@ -111,6 +111,19 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         Render();
     }
 
+    internal void OpenCategory(CleanupCategory? cat)
+    {
+        quarantine = false;
+        categoryFilter = cat;
+        Render();
+    }
+
+    internal void OpenQuarantine()
+    {
+        quarantine = true;
+        Render();
+    }
+
     Button Analyze(string? style = null) => Ui.Button("analyze", Loc.T("analyze"), () => { Notice = null; _ = Refresh(); }, style);
 
     protected override IEnumerable<UIElement> Toolbar()

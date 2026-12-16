@@ -74,7 +74,7 @@
 			"y": 320,
 			"width": 440,
 			"height": 170,
-			"text": "### entrada: src/Vazante.App/Program.cs\n`src/Vazante.App/Program.cs:12`\nPonto de entrada STAThread. Decide fluxo de instalacao (`--install`/`--uninstall`), auxiliar elevado de sobras (`--limpar-sobras`), sandbox (`VAZANTE_SANDBOX`), trava unica `OpLock` e modo elevado (`Startup.Decide`).",
+			"text": "### entrada: src/Vazante.App/Program.cs\n`src/Vazante.App/Program.cs:12`\nPonto de entrada STAThread. Decide fluxo de instalacao (`--install`/`--uninstall`), auxiliares elevados (`--limpar-sobras`, `--excluir-admin`), sandbox (`VAZANTE_SANDBOX`), trava unica `OpLock` e modo elevado (`Startup.Decide`).",
 			"color": "6"
 		},
 		{

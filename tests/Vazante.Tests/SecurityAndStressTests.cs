@@ -448,5 +448,18 @@ internal static class SecurityAndStressTests
             Assert.True(DeepUninstall.IsWindowsProtectedFolder(@"C:\Program Files (x86)\Microsoft\Edge\Application"), "detecta Edge Application");
             Assert.True(DeepUninstall.NeedsAdminForFolder(@"C:\Program Files (x86)\QualquerApp"), "Program Files (x86) requer Admin");
         });
+
+        test("FileOps.IsFatalSystemPath: protege nucleo do Windows/DriverStore e permite subpastas de Program Files via UAC", s =>
+        {
+            Assert.True(FileOps.IsFatalSystemPath(@"C:\"), "bloqueia raiz de unidade");
+            Assert.True(FileOps.IsFatalSystemPath(@"C:\Windows"), "bloqueia Windows");
+            Assert.True(FileOps.IsFatalSystemPath(@"C:\Windows\System32\DriverStore\FileRepository\nv.inf"), "bloqueia DriverStore");
+            Assert.True(FileOps.IsFatalSystemPath(@"C:\Program Files"), "bloqueia raiz Program Files inteira");
+            Assert.True(FileOps.IsFatalSystemPath(@"C:\pagefile.sys"), "bloqueia pagefile.sys");
+            Assert.True(!FileOps.IsFatalSystemPath(@"C:\Program Files\AppAntigo"), "permite subpasta de Program Files via UAC");
+            Assert.True(!FileOps.IsFatalSystemPath(@"C:\Program Files (x86)\VelhoSoftware"), "permite subpasta de Program Files (x86) via UAC");
+            Assert.True(!FileOps.IsFatalSystemPath(@"C:\ProgramData\SobrasApp"), "permite subpasta de ProgramData via UAC");
+            Assert.True(!FileOps.IsFatalSystemPath(@"C:\Windows\Temp\lixo.tmp"), "permite item em Windows\\Temp via UAC");
+        });
     }
 }

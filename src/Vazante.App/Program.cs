@@ -17,6 +17,11 @@ internal static class Program
             if (!string.IsNullOrWhiteSpace(sandbox)) return 2;
             return DeepUninstall.ExecuteElevatedPlan(args[1], args[2]);
         }
+        if (args.Length >= 3 && args[0] == FileOps.ElevatedDeleteArg)
+        {
+            if (!string.IsNullOrWhiteSpace(sandbox)) return 2;
+            return FileOps.ExecuteElevatedDelete(args[1], args[2]);
+        }
         if (args.Contains("--install") || args.Contains("--uninstall"))
         {
             // Instalar e remover mexem no perfil real: recusado no modo de teste.
