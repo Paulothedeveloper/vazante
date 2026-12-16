@@ -91,7 +91,32 @@ public static class KnownLocations
             GetFolderPath(SpecialFolder.CommonApplicationData),
             Path.Combine(profile, "AppData"),
         ];
-        return blocked.Where(b => !string.IsNullOrWhiteSpace(b)).Any(b => PathUtil.IsInside(norm, PathUtil.Normalize(b)));
+        if (blocked.Where(b => !string.IsNullOrWhiteSpace(b)).Any(b => PathUtil.IsInside(norm, PathUtil.Normalize(b))))
+            return true;
+
+        var parts = norm.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 2)
+        {
+            var top = parts[1];
+            if (top.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase)
+                || top.Equals("Recovery", StringComparison.OrdinalIgnoreCase)
+                || top.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase)
+                || top.Equals("Boot", StringComparison.OrdinalIgnoreCase)
+                || top.Equals("EFI", StringComparison.OrdinalIgnoreCase)
+                || top.Equals(global::Vazante.Core.Env.QuarantineName, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        if (parts.Length == 2)
+        {
+            var name = parts[1];
+            if (name.Equals("pagefile.sys", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("hiberfil.sys", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("swapfile.sys", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("bootmgr", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("BOOTNXT", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     public static IReadOnlyList<string> VolumeRoots() => SystemInfo.Disks().Select(d => d.Root).ToList();

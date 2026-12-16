@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.6.0 (2026-12-16)
+
+- **Classificador de Importância e Guia "Posso apagar?" no Armazenamento (`StorageAdvisor.cs`, `StorageScreen.cs`):**
+  - Todas as 3 abas de **Armazenamento** (`Pastas`, `Maiores arquivos` e `Outros por tipo`) agora exibem a coluna ordenável **Importância** em 4 níveis claros com contraste WCAG (nos temas Escuro e Claro e nos 5 idiomas): **Não apagar** (sistema Windows, boot, `pagefile.sys`, `hiberfil.sys`, quarentena do Vazante), **Programa** (`Program Files`, jogos, `AppData`, discos virtuais WSL/Docker `ext4.vhdx`), **Revisar** (mídia pessoal, documentos, projetos/código, nuvem OneDrive/Google Drive/Dropbox, compactados, imagens de disco) e **Seguro limpar** (caches conhecidos, temporários/logs/`.dmp`, instaladores em Downloads, artefatos de build como `node_modules`, `bin`, `obj`, `target`, `.venv`).
+  - Novo botão **Filtro** (`Todos` / `Seguro limpar` / `Revisar` / `Programa` / `Não apagar`) para isolar instantaneamente o que pode ser limpo com segurança.
+  - Novo botão **Posso apagar?** (e clique duplo em arquivos/tipos) abre modal explicando o que é o item, o impacto de remover e qual ação segura tomar, além de exibir a classificação no diálogo de confirmação da quarentena.
+  - Proteção reforçada em `KnownLocations.IsProtectedSystemPath` bloqueando também arquivos críticos na raiz (`pagefile.sys`, `hiberfil.sys`, `swapfile.sys`, `bootmgr`, `System Volume Information`, `$Recycle.Bin`, `Recovery`, `Boot`, `EFI`, `_VAZANTE-QUARENTENA`).
+
 ## 3.5.1 (2026-12-14)
 
 - **Lixeira mais confiável e sincronizada com o Windows (`RecycleBin.cs`, `Native.cs`, `Data.cs`):**

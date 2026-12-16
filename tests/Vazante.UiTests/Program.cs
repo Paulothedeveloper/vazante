@@ -712,16 +712,44 @@ static class Program
         await Settle(shell);
         Check("3.3.0 atividade: limpar esvazia historico", cleared && MainListOrNull(shell) is null);
 
-        // 3. Armazenamento -> Maiores arquivos: mover arquivo gigante direto para a Quarentena reversivel
+        // 3. Armazenamento -> Maiores arquivos: veredito de importancia, filtro, modal "Posso apagar?" e Quarentena reversivel
         var bigFile = Path.Combine(data.Sandbox!, "video-gigante.mp4");
         File.WriteAllText(bigFile, new string('X', 2048));
+        var dumpFile = Path.Combine(data.Sandbox!, "erro-antigo.dmp");
+        File.WriteAllText(dumpFile, new string('D', 1536));
         await Go(shell, "storage");
         await ((StorageScreen)shell.Current).Scan(data.Sandbox!);
         await Settle(shell);
         await Click(shell, "st.largest");
         await Idle();
         var stList = MainList(shell);
-        stList.SelectedItem = stList.Items.Cast<Row>().Single(r => r.Title == "video-gigante.mp4");
+        var videoRow = stList.Items.Cast<Row>().Single(r => r.Title == "video-gigante.mp4");
+        var dumpRow = stList.Items.Cast<Row>().Single(r => r.Title == "erro-antigo.dmp");
+        Check("3.6.0 armazenamento: classifica .dmp como Seguro limpar e .mp4 como Revisar",
+            dumpRow.Info == Loc.T("st.imp.SafeToClean") && videoRow.Info == Loc.T("st.imp.ReviewPersonal"),
+            $"dmp={dumpRow.Info}, mp4={videoRow.Info}");
+        var storageScreen = (StorageScreen)shell.Current;
+        var totalLargest = stList.Items.Count;
+        storageScreen.SetSafetyFilter(FileImportance.SafeToClean);
+        await Idle();
+        var safeOnlyCount = stList.Items.Count;
+        Check("3.6.0 armazenamento: filtro Seguro limpar isola arquivos seguros", safeOnlyCount >= 1 && safeOnlyCount < totalLargest && stList.Items.Cast<Row>().Any(r => r.Title == "erro-antigo.dmp"), $"{safeOnlyCount}/{totalLargest}");
+        storageScreen.SetSafetyFilter(null);
+        await Idle();
+
+        stList.SelectedItem = dumpRow;
+        await Idle();
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v360-armazenamento-importancia.png"));
+        Check("3.6.0 armazenamento: botao Posso apagar? habilitado", Find(shell, "st.details") is Button { IsEnabled: true });
+        await Click(shell, "st.details");
+        await Until(() => shell.DialogOpen, "modal posso apagar");
+        var detTexts = string.Join(" | ", Texts((DependencyObject)shell.Content));
+        Check("3.6.0 armazenamento: modal Posso apagar? exibe veredito e motivo", detTexts.Contains(Loc.T("st.verdict.SafeToClean")), detTexts);
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v360-armazenamento-posso-apagar.png"));
+        await Click(shell, "keep");
+        await Until(() => !shell.DialogOpen, "fechar modal posso apagar");
+
+        stList.SelectedItem = videoRow;
         await Idle();
         Check("3.4.0 armazenamento: botao Quarentena visivel em Maiores arquivos", Find(shell, "st.quarantine") is Button { IsEnabled: true });
         await Click(shell, "st.quarantine");
