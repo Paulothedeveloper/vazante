@@ -18,7 +18,7 @@ namespace Vazante.App;
 /// <summary>Janela unica: barra de titulo propria, trilho, area da tela e camada de dialogos.</summary>
 internal sealed partial class Shell : Window
 {
-    public static readonly string[] Areas = ["overview", "storage", "cleanup", "recycle", "organize", "programs", "recovery", "performance", "activity", "settings"];
+    public static readonly string[] Areas = ["overview", "storage", "cleanup", "recycle", "organize", "programs", "recovery", "performance", "activity"];
 
     public Data Data { get; }
     public StartMode Mode { get; }
@@ -37,6 +37,7 @@ internal sealed partial class Shell : Window
     readonly Border side = new();
     readonly StackPanel rail = new();
     readonly ContentControl sideFooter = new() { Focusable = false };
+    readonly ContentControl settingsBtn = new() { Focusable = false };
     readonly ContentControl theme = new() { Focusable = false };
     readonly ContentControl language = new() { Focusable = false };
     readonly StackPanel banner = new();
@@ -183,6 +184,9 @@ internal sealed partial class Shell : Window
     {
         if (Screens.TryGetValue("storage", out var st) && st is StorageScreen storage) storage.ApplySavedPrefs();
         if (Screens.TryGetValue("programs", out var pg) && pg is ProgramsScreen progs) progs.ApplySavedPrefs();
+        if (Screens.TryGetValue("performance", out var pf) && pf is PerformanceScreen perf) perf.ApplySavedPrefs();
+        if (Screens.TryGetValue("activity", out var ac) && ac is ActivityScreen act) act.ApplySavedPrefs();
+        if (Screens.TryGetValue("recovery", out var rc) && rc is RecoveryScreen rec) rec.ApplySavedPrefs();
     }
 
     void ToggleTheme()
@@ -202,7 +206,11 @@ internal sealed partial class Shell : Window
         var changed = Current.Id != area;
         Current = Screens[area];
         foreach (var tab in rail.Children.OfType<RadioButton>())
-            if (AutomationProperties.GetAutomationId(tab) == "nav." + area && tab.IsChecked != true) tab.IsChecked = true;
+        {
+            var match = AutomationProperties.GetAutomationId(tab) == "nav." + area;
+            if (tab.IsChecked != match) tab.IsChecked = match;
+        }
+        UpdateSettingsButtonState();
         Current.Render();
         host.Content = Current.View;
         Current.Shown();

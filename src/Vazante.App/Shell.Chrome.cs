@@ -71,10 +71,12 @@ internal sealed partial class Shell
         bar.Children.Add(buttons.Dock(Dock.Right));
         WindowChrome.SetIsHitTestVisibleInChrome(language, true);
         WindowChrome.SetIsHitTestVisibleInChrome(theme, true);
+        WindowChrome.SetIsHitTestVisibleInChrome(settingsBtn, true);
         if (Mode == StartMode.Normal)
         {
             bar.Children.Add(language.Dock(Dock.Right));
             bar.Children.Add(theme.Dock(Dock.Right));
+            bar.Children.Add(settingsBtn.Dock(Dock.Right));
         }
         // Nas janelas sem menu (elevadas) a marca e versao ficam na barra de titulo.
         if (Mode != StartMode.Normal)
@@ -137,13 +139,14 @@ internal sealed partial class Shell
             banner.Children.Add(Strip(Loc.T("alerts"), "Painel", "Texto", () => { alerts = false; Rebuild(); }));
 
         rail.Children.Clear();
+        settingsBtn.Content = Ui.SettingsToggle(() => Go("settings"), Current.Id == "settings");
         theme.Content = Ui.ThemeToggle(ToggleTheme);
         language.Content = Ui.Language(SetLanguage);
         foreach (var area in Areas)
         {
             var tab = Ui.NavTab("nav." + area, area, Loc.T("nav." + area), Current.Id == area, () => Go(area));
-            // Grupos separados por 12 DIP: ver, liberar, recuperar, acompanhar, sistema.
-            if (area is "cleanup" or "recovery" or "performance" or "settings") tab.Margin = new(8, 12, 8, 4);
+            // Grupos separados por 12 DIP: ver, liberar, recuperar, acompanhar.
+            if (area is "cleanup" or "recovery" or "performance") tab.Margin = new(8, 12, 8, 4);
             rail.Children.Add(tab);
         }
         sideFooter.Content = Mode == StartMode.Normal ? BuildSidebarFooter() : null;
@@ -151,6 +154,12 @@ internal sealed partial class Shell
         Current.Render();
         host.Content = Current.View;
         if (dialogBuilder is not null) ShowOverlay(dialogBuilder());
+    }
+
+    void UpdateSettingsButtonState()
+    {
+        if (Mode != StartMode.Normal) return;
+        settingsBtn.Content = Ui.SettingsToggle(() => Go("settings"), Current.Id == "settings");
     }
 
     UIElement BuildSidebarFooter()

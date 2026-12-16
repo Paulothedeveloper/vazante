@@ -5,6 +5,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Vazante.Core;
@@ -16,19 +17,21 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     public override string Id => "recovery";
 
     static readonly string[] SupportedFormats = ["NTFS", "exFAT", "FAT32", "RAW"];
-    static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif", ".svg", ".psd", ".tif", ".tiff", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf" };
+    static readonly HashSet<string> CameraRawExts = new(StringComparer.OrdinalIgnoreCase) { ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf" };
+    static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif", ".svg", ".psd", ".psb", ".tif", ".tiff", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf" };
     static readonly HashSet<string> PreviewImageExts = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp" };
     static readonly HashSet<string> VideoExts = new(StringComparer.OrdinalIgnoreCase) { ".mp4", ".mkv", ".avi", ".mov", ".m4v", ".3gp", ".wmv", ".webm", ".ts", ".mts" };
-    static readonly HashSet<string> DocExts = new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".txt", ".md", ".csv", ".rtf", ".sqlite", ".db", ".json", ".xml" };
+    static readonly HashSet<string> DocExts = new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".msg", ".txt", ".md", ".csv", ".rtf", ".sqlite", ".db", ".json", ".xml" };
     static readonly HashSet<string> TextExts = new(StringComparer.OrdinalIgnoreCase) { ".txt", ".md", ".json", ".xml", ".csv", ".log", ".ini", ".cfg", ".reg", ".cs", ".js", ".ts", ".py", ".html", ".css" };
     static readonly HashSet<string> ProgramExts = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".msix", ".appx", ".apk", ".dll", ".bat", ".cmd", ".ps1" };
     static readonly HashSet<string> ArchiveExts = new(StringComparer.OrdinalIgnoreCase) { ".zip", ".7z", ".rar", ".tar", ".gz", ".iso" };
-    static readonly HashSet<string> AudioExts = new(StringComparer.OrdinalIgnoreCase) { ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg" };
+    static readonly HashSet<string> AudioExts = new(StringComparer.OrdinalIgnoreCase) { ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".wma" };
 
     static readonly (string Id, string Key)[] Categories =
     [
         ("", "filter.all"),
         ("images", "kind.images"),
+        ("raw", "rc.cat.raw"),
         ("videos", "kind.videos"),
         ("documents", "kind.documents"),
         ("programs", "kind.programs"),
@@ -37,6 +40,18 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         ("other", "kind.other"),
     ];
 
+    static readonly (string Id, string Key)[] Sources =
+    [
+        ("", "filter.all"),
+        ("fs", "rc.src.fs"),
+        ("formatted", "rc.src.formatted"),
+        ("carved", "rc.src.carved"),
+        ("vss", "rc.src.vss"),
+    ];
+
+    const int MaxThumbCache = 80;
+    const long MaxThumbFileBytes = 25L << 20;
+
     internal RecoverySession? session;
     internal IReadOnlyList<DeletedFile>? found;
     IReadOnlyList<Disk> volumes = [];
@@ -44,7 +59,26 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     char? activeDrive;
     string filter = "";
     string categoryFilter = "";
+    string sourceFilter = "";
     Recoverability? stateFilter;
+    IconViewSize iconSize = Settings.LoadPrefs(shell.Data.Env).DefaultIconSize;
+    readonly Dictionary<DeletedFile, FileIntegrity> verified = [];
+    readonly Dictionary<DeletedFile, ImageSource?> thumbCache = [];
+
+    internal void ApplySavedPrefs()
+    {
+        var next = Settings.LoadPrefs(Data.Env).DefaultIconSize;
+        if (iconSize == next) return;
+        iconSize = next;
+        if (Shell.Current == this) Render();
+    }
+
+    internal void SetIconSize(IconViewSize next)
+    {
+        if (iconSize == next) return;
+        iconSize = next;
+        Render();
+    }
 
     public override void Shown()
     {
@@ -58,7 +92,8 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     });
 
     ListBox? list;
-    Button? toggle, recover, preview, typeBtn;
+    TextBlock? summary;
+    Button? toggle, recover, preview, verifyBtn, typeBtn, sourceBtn;
 
     Button[] Volumes(string? style = null) => volumes
         .Select(disk => Ui.Button("scan." + disk.Root, Loc.T("rc.scan", disk.Root), () => { _ = Scan(disk.Root[0]); }, style, !Shell.Busy)).ToArray();
@@ -70,13 +105,14 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         yield return Ui.Tab("rc.f.good", Loc.T("rc.good"), "rcf", stateFilter == Recoverability.Good, () => SetState(Recoverability.Good), "Modo");
         yield return Ui.Tab("rc.f.partial", Loc.T("rc.partialstate"), "rcf", stateFilter == Recoverability.Partial, () => SetState(Recoverability.Partial), "Modo");
         yield return Ui.Tab("rc.f.lost", Loc.T("rc.lost"), "rcf", stateFilter == Recoverability.Lost, () => SetState(Recoverability.Lost), "Modo");
+        yield return Ui.BuildViewSizeMenu("rc.view", iconSize, SetIconSize);
     }
 
     void SetState(Recoverability? next)
     {
         if (stateFilter == next) return;
         stateFilter = next;
-        if (list is not null) list.Items.Filter = Matches;
+        ApplyFilter();
     }
 
     void SetCategory(string next)
@@ -89,13 +125,38 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             typeBtn.Content = label;
             AutomationProperties.SetName(typeBtn, label);
         }
+        ApplyFilter();
+    }
+
+    void SetSource(string next)
+    {
+        if (sourceFilter == next) return;
+        sourceFilter = next;
+        if (sourceBtn is not null)
+        {
+            var label = SourceButtonLabel();
+            sourceBtn.Content = label;
+            AutomationProperties.SetName(sourceBtn, label);
+        }
+        ApplyFilter();
+    }
+
+    void ApplyFilter()
+    {
         if (list is not null) list.Items.Filter = Matches;
+        UpdateSummary();
     }
 
     string TypeButtonLabel()
     {
         var key = Categories.FirstOrDefault(c => c.Id == categoryFilter).Key ?? "filter.all";
         return Loc.T("rc.type", Loc.T(key));
+    }
+
+    string SourceButtonLabel()
+    {
+        var key = Sources.FirstOrDefault(s => s.Id == sourceFilter).Key ?? "filter.all";
+        return Loc.T("rc.source", Loc.T(key));
     }
 
     protected override IEnumerable<UIElement> Toolbar()
@@ -105,23 +166,22 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         foreach (var button in Volumes()) yield return button;
         if (activeDrive is not null || volumes.Count > 0)
         {
+            yield return Ui.Button("rc.full", Loc.T("rc.full"), () => { _ = ScanAll(); }, enabled: !Shell.Busy);
             yield return Ui.Button("rc.formatted", Loc.T("rc.formatted"), () => { _ = ScanFormatted(); }, enabled: !Shell.Busy);
             yield return Ui.Button("rc.deep", Loc.T("rc.deep"), () => { _ = DeepCarve(); }, enabled: !Shell.Busy);
             yield return Ui.Button("rc.vss", Loc.T("rc.vss"), () => { _ = ScanShadowCopies(); }, enabled: !Shell.Busy);
         }
         if (found.Count == 0) yield break;
-        var box = Ui.Search(Loc.T("rc.search"), filter, text =>
-        {
-            filter = text;
-            if (list is not null) list.Items.Filter = Matches;
-        });
+        var box = Ui.Search(Loc.T("rc.search"), filter, text => { filter = text; ApplyFilter(); });
         box.Width = 220;
         yield return box;
         yield return typeBtn = BuildCategoryMenu();
+        yield return sourceBtn = BuildSourceMenu();
+        yield return verifyBtn = Ui.Button("rc.verify", Loc.T("rc.verify"), () => { _ = VerifyVisible(); }, enabled: !Shell.Busy);
         yield return preview = Ui.Button("rc.preview", Loc.T("rc.preview"), () => { _ = ShowPreview(); });
         preview.Offer(false);
         yield return toggle = Ui.Button("rc.toggle", Loc.T("sel.all"), ToggleAll);
-        yield return recover = Ui.Button("rc.recover", Loc.T("rc.recover", Loc.Number(0)), () => { _ = Recover(); }, "Primario");
+        yield return recover = Ui.Button("rc.recover", Loc.T("rc.recover", Loc.Number(0)), () => { _ = Recover(preserveStructure: true); }, "Primario");
         recover.Offer(false);
     }
 
@@ -136,6 +196,25 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         }
         Button? btn = null;
         btn = Ui.Button("rc.type", TypeButtonLabel(), () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        });
+        btn.ContextMenu = menu;
+        return btn;
+    }
+
+    Button BuildSourceMenu()
+    {
+        var menu = new ContextMenu();
+        foreach (var (id, key) in Sources)
+        {
+            var item = new MenuItem { Header = Loc.T(key), Tag = id };
+            item.Click += (_, _) => SetSource(id);
+            menu.Items.Add(item);
+        }
+        Button? btn = null;
+        btn = Ui.Button("rc.source", SourceButtonLabel(), () =>
         {
             menu.PlacementTarget = btn;
             menu.IsOpen = true;
@@ -163,40 +242,98 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         return "other";
     }
 
-    static bool CanPreview(DeletedFile f)
+    static bool MatchesSource(DeletedFile f, string src) => src switch
     {
-        if (f.State == Recoverability.Lost || f.TrimZeroed || f.Size <= 0) return false;
-        var ext = Path.GetExtension(f.Name);
-        return PreviewImageExts.Contains(ext) || TextExts.Contains(ext);
-    }
+        "fs" => f.SourceKind is RecoverySource.Ntfs or RecoverySource.ExFat or RecoverySource.Fat32,
+        "formatted" => f.SourceKind == RecoverySource.Formatted,
+        "carved" => f.SourceKind == RecoverySource.Carved,
+        "vss" => f.SourceKind == RecoverySource.ShadowCopy,
+        _ => true,
+    };
+
+    static bool CanPreview(DeletedFile f) => f.State != Recoverability.Lost && !f.TrimZeroed && f.Size > 0;
 
     bool Matches(object item)
     {
         if (item is not Row { Tag: DeletedFile f } row) return false;
         if (stateFilter is { } st && f.State != st) return false;
-        if (categoryFilter.Length > 0 && !FileCategory(f.Name).Equals(categoryFilter, StringComparison.OrdinalIgnoreCase)) return false;
+        if (categoryFilter == "raw")
+        {
+            if (!CameraRawExts.Contains(Path.GetExtension(f.Name))) return false;
+        }
+        else if (categoryFilter.Length > 0 && !FileCategory(f.Name).Equals(categoryFilter, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (sourceFilter.Length > 0 && !MatchesSource(f, sourceFilter)) return false;
         return string.IsNullOrWhiteSpace(filter)
             || row.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
             || row.Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase);
     }
 
+    ImageSource? TryThumbnail(DeletedFile f)
+    {
+        if (iconSize == IconViewSize.Compact || !CanPreview(f) || f.Size > MaxThumbFileBytes) return null;
+        if (!PreviewImageExts.Contains(Path.GetExtension(f.Name))) return null;
+        if (thumbCache.TryGetValue(f, out var cached)) return cached;
+        if (thumbCache.Count >= MaxThumbCache) return null;
+
+        ImageSource? result = null;
+        try
+        {
+            var bytes = session is not null ? session.ReadPreview(f, 512 << 10) : f.Resident;
+            if (bytes is { Length: > 16 })
+            {
+                using var ms = new MemoryStream(bytes, writable: false);
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.StreamSource = ms;
+                bmp.DecodePixelWidth = iconSize == IconViewSize.Large ? 140 : 48;
+                bmp.EndInit();
+                bmp.Freeze();
+                result = bmp;
+            }
+        }
+        catch (Exception) { result = null; }
+        thumbCache[f] = result;
+        return result;
+    }
+
+    void UpdateSummary()
+    {
+        if (summary is null || list is null) return;
+        var visible = list.Items.Cast<Row>().Select(r => (DeletedFile)r.Tag!).ToList();
+        var good = visible.Count(f => f.State == Recoverability.Good && !f.TrimZeroed);
+        var partial = visible.Count(f => f.State == Recoverability.Partial && !f.TrimZeroed);
+        var bytes = visible.Sum(f => f.Size);
+        var text = Loc.T("rc.summary", Loc.Number(visible.Count), Loc.Number(good), Loc.Number(partial), Loc.Bytes(bytes));
+        summary.Text = text;
+        summary.ToolTip = text;
+    }
+
     protected override UIElement Body()
     {
         list = null;
+        summary = null;
         if (Shell.Mode != StartMode.Recovery) return Closed();
         if (found is null)
             return volumesRead && volumes.Count == 0
                 ? Ui.Empty(Loc.T("rc.nontfs"), Ui.Button("refresh", Loc.T("refresh"), () => { _ = ReadVolumes(); }, "Primario"))
                 : Ui.Empty(Loc.T("rc.choose"), Volumes(volumes.Count == 1 ? "Primario" : null)); // entre unidades iguais, nenhuma e a principal
         if (found.Count == 0) return Ui.Empty(Loc.T("rc.none"));
+
+        var (badgeW, badgeH) = Ui.IconDimensions(iconSize, true);
         list = Ui.List(Loc.T("nav.recovery"), found.Select(f =>
         {
             var (infoText, infoColor) = DescribeState(f);
+            var thumb = TryThumbnail(f);
+            double iw = thumb is not null ? (iconSize == IconViewSize.Large ? 120 : 40) : badgeW;
+            double ih = thumb is not null ? (iconSize == IconViewSize.Large ? 72 : 34) : badgeH;
             return new Row
             {
                 Title = f.Name,
-                Icon = FileIcons.ForFile(f.Name),
-                IconWidth = FileIcons.BadgeWidth,
+                Icon = thumb ?? FileIcons.ForFile(f.Name),
+                IconWidth = iw,
+                IconHeight = ih,
                 Detail = f.Folder,
                 Info = infoText,
                 InfoForeground = Ui.Brush(infoColor),
@@ -208,7 +345,14 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
                 SortValue = f.Size,
                 Tag = f,
             };
-        }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.state", 168), extra: ("col.modified", 156), value: ("col.size", 116), checks: true));
+        }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.state", 172), extra: ("col.modified", 156), value: ("col.size", 116), checks: true));
+
+        if (iconSize == IconViewSize.Large)
+        {
+            list.Style = Ui.Style("ListaGrade");
+            list.ItemTemplate = (DataTemplate)Application.Current.Resources["CartaoGrade"];
+            list.ItemContainerStyle = Ui.Style("ItemGrade");
+        }
         list.Items.Filter = Matches;
         var current = list;
         current.SelectionChanged += (_, _) =>
@@ -228,12 +372,69 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
                 AutomationProperties.SetName(toggle, label);
             }
         };
-        return current;
+        current.MouseDoubleClick += (_, e) =>
+        {
+            if (e.ChangedButton == MouseButton.Left && current.SelectedItems.Count == 1
+                && (current.SelectedItems[0] as Row)?.Tag is DeletedFile f && CanPreview(f))
+                _ = ShowPreview();
+        };
+        current.KeyDown += (_, e) =>
+        {
+            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.A)
+            {
+                current.SelectAll();
+                e.Handled = true;
+            }
+        };
+        Ui.AttachContextMenu(current, BuildContextMenu);
+
+        summary = Ui.MonoLine("", Ui.Small, "Texto2", FontWeights.Medium);
+        summary.Margin = new(0, 0, 0, 8);
+        UpdateSummary();
+        return Ui.Fill(summary.Dock(Dock.Top), current);
     }
 
-    static (string Text, string Color) DescribeState(DeletedFile f)
+    internal ContextMenu? BuildContextMenu(Row? row)
+    {
+        var menu = new ContextMenu();
+        var selected = list?.Selected<DeletedFile>().ToList() ?? [];
+        var single = selected.Count == 1 ? selected[0] : row?.Tag as DeletedFile;
+
+        if (single is not null)
+        {
+            menu.Items.Add(Ui.MenuAction(Loc.T("rc.preview"), () => { _ = ShowPreview(single); }, CanPreview(single) && !Shell.Busy));
+            menu.Items.Add(Ui.MenuAction(Loc.T("rc.verify"), () => { _ = VerifyVisible(); }, !Shell.Busy));
+        }
+        var count = selected.Count > 0 ? selected.Count : single is not null ? 1 : 0;
+        if (count > 0)
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("rc.recover", Loc.Number(count)), () => { _ = Recover(preserveStructure: true, fallback: single); }, !Shell.Busy));
+            menu.Items.Add(Ui.MenuAction(Loc.T("rc.recover.flat"), () => { _ = Recover(preserveStructure: false, fallback: single); }, !Shell.Busy));
+        }
+        if (single is not null)
+        {
+            menu.Items.Add(new Separator());
+            var origPath = string.IsNullOrEmpty(single.Folder) ? single.Name : single.Folder + "\\" + single.Name;
+            menu.Items.Add(Ui.MenuAction(Loc.T("rc.copy.path"), () =>
+            {
+                if (Ui.TryCopyText(origPath)) { Notice = new(() => Loc.T("copied")); Render(); }
+            }));
+        }
+        menu.Items.Add(Ui.MenuAction(Loc.T("sel.all"), ToggleAll, list is { Items.Count: > 0 }));
+        return menu;
+    }
+
+    (string Text, string Color) DescribeState(DeletedFile f)
     {
         if (f.TrimZeroed) return (Loc.T("rc.trimzero"), "RecBad");
+        if (verified.TryGetValue(f, out var integ))
+        {
+            if (integ == FileIntegrity.AllZero) return (Loc.T("rc.trimzero"), "RecBad");
+            if (integ == FileIntegrity.Corrupted) return (Loc.T("rc.int.corrupted"), "RecBad");
+            if (integ == FileIntegrity.Verified) return (Loc.T("rc.int.verified"), "RecGood");
+            if (integ == FileIntegrity.HeaderOk) return (Loc.T("rc.int.header"), "RecPartial");
+        }
         if (f.SourceKind == RecoverySource.Formatted) return (Loc.T("rc.rebuilt"), "RecGood");
         if (f.SourceKind == RecoverySource.ShadowCopy) return (Loc.T("rc.shadow"), "RecGood");
         if (f.SourceKind == RecoverySource.Carved)
@@ -295,6 +496,8 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         if (!await Shell.Confirm(() => Loc.T("rc.trim.title", letter + ":"), () => Ui.Wrap(Loc.T("rc.trim.body")), "rc.trim.go")) return;
         Notice = null;
         found = null;
+        verified.Clear();
+        thumbCache.Clear();
         activeDrive = letter;
         session?.Dispose();
         session = null;
@@ -310,6 +513,29 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             var progress = new Progress<long>(n => SetProgress(() => Loc.T("rc.reading", Loc.Number(n))));
             return session.ScanAsync(progress, ct);
         }, r => found = r, abandon: false);
+    }
+
+    internal async Task ScanAll()
+    {
+        var letter = activeDrive ?? (volumes.Count > 0 ? volumes[0].Root[0] : (char?)null);
+        if (letter is null || Shell.Busy) return;
+        Notice = null;
+        verified.Clear();
+        thumbCache.Clear();
+        var liveRoot = letter.Value + @":\";
+        var snaps = Data.ShadowSnapshots();
+        await Load(ct =>
+        {
+            session ??= Data.OpenRecovery(letter.Value);
+            var progress = new Progress<ForensicScanProgress>(p => SetProgress(() =>
+                Loc.T("rc.formatted.reading", Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes), Loc.Number(p.FilesFound), ((int)Math.Round(p.ZeroPercent)).ToString())));
+            return session.ScanAllAsync(liveRoot, snaps, progress, ct);
+        }, res =>
+        {
+            found = res.Files;
+            if (res.TrimSuspected)
+                Notice = new(() => Loc.T("rc.trim.allzero", ((int)Math.Round(res.ZeroPercent)).ToString()), Failed: true);
+        }, abandon: false);
     }
 
     internal async Task ScanFormatted()
@@ -381,17 +607,69 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         }, abandon: false);
     }
 
-    internal async Task ShowPreview()
+    internal async Task VerifyVisible()
     {
-        if (list?.SelectedItems.Count != 1 || (list.SelectedItems[0] as Row)?.Tag is not DeletedFile file) return;
-        var bytes = session is not null ? session.ReadPreview(file) : file.Resident;
-        await Shell.Info(() => Loc.T("rc.preview.title", file.Name), () => BuildPreviewContent(file, bytes));
+        if (list is null || Shell.Busy) return;
+        var targets = list.SelectedItems.Count > 0
+            ? list.Selected<DeletedFile>().ToList()
+            : list.Items.Cast<Row>().Select(r => (DeletedFile)r.Tag!).Take(250).ToList();
+        if (targets.Count == 0) return;
+
+        var checkedMap = await Task.Run(() =>
+        {
+            var map = new Dictionary<DeletedFile, FileIntegrity>();
+            foreach (var f in targets)
+            {
+                var res = session is not null
+                    ? session.VerifyFile(f)
+                    : f.Resident is not null
+                        ? FileCarver.VerifyContent(f.Name, f.Resident)
+                        : f.TrimZeroed ? FileIntegrity.AllZero : FileIntegrity.Unknown;
+                map[f] = res;
+            }
+            return map;
+        });
+
+        foreach (var (k, v) in checkedMap) verified[k] = v;
+        var ok = checkedMap.Values.Count(v => v is FileIntegrity.Verified or FileIntegrity.HeaderOk);
+        var bad = checkedMap.Values.Count(v => v is FileIntegrity.Corrupted or FileIntegrity.AllZero);
+        Notice = new(() => Loc.T("rc.verify.done", Loc.Number(checkedMap.Count), Loc.Number(ok), Loc.Number(bad)));
+        Render();
     }
 
-    static UIElement BuildPreviewContent(DeletedFile file, byte[]? bytes)
+    internal async Task ShowPreview(DeletedFile? explicitFile = null)
     {
+        var file = explicitFile ?? (list?.SelectedItems.Count == 1 ? (list.SelectedItems[0] as Row)?.Tag as DeletedFile : null);
+        if (file is null) return;
+        var bytes = session is not null ? session.ReadPreview(file) : file.Resident;
+        var integrity = session is not null
+            ? session.VerifyFile(file)
+            : bytes is not null ? FileCarver.VerifyContent(file.Name, bytes) : FileIntegrity.Unknown;
+        if (integrity != FileIntegrity.Unknown) verified[file] = integrity;
+        await Shell.Info(() => Loc.T("rc.preview.title", file.Name), () => BuildPreviewContent(file, bytes, integrity));
+    }
+
+    static UIElement BuildPreviewContent(DeletedFile file, byte[]? bytes, FileIntegrity integrity)
+    {
+        var root = new StackPanel();
+        var (intText, intColor) = integrity switch
+        {
+            FileIntegrity.Verified => (Loc.T("rc.int.verified"), "RecGood"),
+            FileIntegrity.HeaderOk => (Loc.T("rc.int.header"), "RecPartial"),
+            FileIntegrity.AllZero => (Loc.T("rc.trimzero"), "RecBad"),
+            FileIntegrity.Corrupted => (Loc.T("rc.int.corrupted"), "RecBad"),
+            _ => (State(file.State), "Texto2"),
+        };
+
+        var meta = Ui.MonoLine($"{Loc.Bytes(file.Size)} · {intText} · {file.SourceKind}", Ui.Small, intColor, FontWeights.SemiBold);
+        meta.Margin = new(0, 0, 0, 10);
+        root.Children.Add(meta);
+
         if (bytes is null || bytes.Length == 0)
-            return Ui.Wrap(Loc.T("rc.preview.none"), Ui.Small, "Texto2");
+        {
+            root.Children.Add(Ui.Wrap(Loc.T("rc.preview.none"), Ui.Small, "Texto2"));
+            return root;
+        }
 
         var ext = Path.GetExtension(file.Name);
         if (PreviewImageExts.Contains(ext))
@@ -406,7 +684,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
                 bmp.DecodePixelWidth = 460;
                 bmp.EndInit();
                 bmp.Freeze();
-                return new Border
+                root.Children.Add(new Border
                 {
                     Background = Ui.Brush("Fundo"),
                     BorderBrush = Ui.Brush("BordaControle"),
@@ -414,43 +692,86 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
                     CornerRadius = new(8),
                     Padding = new(8),
                     Child = new Image { Source = bmp, MaxWidth = 440, MaxHeight = 300, Stretch = Stretch.Uniform },
-                };
+                });
+                return root;
             }
-            catch (Exception) { return Ui.Wrap(Loc.T("rc.preview.none"), Ui.Small, "Texto2"); }
+            catch (Exception) { }
         }
 
-        // Previa segura de texto (saneada contra caracteres de controle)
-        var take = Math.Min(bytes.Length, 4096);
-        var raw = Encoding.UTF8.GetString(bytes, 0, take);
-        var sb = new StringBuilder(Math.Min(raw.Length, 1600));
-        foreach (var ch in raw)
+        if (TextExts.Contains(ext))
         {
-            if (sb.Length >= 1600) break;
-            if (ch is '\r' or '\n' or '\t' || (!char.IsControl(ch) && ch < '\u2190')) sb.Append(ch);
-            else if (ch >= '\u2190') sb.Append(' ');
+            var take = Math.Min(bytes.Length, 4096);
+            var raw = Encoding.UTF8.GetString(bytes, 0, take);
+            var sb = new StringBuilder(Math.Min(raw.Length, 1600));
+            foreach (var ch in raw)
+            {
+                if (sb.Length >= 1600) break;
+                if (ch is '\r' or '\n' or '\t' || (!char.IsControl(ch) && ch < '\u2190')) sb.Append(ch);
+                else if (ch >= '\u2190') sb.Append(' ');
+            }
+            var box = new TextBlock
+            {
+                Text = sb.ToString(),
+                FontFamily = Ui.Mono,
+                FontSize = Ui.Small,
+                Foreground = Ui.Brush("Texto"),
+                TextWrapping = TextWrapping.Wrap,
+            };
+            root.Children.Add(new Border
+            {
+                Background = Ui.Brush("Fundo"),
+                BorderBrush = Ui.Brush("BordaControle"),
+                BorderThickness = new(1),
+                CornerRadius = new(8),
+                Padding = new(12),
+                Child = box,
+            });
+            return root;
         }
-        var box = new TextBlock
+
+        // Hex + ASCII dump seguro dos primeiros 256 bytes para inspecao forense de qualquer binario/PDF/MP4/RAW.
+        var dumpLen = Math.Min(bytes.Length, 256);
+        var hex = new StringBuilder();
+        for (var i = 0; i < dumpLen; i += 16)
         {
-            Text = sb.ToString(),
-            FontFamily = Ui.Mono,
-            FontSize = Ui.Small,
-            Foreground = Ui.Brush("Texto"),
-            TextWrapping = TextWrapping.Wrap,
-        };
-        return new Border
+            hex.Append(i.ToString("X4")).Append("  ");
+            var rowLen = Math.Min(16, dumpLen - i);
+            for (var j = 0; j < 16; j++)
+            {
+                if (j < rowLen) hex.Append(bytes[i + j].ToString("X2")).Append(' ');
+                else hex.Append("   ");
+            }
+            hex.Append(' ');
+            for (var j = 0; j < rowLen; j++)
+            {
+                var b = bytes[i + j];
+                hex.Append(b is >= 32 and < 127 ? (char)b : '.');
+            }
+            if (i + 16 < dumpLen) hex.AppendLine();
+        }
+        root.Children.Add(new Border
         {
             Background = Ui.Brush("Fundo"),
             BorderBrush = Ui.Brush("BordaControle"),
             BorderThickness = new(1),
             CornerRadius = new(8),
             Padding = new(12),
-            Child = box,
-        };
+            Child = new TextBlock
+            {
+                Text = hex.ToString(),
+                FontFamily = Ui.Mono,
+                FontSize = Ui.Small,
+                Foreground = Ui.Brush("Texto"),
+                TextWrapping = TextWrapping.NoWrap,
+            },
+        });
+        return root;
     }
 
-    async Task Recover()
+    async Task Recover(bool preserveStructure, DeletedFile? fallback = null)
     {
         var chosen = list?.Selected<DeletedFile>().ToList() ?? [];
+        if (chosen.Count == 0 && fallback is not null) chosen = [fallback];
         if (chosen.Count == 0 || session is not { } open || await Shell.PickFolder() is not { } destination) return;
         // Recusado ou com erro: continua na lista.
         if (open.Refuse(destination) is { } refused)
@@ -459,7 +780,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             Render();
             return;
         }
-        await Operate(chosen.Count, (p, ct) => open.RecoverAsync(chosen, destination, p, ct), Report);
+        await Operate(chosen.Count, (p, ct) => open.RecoverAsync(chosen, destination, p, ct, preserveStructure), Report);
     }
 
     internal static Notice Report(RecoverResult r)

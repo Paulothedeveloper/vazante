@@ -281,6 +281,69 @@ static class RecoveryV32Tests
                 Assert.True(zScan.TrimSuspected && zScan.ZeroPercent >= 99.9, $"trim={zScan.TrimSuspected} zero%={zScan.ZeroPercent}");
             }
         });
+
+        test("Forense 4.3: carving PSD, OGG, WMV, OLE2 Word DOC e extracao de data EXIF em JPEG", s =>
+        {
+            var raw = new byte[128 * 1024];
+
+            // 1. Photoshop PSD no setor 2 (offset 1024)
+            var psd = new byte[2048];
+            "8BPS"u8.CopyTo(psd);
+            psd[5] = 1; // versao PSD
+            psd[13] = 3; // 3 canais RGB
+            psd[200] = 0x55;
+            psd.CopyTo(raw, 2 * 512);
+
+            // 2. OGG Vorbis/Opus no setor 10
+            var ogg = new byte[1536];
+            "OggS"u8.CopyTo(ogg);
+            ogg[5] = 0x02; // BOS
+            ogg[50] = 0x77;
+            ogg.CopyTo(raw, 10 * 512);
+
+            // 3. OLE2 Word DOC no setor 18
+            var doc = new byte[2048];
+            new byte[] { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 }.CopyTo(doc, 0);
+            Encoding.Unicode.GetBytes("WordDocument").CopyTo(doc, 512);
+            doc.CopyTo(raw, 18 * 512);
+
+            // 4. JPEG com data EXIF real no setor 26
+            using var jpgMs = new MemoryStream();
+            jpgMs.Write([0xFF, 0xD8, 0xFF, 0xE1]);
+            var exifPayload = Encoding.ASCII.GetBytes("Exif\0\0XX2026:07:19 14:25:30\0");
+            jpgMs.Write([(byte)((exifPayload.Length + 2) >> 8), (byte)((exifPayload.Length + 2) & 0xFF)]);
+            jpgMs.Write(exifPayload);
+            jpgMs.Write([0xFF, 0xDA, 0x00, 0x04, 0x01, 0x02, 0xAA, 0xBB, 0xFF, 0xD9]);
+            var jpg = jpgMs.ToArray();
+            jpg.CopyTo(raw, 26 * 512);
+
+            var scan = FileCarver.CarveStream(new MemoryStream(raw), raw.Length);
+            Assert.True(scan.Files.Any(f => f.Name.EndsWith(".psd")), "PSD esculpido");
+            Assert.True(scan.Files.Any(f => f.Name.EndsWith(".ogg")), "OGG esculpido");
+            Assert.True(scan.Files.Any(f => f.Name.EndsWith(".doc")), "OLE2 Word DOC diferenciado de MSI");
+            var fJpg = scan.Files.Single(f => f.Name.EndsWith(".jpg"));
+            Assert.Equal(new DateTime(2026, 7, 19, 14, 25, 30, DateTimeKind.Utc), fJpg.ModifiedUtc, "Data EXIF extraida do JPEG");
+        });
+
+        test("Forense 4.3: VerifyContent, ScanAllAsync e recuperacao plana por categoria", s =>
+        {
+            var validPdf = Encoding.ASCII.GetBytes("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
+            Assert.Equal(FileIntegrity.Verified, FileCarver.VerifyContent("contrato.pdf", validPdf));
+            Assert.Equal(FileIntegrity.HeaderOk, FileCarver.VerifyContent("contrato.pdf", "%PDF-1.7\nsem rodape"u8));
+            Assert.Equal(FileIntegrity.Corrupted, FileCarver.VerifyContent("foto.jpg", "isto nao e jpeg"u8));
+            Assert.Equal(FileIntegrity.AllZero, FileCarver.VerifyContent("foto.jpg", new byte[1024]));
+
+            var img = NtfsImage.Build();
+            using var session = new RecoverySession(s.Env, () => new MemoryStream(img), 0x4300, []);
+            var full = session.ScanAllAsync("", []).GetAwaiter().GetResult();
+            var nota = full.Files.First(f => f.Name == "nota.txt");
+            Assert.Equal(FileIntegrity.Verified, session.VerifyFile(nota));
+
+            var dest = s.Dir("destino-plano");
+            var rec = session.RecoverAsync([nota], dest, preserveStructure: false).GetAwaiter().GetResult();
+            Assert.Equal(1, rec.Files.Count(f => f.Path is not null));
+            Assert.True(rec.Files[0].Path!.Contains(@"\Documentos\"), "Recuperacao plana agrupa em Documentos: " + rec.Files[0].Path);
+        });
     }
 
     static byte[] BuildNtfsWithAttrList()

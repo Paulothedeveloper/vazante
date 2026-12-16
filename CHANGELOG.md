@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.3.0 (2026-12-16)
+
+- **Configurações movido para o topo da janela (`Shell.cs`, `Shell.Chrome.cs`, `Ui.cs`, `Theme.xaml`):**
+  - Removido `Configurações` da barra lateral de navegação (que volta às 9 áreas principais) e posicionado o botão dedicado **Configurações** (`app.settings`, ícone de ajustes estilo macOS, atalho `Ctrl+,`) na barra de título ao lado do tema e do idioma, com destaque visual quando ativo.
+- **Atividade e Desempenho no estilo Gerenciador de Arquivos/Tarefas do Windows (`ActivityScreen.cs`, `PerformanceScreen.cs`, `FileIcons.cs`):**
+  - **Atividade:** todas as linhas agora exibem ícones vetoriais coloridos por área/ação, tabela limpa sem poluição de detalhes inline (detalhes completos de lote/arquivos no duplo clique ou botão direito), seletor **Ícones: Lista / Médio / Grande** e **menu de contexto com botão direito** (`Detalhes`, `Ir para a área`, `Copiar resumo`, `Exportar CSV`, `Limpar histórico`).
+  - **Desempenho:** grade limpa no padrão Gerenciador de Tarefas (`Processo` com ícone real, `Tipo`, `PID`, `CPU`, `Memória`), removendo descrições prolixas inline (mantidas em **Detalhes**), seletor **Ícones: Lista / Médio / Grande**, **seleção múltipla** (`Ctrl/Shift+Clique`, `Delete`) e **menu de contexto completo** (`Detalhes`, `Abrir local do arquivo`, `Copiar caminho`, `Liberar RAM`, `Prioridade`, `Encerrar tarefa` e `Encerrar árvore`).
+- **Recuperação Forense de Classe Mundial (`FileCarver.cs`, `Recovery.cs`, `RecoveryScreen.cs`):**
+  - **Varredura Completa Unificada (`ScanAllAsync`)**: 1 clique combina sistema de arquivos (`NTFS`/`exFAT`/`FAT32` ou `FormatRemnants` em `RAW`) + **Cópias de Sombra (VSS)** + **File Carving** em setores livres, deduplicando pela melhor fonte.
+  - **Novas assinaturas forenses & EXIF**: suporte a **Adobe Photoshop (`.psd`/`.psb`)**, **OGG/Opus (`.ogg`)**, **WMV/ASF (`.wmv`)**, diferenciação inteligente de **OLE2 Office (`.doc`/`.xls`/`.ppt`/`.msg` vs `.msi`)** e **extração automática de data/hora EXIF** em fotos JPEG esculpidas sem metadados do sistema de arquivos.
+  - **Validação estrutural de integridade (`VerifyContent` / `VerifyFile`)**: verifica cabeçalhos, rodapés (`EOI`, `IEND`, `%%EOF`, `PK\x05\x06`, `moov`) e blocos zerados por TRIM em memória, marcando cada arquivo como **Verificado**, **Cabeçalho válido**, **Corrompido** ou **Zerado (TRIM)**.
+  - **Galeria visual de miniaturas + Inspetor universal**: seletor **Ícones: Lista / Médio / Grande** com miniaturas reais em memória para imagens recuperáveis, filtro por **Origem** e **RAW de câmera**, resumo forense no topo, **Hex + ASCII Dump** para pré-visualizar qualquer arquivo binário/PDF/MP4/RAW, **menu de contexto forense** e opção de **recuperar agrupado por tipo** (`preserveStructure: false`).
+
 ## 4.2.0 (2026-12-16)
 
 - **Refinamento visual completo estilo macOS (`Theme.xaml`, `Shell.cs`, `Shell.Dialogs.cs`, `OverviewScreen.cs`, `StorageScreen.cs`, `ProgramsScreen.cs`, `Screen.cs`):**

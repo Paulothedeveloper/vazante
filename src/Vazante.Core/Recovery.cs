@@ -104,6 +104,142 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         return ShadowCopies.ScanDeletedFromSnapshots(liveRoot, snaps, relativeFolders, progress, ct);
     }, ct);
 
+    /// <summary>
+    /// Varredura forense completa unificada: combina tabela do sistema de arquivos (ou reconstrucao RAW/formatada),
+    /// Copias de Sombra (VSS) e File Carving em setores livres, deduplicando pela melhor fonte.
+    /// </summary>
+    public Task<ForensicScanResult> ScanAllAsync(string liveRoot, IReadOnlyList<ShadowSnapshot>? snapshots = null,
+        IProgress<ForensicScanProgress>? progress = null, CancellationToken ct = default, long? maxCarveBytes = null) => Task.Run(() =>
+    {
+        opLock ??= OpLock.Acquire(env.LockName);
+        source?.Dispose();
+        parser = null;
+        source = openSource();
+        var next = OpenParser(source);
+        parser = next;
+
+        var combined = new List<DeletedFile>();
+        var seenOffsets = new HashSet<(long Key, long Size)>();
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Merge(IEnumerable<DeletedFile> items)
+        {
+            foreach (var item in items)
+            {
+                var pathKey = item.DirectPath ?? (item.Folder + "\\" + item.Name);
+                var offKey = item.ByteOffset ?? (item.Runs.Count > 0 ? item.Runs[0].Lcn * next.ClusterSize : -1L);
+                if (offKey >= 0 && !seenOffsets.Add((offKey, item.Size))) continue;
+                if (offKey < 0 && !seenPaths.Add(pathKey)) continue;
+                combined.Add(item);
+            }
+        }
+
+        // 1. Copias de Sombra (VSS) primeiro: arquivos intactos com nome e pasta originais.
+        if (!string.IsNullOrWhiteSpace(liveRoot))
+        {
+            try
+            {
+                var snaps = snapshots ?? ShadowCopies.EnumerateWindows();
+                if (snaps.Count > 0)
+                    Merge(ShadowCopies.ScanDeletedFromSnapshots(liveRoot, snaps, null, null, ct));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+
+        var totalBytes = source.Length > 0 ? source.Length : next.TotalClusters * next.ClusterSize;
+        if (next is RawVolumeParser)
+        {
+            var fmt = FormatRemnants.ScanFormattedMedia(source, totalBytes, 4096, maxCarveBytes, progress, ct);
+            Merge(fmt.Files);
+            return new ForensicScanResult(combined, fmt.BytesScanned, fmt.ZeroSectors, fmt.TotalSectors);
+        }
+
+        // 2. Sistema de arquivos (NTFS / exFAT / FAT32)
+        Merge(next.ScanDeleted(null, ct));
+
+        // 3. File Carving nos setores livres nao alocados
+        var carved = FileCarver.CarveStream(source, totalBytes,
+            skipByteOffset: off => next.IsAllocated(off / next.ClusterSize) == true,
+            startOffset: 0, maxBytes: maxCarveBytes, progress: progress, ct: ct);
+        Merge(carved.Files);
+        return new ForensicScanResult(combined, carved.BytesScanned, carved.ZeroSectors, carved.TotalSectors);
+    }, ct);
+
+    /// <summary>Le os ultimos bytes do arquivo em memoria para validar rodapes estruturais (EOI, IEND, %%EOF, EOCD).</summary>
+    public byte[]? ReadTail(DeletedFile file, int maxBytes = 8192)
+    {
+        if (file.State == Recoverability.Lost || file.Size <= 0 || file.TrimZeroed) return null;
+        var cap = (int)Math.Min(file.Size, maxBytes);
+        var start = file.Size - cap;
+        if (file.DirectPath is { } direct)
+        {
+            try
+            {
+                using var fs = new FileStream(direct, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (fs.Length < cap) cap = (int)fs.Length;
+                if (cap <= 0) return null;
+                fs.Position = fs.Length - cap;
+                var buf = new byte[cap];
+                var got = fs.ReadAtLeast(buf, cap, throwOnEndOfStream: false);
+                return got > 0 ? buf[..got] : null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+        if (file.Resident is not null)
+        {
+            var rLen = Math.Min(file.Resident.Length, maxBytes);
+            return rLen > 0 ? file.Resident[^rLen..] : null;
+        }
+        if (file.ByteOffset is { } rawOff && source is not null)
+        {
+            try
+            {
+                source.Position = rawOff + start;
+                var buf = new byte[cap];
+                var got = source.ReadAtLeast(buf, cap, throwOnEndOfStream: false);
+                return got > 0 ? buf[..got] : null;
+            }
+            catch (Exception e) when (e is IOException or ArgumentException) { return null; }
+        }
+        if (parser is null || file.Runs.Count == 0) return null;
+
+        var clusterSize = parser.ClusterSize;
+        var cluster = new byte[clusterSize];
+        using var ms = new MemoryStream(cap);
+        long pos = 0;
+        foreach (var run in file.Runs)
+        {
+            var runBytes = run.Clusters * clusterSize;
+            if (pos + runBytes <= start) { pos += runBytes; continue; }
+            for (long i = 0; i < run.Clusters && pos < file.Size; i++)
+            {
+                var cEnd = Math.Min(pos + clusterSize, file.Size);
+                if (cEnd > start)
+                {
+                    var skip = (int)Math.Max(0, start - pos);
+                    var take = (int)(cEnd - Math.Max(pos, start));
+                    Array.Clear(cluster);
+                    if (run.Lcn >= 0 && pos < file.Initialized && parser.IsAllocated(run.Lcn + i) == false)
+                        parser.ReadCluster(run.Lcn + i, cluster);
+                    ms.Write(cluster, skip, take);
+                }
+                pos += clusterSize;
+            }
+        }
+        return ms.Length > 0 ? ms.ToArray() : null;
+    }
+
+    /// <summary>Executa verificacao estrutural real (cabecalho + rodape + deteccao de zeros TRIM) sem gravar em disco.</summary>
+    public FileIntegrity VerifyFile(DeletedFile file)
+    {
+        if (file.TrimZeroed) return FileIntegrity.AllZero;
+        if (file.State == Recoverability.Lost || file.Size <= 0) return FileIntegrity.Corrupted;
+        var head = ReadPreview(file, 4096);
+        if (head is null || head.Length == 0) return FileIntegrity.Unknown;
+        var tail = file.Size > 4096 ? ReadTail(file, 8192) : null;
+        return FileCarver.VerifyContent(file.Name, head, tail ?? ReadOnlySpan<byte>.Empty);
+    }
+
     /// <summary>Leitura somente memoria dos primeiros bytes do arquivo para previa segura (nunca grava em disco).</summary>
     public byte[]? ReadPreview(DeletedFile file, int maxBytes = 2 << 20)
     {
@@ -163,7 +299,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         return null;
     }
 
-    public Task<RecoverResult> RecoverAsync(IReadOnlyList<DeletedFile> files, string destination, IProgress<int>? progress = null, CancellationToken ct = default) => Task.Run(() =>
+    public Task<RecoverResult> RecoverAsync(IReadOnlyList<DeletedFile> files, string destination, IProgress<int>? progress = null, CancellationToken ct = default, bool preserveStructure = true) => Task.Run(() =>
     {
         if (source is null && parser is null && files.Any(f => f.DirectPath is null && f.Resident is null))
             throw new InvalidOperationException("faca a varredura antes");
@@ -189,7 +325,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
             {
                 ct.ThrowIfCancellationRequested();
                 // Erro de um arquivo nao derruba os outros; disco cheio e link plantado param tudo.
-                try { results.Add(Copy(file, target, ct)); }
+                try { results.Add(Copy(file, target, preserveStructure, ct)); }
                 catch (Exception e) when (e is IOException and not LinkException || e is UnauthorizedAccessException)
                 {
                     var reason = Native.Reason(e);
@@ -235,16 +371,34 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         return reserved ? "_" + clean : clean;
     }
 
-    RecoveredFile Copy(DeletedFile file, string folder, CancellationToken ct)
+    RecoveredFile Copy(DeletedFile file, string folder, bool preserveStructure, CancellationToken ct)
     {
         if (file.State == Recoverability.Lost || file.Size > MaxSize) return new(file, Recoverability.Lost, null);
         var pins = new List<SafeFileHandle>();
         try
         {
             var dir = folder;
-            foreach (var part in file.Folder.Split('\\', StringSplitOptions.RemoveEmptyEntries))
+            if (preserveStructure)
             {
-                dir = Path.Combine(dir, SafeName(part));
+                foreach (var part in file.Folder.Split('\\', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    dir = Path.Combine(dir, SafeName(part));
+                    pins.Add(CreatePinned(dir));
+                }
+            }
+            else
+            {
+                var catFolder = Categorize.File(file.Name, top: false) switch
+                {
+                    Category.Images => "Imagens",
+                    Category.Videos => "Videos",
+                    Category.Documents => "Documentos",
+                    Category.Audio => "Audio",
+                    Category.Archives => "Compactados",
+                    Category.Programs => "Programas",
+                    _ => "Outros",
+                };
+                dir = Path.Combine(dir, catFolder);
                 pins.Add(CreatePinned(dir));
             }
             return Write(file, PathUtil.Unique(Path.Combine(dir, SafeName(file.Name))), ct);
