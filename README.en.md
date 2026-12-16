@@ -17,7 +17,7 @@ Windows utility (WPF, .NET 8) to see and free disk space, in Brazilian Portugues
 - Recycle Bin: restores or deletes only the listed items.
 - Recovery: read-only forensic engine for **NTFS** (`$ATTRIBUTE_LIST` + TRIM detection), **exFAT**, **FAT32** (LFN), **formatted / `RAW` drives** (post-Quick-Format `$MFT` remnant reconstruction + 4 MB buffered 512-byte sector carving with real EXIF-safe JPEG, 64-bit ISO BMFF MP4/MOV/CR3 up to 8 GB, camera RAW CR2/CR3/NEF/ARW/DNG/HEIC, and live TRIM zero-fill diagnostics) and **Windows Volume Shadow Copies (VSS)**, with state/category filters and safe in-memory preview before writing to another drive.
 - Performance and Activity: memory and process manager with app icons, description/publisher, filter tabs (`Apps`, `Heavy`, `System`), **Live** 3s refresh, **Details** safety verdict modal, actions to **End task / End tree / Set priority / Trim RAM / Open folder** (protecting critical Windows processes), and an auditable **Activity** log with impact summary, linked batch inspection, CSV export, and log clearing.
-- Sortable table headers, live tab/list filters, and quick select-all / clear controls on checkable lists.
+- Sortable table headers, live tab/list filters, quick select-all / clear controls on checkable lists, always-visible app version in the sidebar footer, and on-demand **Updates** button (GitHub Releases with SHA-256 verification).
 
 ### Screenshots
 

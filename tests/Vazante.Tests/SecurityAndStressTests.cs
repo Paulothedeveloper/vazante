@@ -329,5 +329,67 @@ internal static class SecurityAndStressTests
             var missing = StorageAdvisor.InspectDetails(Path.Combine(dir, "nao-existe.bin"), isDirectory: false);
             Assert.True(missing.ExactBytes is null, "caminho inexistente nao lanca excecao");
         });
+
+        test("AppUpdater: compara versoes, valida allowlist HTTPS, confere SHA-256 e bloqueia Zip Slip", s =>
+        {
+            const string json = """
+                {
+                  "tag_name": "v3.9.0",
+                  "html_url": "https://github.com/Paulothedeveloper/vazante/releases/tag/v3.9.0",
+                  "body": "Melhorias de teste",
+                  "assets": [
+                    {
+                      "name": "Vazante-3.9.0-win-x64.zip",
+                      "browser_download_url": "https://github.com/Paulothedeveloper/vazante/releases/download/v3.9.0/Vazante-3.9.0-win-x64.zip"
+                    },
+                    {
+                      "name": "SHA256SUMS.txt",
+                      "browser_download_url": "https://github.com/Paulothedeveloper/vazante/releases/download/v3.9.0/SHA256SUMS.txt"
+                    }
+                  ]
+                }
+                """;
+            var avail = AppUpdater.ParseReleaseJson(json, "3.8.0");
+            Assert.Equal(UpdateStatus.Available, avail.Status, "detecta versao mais nova");
+            Assert.Equal("3.9.0", avail.Release?.Version);
+            Assert.True(avail.Release?.ZipUrl is not null && avail.Release?.ChecksumsUrl is not null);
+
+            var same = AppUpdater.ParseReleaseJson(json, "3.9.0");
+            Assert.Equal(UpdateStatus.UpToDate, same.Status, "versao igual fica atualizada");
+
+            Assert.True(AppUpdater.IsAllowedUrl("https://github.com/Paulothedeveloper/vazante/releases/tag/v3.9.0"), "aceita repo oficial");
+            Assert.True(!AppUpdater.IsAllowedUrl("http://github.com/Paulothedeveloper/vazante/releases/tag/v3.9.0"), "bloqueia HTTP");
+            Assert.True(!AppUpdater.IsAllowedUrl("https://evil.example.com/Vazante.zip"), "bloqueia dominio externo");
+            Assert.True(!AppUpdater.IsAllowedUrl("https://github.com/outro-dono/vazante/releases/tag/v9.0.0"), "bloqueia outro dono");
+
+            // SHA-256 + extracao segura + bloqueio de Zip Slip
+            var zipOk = Path.Combine(s.Vol, "ok.zip");
+            using (var za = System.IO.Compression.ZipFile.Open(zipOk, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                var e = za.CreateEntry("Vazante.exe");
+                using var w = new StreamWriter(e.Open());
+                w.Write("MZ-fake");
+            }
+            var expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(zipOk))).ToLowerInvariant();
+            Assert.Equal(expectedHash, AppUpdater.ParseSha256ForZip($"{expectedHash}  Vazante-3.9.0-win-x64.zip"));
+            Assert.True(AppUpdater.VerifySha256(zipOk, expectedHash), "SHA-256 confere");
+            Assert.True(!AppUpdater.VerifySha256(zipOk, new string('0', 64)), "SHA-256 errado falha");
+
+            var stageOk = s.Dir("stage-ok");
+            var resOk = AppUpdater.ExtractSafe(zipOk, Path.Combine(stageOk, "app"), stageOk);
+            Assert.True(resOk.Ok && File.Exists(resOk.StagedExePath!), "extrai ZIP legitimo");
+
+            var zipBad = Path.Combine(s.Vol, "slip.zip");
+            using (var za = System.IO.Compression.ZipFile.Open(zipBad, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                var e = za.CreateEntry(@"..\fora.exe");
+                using var w = new StreamWriter(e.Open());
+                w.Write("evil");
+            }
+            var stageBad = s.Dir("stage-bad");
+            var resBad = AppUpdater.ExtractSafe(zipBad, Path.Combine(stageBad, "app"), stageBad);
+            Assert.True(!resBad.Ok && resBad.Error == UpdateError.ZipUnsafe, "bloqueia Zip Slip");
+            Assert.True(!File.Exists(Path.Combine(stageBad, "fora.exe")), "nenhum arquivo escapou da extracao");
+        });
     }
 }
