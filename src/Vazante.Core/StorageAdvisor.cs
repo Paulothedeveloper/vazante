@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Vazante.Core;
 
 /// <summary>
@@ -40,6 +42,19 @@ public enum AdviceReason
 
 /// <summary>Veredito objetivo para ajudar o usuario a decidir se pode mover um item para a quarentena.</summary>
 public sealed record StorageAdvice(FileImportance Importance, AdviceReason Reason, bool CanDirectQuarantine);
+
+/// <summary>Metadados extras lidos sob demanda ao abrir Detalhes / Posso apagar? (nunca lanca excecao).</summary>
+public sealed record ItemDetails(
+    long? ExactBytes,
+    DateTime? CreatedUtc,
+    DateTime? ModifiedUtc,
+    FileAttributes Attributes,
+    int? DirectSubdirs,
+    int? DirectFiles,
+    string? Description,
+    string? ProductName,
+    string? CompanyName,
+    string? FileVersion);
 
 /// <summary>
 /// Classifica arquivos e pastas do Armazenamento em 4 niveis claros (Nao apagar, Programa, Revisar, Seguro limpar)
@@ -280,6 +295,70 @@ public static class StorageAdvisor
             return Evaluate(type.Largest, isDirectory: false, allowQuarantineOverride);
         return Evaluate("arquivo" + type.Extension, isDirectory: false, allowQuarantineOverride);
     }
+
+    static readonly HashSet<string> VersionedExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".dll", ".sys", ".ocx", ".cpl", ".scr", ".drv", ".mui",
+    };
+
+    /// <summary>Le metadados extras (datas, atributos, contagem imediata e versao de executavel) sem travar nem lancar erro.</summary>
+    public static ItemDetails InspectDetails(string path, bool isDirectory)
+    {
+        long? bytes = null;
+        DateTime? created = null, modified = null;
+        FileAttributes attrs = 0;
+        int? subdirs = null, files = null;
+        string? desc = null, prod = null, comp = null, ver = null;
+
+        try
+        {
+            if (isDirectory)
+            {
+                var d = new DirectoryInfo(path);
+                if (d.Exists)
+                {
+                    created = d.CreationTimeUtc;
+                    modified = d.LastWriteTimeUtc;
+                    attrs = d.Attributes;
+                    try
+                    {
+                        var opts = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true };
+                        subdirs = d.EnumerateDirectories("*", opts).Take(10000).Count();
+                        files = d.EnumerateFiles("*", opts).Take(10000).Count();
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
+            }
+            else
+            {
+                var f = new FileInfo(path);
+                if (f.Exists)
+                {
+                    bytes = f.Length;
+                    created = f.CreationTimeUtc;
+                    modified = f.LastWriteTimeUtc;
+                    attrs = f.Attributes;
+                    if (VersionedExts.Contains(f.Extension))
+                    {
+                        try
+                        {
+                            var vi = FileVersionInfo.GetVersionInfo(f.FullName);
+                            desc = CleanMeta(vi.FileDescription);
+                            prod = CleanMeta(vi.ProductName);
+                            comp = CleanMeta(vi.CompanyName);
+                            ver = CleanMeta(vi.ProductVersion) ?? CleanMeta(vi.FileVersion);
+                        }
+                        catch (Exception) { }
+                    }
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+
+        return new(bytes, created, modified, attrs, subdirs, files, desc, prod, comp, ver);
+    }
+
+    static string? CleanMeta(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     static bool IsInsideKnownCache(string[] segments, string name)
     {

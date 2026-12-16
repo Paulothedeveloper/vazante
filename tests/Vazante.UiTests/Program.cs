@@ -726,8 +726,37 @@ static class Program
         var treeList = MainList(shell);
         var folderRow = treeList.Items.Cast<Row>().Single(r => r.Title == "Projetos");
         Check("3.6.1 armazenamento: pasta exibe icone vetorial de pasta",
-            folderRow.Icon is not null && folderRow.IconWidth == FileIcons.FolderWidth);
+            folderRow.Icon is not null && folderRow.IconWidth == FileIcons.BadgeWidth);
+        Check("3.7.0 armazenamento: Pastas lista arquivos soltos da pasta com selo de extensao",
+            treeList.Items.Cast<Row>().Any(r => r.Title == "video-gigante.mp4" && r.Icon is not null));
+        Check("3.7.0 armazenamento: barra Explorer presente (Voltar, Avancar, Subir, Editar, Copiar)",
+            Find(shell, "st.copy") is Button { IsEnabled: true }
+            && Find(shell, "st.editpath") is Button { IsEnabled: true });
+
+        // Trocar tamanho do icone para Grande (grade Explorer) e medir layout/contraste
+        var storageScreen = (StorageScreen)shell.Current;
+        storageScreen.SetIconSize(IconViewSize.Large);
+        await Idle();
+        Measured(shell, "v370 armazenamento grande");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v370-armazenamento-grande.png"));
+        storageScreen.SetIconSize(IconViewSize.Compact);
+        await Idle();
         Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v361-armazenamento-pastas.png"));
+
+        // Navegar para dentro de Projetos e testar Voltar / Avancar
+        MainList(shell).SelectedItem = MainList(shell).Items.Cast<Row>().Single(r => r.Title == "Projetos");
+        await Idle();
+        await Click(shell, "st.enter");
+        await Idle();
+        Check("3.7.0 armazenamento: Voltar habilitado apos entrar em pasta", Find(shell, "st.back") is Button { IsEnabled: true });
+        await Click(shell, "st.back");
+        await Idle();
+        Check("3.7.0 armazenamento: Avancar habilitado apos Voltar", Find(shell, "st.forward") is Button { IsEnabled: true });
+        await Click(shell, "st.forward");
+        await Idle();
+        await Click(shell, "st.up");
+        await Idle();
+
         await Click(shell, "st.largest");
         await Idle();
         var stList = MainList(shell);
@@ -739,7 +768,6 @@ static class Program
         Check("3.6.0 armazenamento: classifica .dmp como Seguro limpar e .mp4 como Revisar",
             dumpRow.Info == Loc.T("st.imp.SafeToClean") && videoRow.Info == Loc.T("st.imp.ReviewPersonal"),
             $"dmp={dumpRow.Info}, mp4={videoRow.Info}");
-        var storageScreen = (StorageScreen)shell.Current;
         var totalLargest = stList.Items.Count;
         storageScreen.SetSafetyFilter(FileImportance.SafeToClean);
         await Idle();
@@ -755,10 +783,43 @@ static class Program
         await Click(shell, "st.details");
         await Until(() => shell.DialogOpen, "modal posso apagar");
         var detTexts = string.Join(" | ", Texts((DependencyObject)shell.Content));
-        Check("3.6.0 armazenamento: modal Posso apagar? exibe veredito e motivo", detTexts.Contains(Loc.T("st.verdict.SafeToClean")), detTexts);
+        Check("3.6.0 armazenamento: modal Posso apagar? exibe veredito, bytes e copiar caminho",
+            detTexts.Contains(Loc.T("st.verdict.SafeToClean")) && Find(shell, "st.det.copy") is Button { IsEnabled: true }, detTexts);
         Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v360-armazenamento-posso-apagar.png"));
         await Click(shell, "keep");
         await Until(() => !shell.DialogOpen, "fechar modal posso apagar");
+
+        // Programas (Desinstalador): barra de caminho, detalhes e modo Icones Grandes
+        data.Programs = () => Task.FromResult<IReadOnlyList<InstalledProgram>>(
+        [
+            new("Editor Grafico Pro", "2027.1", "Fabricante Exemplo", 5L << 30, @"C:\Program Files\Editor Grafico Pro", @"C:\Program Files\Editor Grafico Pro\uninstall.exe", @"HKLM\Software\Uninstall\Editor"),
+            new("Ferramenta Leve", "1.4", "Outra Empresa", 42L << 20, @"C:\Program Files\Ferramenta Leve", null, @"HKCU\Software\Uninstall\Leve"),
+        ]);
+        await Go(shell, "programs");
+        await Settle(shell);
+        var pgScreen = (ProgramsScreen)shell.Current;
+        var pgList = MainList(shell);
+        pgList.SelectedIndex = 0;
+        await Idle();
+        Check("3.7.0 programas: barra de caminho com Copiar caminho e Detalhes habilitados",
+            Find(shell, "pg.copy") is Button { IsEnabled: true } && Find(shell, "pg.details") is Button { IsEnabled: true });
+        await Click(shell, "pg.details");
+        await Until(() => shell.DialogOpen, "detalhes de programa");
+        Check("3.7.0 programas: modal Detalhes mostra copiar caminho", Find(shell, "pg.det.copy") is Button { IsEnabled: true });
+        await Click(shell, "keep");
+        await Until(() => !shell.DialogOpen, "fechar detalhes programa");
+        pgScreen.SetIconSize(IconViewSize.Large);
+        await Idle();
+        Measured(shell, "v370 programas grande");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v370-programas-grande.png"));
+        pgScreen.SetIconSize(IconViewSize.Compact);
+        await Idle();
+
+        await Go(shell, "storage");
+        await Click(shell, "st.largest");
+        await Idle();
+        stList = MainList(shell);
+        videoRow = stList.Items.Cast<Row>().Single(r => r.Title == "video-gigante.mp4");
 
         stList.SelectedItem = videoRow;
         await Idle();

@@ -11,12 +11,16 @@ using System.Windows.Shapes;
 
 namespace Vazante.App;
 
+/// <summary>Tamanho de exibicao de icones estilo Windows Explorer (Lista compacta, Medio, Grade de icones grandes).</summary>
+internal enum IconViewSize { Compact, Medium, Large }
+
 /// <summary>Linha de qualquer tabela (classe, para a selecao ser por referencia). Colunas na ordem dos campos.</summary>
 internal sealed class Row
 {
     public required string Title { get; init; }
     public ImageSource? Icon { get; init; }
     public double IconWidth { get; init; } = 22;
+    public double IconHeight { get; init; } = 22;
     public Visibility IconVis => Icon is null ? Visibility.Collapsed : Visibility.Visible;
     public string Detail { get; init; } = "";
     public string Info { get; init; } = "";
@@ -413,6 +417,82 @@ internal static class Ui
     {
         DockPanel.SetDock(element, side);
         return element;
+    }
+
+    public static Button IconButton(string id, string iconKey, string label, Action click, bool enabled = true)
+    {
+        var btn = new Button
+        {
+            Content = Icon(iconKey, 16, 1.8),
+            IsEnabled = enabled,
+            Padding = new(8, 4, 8, 4),
+            MinWidth = 38,
+            MinHeight = 36,
+            Margin = new(0, 0, 4, 0),
+            Tag = label,
+        };
+        AutomationProperties.SetAutomationId(btn, id);
+        AutomationProperties.SetName(btn, label);
+        btn.Click += (_, _) => click();
+        return btn;
+    }
+
+    public static (double Width, double Height) IconDimensions(IconViewSize size, bool wideBadge, bool squareApp = false) => (size, wideBadge, squareApp) switch
+    {
+        (IconViewSize.Compact, true, _) => (FileIcons.BadgeWidth, 22),
+        (IconViewSize.Compact, false, true) => (22, 22),
+        (IconViewSize.Compact, false, false) => (FileIcons.FolderWidth, 22),
+        (IconViewSize.Medium, true, _) => (66, 30),
+        (IconViewSize.Medium, false, true) => (34, 34),
+        (IconViewSize.Medium, false, false) => (36, 32),
+        (IconViewSize.Large, true, _) => (84, 38),
+        (IconViewSize.Large, false, true) => (48, 48),
+        _ => (52, 46),
+    };
+
+    public static void ApplyIconView(ListBox list, IconViewSize size)
+    {
+        if (size == IconViewSize.Large)
+        {
+            list.Style = Style("ListaGrade");
+            list.ItemTemplate = (DataTemplate)Application.Current.Resources["CartaoGrade"];
+            list.ItemContainerStyle = Style("ItemGrade");
+        }
+        else if (size == IconViewSize.Medium)
+        {
+            list.ItemContainerStyle = Style("LinhaMedia");
+        }
+    }
+
+    public static Button BuildViewSizeMenu(string id, IconViewSize current, Action<IconViewSize> select)
+    {
+        var menu = new ContextMenu();
+        foreach (var size in new[] { IconViewSize.Compact, IconViewSize.Medium, IconViewSize.Large })
+        {
+            var item = new MenuItem { Header = Loc.T("view." + size), Tag = size };
+            item.Click += (_, _) => select(size);
+            menu.Items.Add(item);
+        }
+        var label = Loc.T("view.size", Loc.T("view." + current));
+        Button? btn = null;
+        btn = Button(id, label, () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        });
+        btn.ContextMenu = menu;
+        return btn;
+    }
+
+    public static bool TryCopyText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        try
+        {
+            Clipboard.SetDataObject(text, true);
+            return true;
+        }
+        catch (Exception) { return false; }
     }
 
     public static DockPanel Fill(params UIElement[] children)
