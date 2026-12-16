@@ -235,7 +235,79 @@ internal static class SecurityAndStressTests
             var userFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Videos", "video-grande.mp4");
             Assert.True(KnownLocations.IsProtectedSystemPath(winFile), "bloqueia Windows");
             Assert.True(KnownLocations.IsProtectedSystemPath(pfFile), "bloqueia Program Files");
+            Assert.True(KnownLocations.IsProtectedSystemPath(@"C:\pagefile.sys"), "bloqueia pagefile.sys");
+            Assert.True(KnownLocations.IsProtectedSystemPath(@"C:\hiberfil.sys"), "bloqueia hiberfil.sys");
+            Assert.True(KnownLocations.IsProtectedSystemPath(@"D:\System Volume Information\tracking.log"), "bloqueia SVI");
             Assert.True(!KnownLocations.IsProtectedSystemPath(userFile), "permite arquivo comum do usuario");
+        });
+
+        test("StorageAdvisor: classifica sistema, programas, WSL/Docker, caches, build, downloads, nuvem e midia", _ =>
+        {
+            var winSys = StorageAdvisor.Evaluate(@"C:\Windows\System32\kernel32.dll");
+            Assert.Equal(FileImportance.CriticalSystem, winSys.Importance, "Windows/System32 e critico");
+            Assert.Equal(AdviceReason.WindowsSystem, winSys.Reason);
+            Assert.True(!winSys.CanDirectQuarantine);
+
+            var pagefile = StorageAdvisor.Evaluate(@"C:\pagefile.sys");
+            Assert.Equal(FileImportance.CriticalSystem, pagefile.Importance, "pagefile e critico");
+            Assert.Equal(AdviceReason.WindowsCoreFile, pagefile.Reason);
+            Assert.True(!pagefile.CanDirectQuarantine);
+
+            var prog = StorageAdvisor.Evaluate(@"C:\Program Files\Git\usr\bin\git.exe");
+            Assert.Equal(FileImportance.AppOrProgram, prog.Importance, "Program Files/bin nao e artefato de build");
+            Assert.Equal(AdviceReason.InstalledProgram, prog.Reason);
+            Assert.True(!prog.CanDirectQuarantine);
+
+            var game = StorageAdvisor.Evaluate(@"D:\SteamLibrary\steamapps\common\Game\pack.pak");
+            Assert.Equal(FileImportance.AppOrProgram, game.Importance, "SteamLibrary e jogo");
+            Assert.Equal(AdviceReason.GameFiles, game.Reason);
+
+            var wsl = StorageAdvisor.Evaluate(@"C:\Users\teste\AppData\Local\Packages\Canonical\LocalState\ext4.vhdx");
+            Assert.Equal(FileImportance.AppOrProgram, wsl.Importance, "WSL ext4.vhdx nao deve ser apagado a mao");
+            Assert.Equal(AdviceReason.WslOrDockerDisk, wsl.Reason);
+
+            var appDataCfg = StorageAdvisor.Evaluate(@"C:\Users\teste\AppData\Roaming\Code\User\settings.json");
+            Assert.Equal(FileImportance.AppOrProgram, appDataCfg.Importance, "AppData config e programa");
+            Assert.Equal(AdviceReason.AppDataConfig, appDataCfg.Reason);
+
+            var appCache = StorageAdvisor.Evaluate(@"C:\Users\teste\AppData\Local\Google\Chrome\User Data\Default\Cache\f_0001");
+            Assert.Equal(FileImportance.SafeToClean, appCache.Importance, "Cache de navegador e seguro");
+            Assert.Equal(AdviceReason.KnownCache, appCache.Reason);
+
+            var nodeMods = StorageAdvisor.Evaluate(@"D:\Projetos\meu-app\node_modules", isDirectory: true);
+            Assert.Equal(FileImportance.SafeToClean, nodeMods.Importance, "node_modules e artefato de build");
+            Assert.Equal(AdviceReason.BuildArtifact, nodeMods.Reason);
+            Assert.True(nodeMods.CanDirectQuarantine);
+
+            var dump = StorageAdvisor.Evaluate(@"D:\Projetos\crash.dmp");
+            Assert.Equal(FileImportance.SafeToClean, dump.Importance, ".dmp e temporario/despejo");
+            Assert.Equal(AdviceReason.TempOrDump, dump.Reason);
+            Assert.True(dump.CanDirectQuarantine);
+
+            var dlSetup = StorageAdvisor.Evaluate(@"C:\Users\teste\Downloads\Setup-App-2.0.exe");
+            Assert.Equal(FileImportance.SafeToClean, dlSetup.Importance, "instalador em Downloads e seguro limpar");
+            Assert.Equal(AdviceReason.DownloadedInstaller, dlSetup.Reason);
+
+            var cloud = StorageAdvisor.Evaluate(@"C:\Users\teste\OneDrive\Planilha.xlsx");
+            Assert.Equal(FileImportance.ReviewPersonal, cloud.Importance, "OneDrive exige revisao");
+            Assert.Equal(AdviceReason.CloudSyncFolder, cloud.Reason);
+
+            var video = StorageAdvisor.Evaluate(@"D:\Filmes\ferias.mp4");
+            Assert.Equal(FileImportance.ReviewPersonal, video.Importance, "video pessoal exige revisao");
+            Assert.Equal(AdviceReason.PersonalMedia, video.Reason);
+            Assert.True(video.CanDirectQuarantine);
+
+            var mediaInBuild = StorageAdvisor.Evaluate(@"D:\Videos\build\casamento.mp4");
+            Assert.Equal(FileImportance.ReviewPersonal, mediaInBuild.Importance, "midia pessoal dentro de pasta build nunca e marcada como Seguro limpar");
+            Assert.Equal(AdviceReason.PersonalMedia, mediaInBuild.Reason);
+
+            var mediaInArtifacts = StorageAdvisor.Evaluate(@"D:\Projetos\artifacts\demo.mp4");
+            Assert.Equal(FileImportance.ReviewPersonal, mediaInArtifacts.Importance, "midia pessoal dentro de pasta artifacts exige revisao");
+
+            var q = StorageAdvisor.Evaluate(@"D:\_VAZANTE-QUARENTENA\lote1\x.tmp");
+            Assert.Equal(FileImportance.CriticalSystem, q.Importance, "quarentena do Vazante gerida pela aba Limpeza");
+            Assert.Equal(AdviceReason.VazanteQuarantine, q.Reason);
+            Assert.True(!q.CanDirectQuarantine);
         });
     }
 }
