@@ -16,7 +16,7 @@ internal static class FileIcons
     public const double BadgeWidth = 50;
 
     static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.Ordinal);
-    static bool cachedLight;
+    static AppThemeId cachedTheme = (AppThemeId)(-1);
 
     static readonly HashSet<string> TempExts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -33,9 +33,34 @@ internal static class FileIcons
 
     static void SyncTheme()
     {
-        if (cachedLight == AppTheme.IsLight) return;
+        if (cachedTheme == AppTheme.Current) return;
         Cache.Clear();
-        cachedLight = AppTheme.IsLight;
+        cachedTheme = AppTheme.Current;
+    }
+
+    /// <summary>Icone vetorial de HD / unidade de disco para navegacao estilo Este Computador.</summary>
+    public static ImageSource Drive()
+    {
+        SyncTheme();
+        const string key = "drive:std";
+        if (Cache.TryGetValue(key, out var cached)) return cached;
+
+        var group = new DrawingGroup();
+        using (var dc = group.Open())
+        {
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, FolderWidth, 22));
+            var bodyFill = Ui.Brush("Realce");
+            var stroke = new Pen(Ui.Brush("BordaControle"), 1.3);
+            stroke.Freeze();
+            dc.DrawRoundedRectangle(bodyFill, stroke, new Rect(2, 4, 20, 14), 3, 3);
+            dc.DrawLine(stroke, new Point(2, 13), new Point(22, 13));
+            dc.DrawRoundedRectangle(Ui.Brush("Ambar"), null, new Rect(16.5, 14.8, 3, 1.8), 0.8, 0.8);
+            dc.DrawRoundedRectangle(Ui.Brush("Texto2"), null, new Rect(5, 15, 7, 1.4), 0.7, 0.7);
+        }
+        var img = new DrawingImage(group);
+        img.Freeze();
+        Cache[key] = img;
+        return img;
     }
 
     /// <summary>Icone vetorial de pasta (24x22 em listas de pastas, ou 50x22 alinhado com selos em listas mistas).</summary>

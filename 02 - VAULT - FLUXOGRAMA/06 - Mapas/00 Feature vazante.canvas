@@ -104,7 +104,7 @@
 			"y": 550,
 			"width": 440,
 			"height": 170,
-			"text": "### tela: Shell\n`src/Vazante.App/Shell.cs:19`, `src/Vazante.App/SettingsScreen.cs:11`, `src/Vazante.App/AppTheme.cs:17`\nJanela principal com trilho de 10 areas (overview, storage, cleanup, recycle, organize, programs, recovery, performance, activity, settings), 5 temas WCAG AA, idioma, menus de contexto estilo Explorer e camada de dialogos.",
+			"text": "### tela: Shell\n`src/Vazante.App/Shell.cs:19`, `src/Vazante.App/Shell.Dialogs.cs:187`, `src/Vazante.App/SettingsScreen.cs:11`, `src/Vazante.App/AppTheme.cs:17`\nJanela principal com marca 4.0 de 3 HDs empilhados, trilho de 10 areas, 5 temas WCAG AA (Obsidiana Cobalto padrao), idioma, menus de contexto e seletor Escolher pasta estilo Windows Explorer (Acesso rapido, Unidades, breadcrumb/endereco editavel, filtro e Nova pasta).",
 			"color": "6"
 		},
 		{

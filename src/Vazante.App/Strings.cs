@@ -513,10 +513,10 @@ internal static class Strings
         ["upd.err.generic"] = ["Não foi possível concluir a atualização agora. Você pode baixar diretamente na página do GitHub.", "Could not complete the update right now. You can download it directly from GitHub.", "No se pudo completar la actualización ahora. Puede descargarla desde GitHub.", "Impossible de terminer la mise à jour. Vous pouvez la télécharger depuis GitHub.", "Update derzeit nicht möglich. Sie können es direkt auf GitHub laden."],
         ["upd.busy"] = ["Aguarde a operação atual terminar antes de atualizar o Vazante.", "Wait for the current operation to finish before updating Vazante.", "Espere a que termine la operación actual antes de actualizar Vazante.", "Attendez la fin de l’opération en cours avant de mettre à jour Vazante.", "Warten Sie das Ende des laufenden Vorgangs vor dem Update ab."],
 
-        // Temas e Configuracoes (3.9.0)
-        ["theme.Dark"] = ["Atlas Escuro", "Atlas Dark", "Atlas Oscuro", "Atlas Sombre", "Atlas Dunkel"],
-        ["theme.Light"] = ["Atlas Claro", "Atlas Light", "Atlas Claro", "Atlas Clair", "Atlas Hell"],
-        ["theme.Ocean"] = ["Oceano Profundo", "Deep Ocean", "Océano Profundo", "Océan Profond", "Tiefer Ozean"],
+        // Temas e Configuracoes (4.0.0)
+        ["theme.Dark"] = ["Obsidiana Cobalto", "Cobalt Obsidian", "Obsidiana Cobalto", "Obsidienne Cobalt", "Kobalt-Obsidian"],
+        ["theme.Light"] = ["Claro Técnico", "Technical Light", "Claro Técnico", "Clair Technique", "Technisch Hell"],
+        ["theme.Ocean"] = ["Oceano Esmeralda", "Emerald Ocean", "Océano Esmeralda", "Océan Émeraude", "Smaragd-Ozean"],
         ["theme.Paper"] = ["Papel Editorial", "Editorial Paper", "Papel Editorial", "Papier Éditorial", "Redaktionspapier"],
         ["theme.Slate"] = ["Ardósia Grafite", "Graphite Slate", "Pizarra Grafito", "Ardoise Graphite", "Graphit-Schiefer"],
         ["set.themes"] = ["Tema do software", "Software theme", "Tema del programa", "Thème du logiciel", "Programm-Design"],
@@ -590,5 +590,23 @@ internal static class Strings
         ["cl.inspect.meta"] = ["{0} · {1} · {2} arquivos ({3})", "{0} · {1} · {2} files ({3})", "{0} · {1} · {2} archivos ({3})", "{0} · {1} · {2} fichiers ({3})", "{0} · {1} · {2} Dateien ({3})"],
         ["cl.inspect.more"] = ["Mostrando os {0} maiores arquivos de {1} encontrados nesta pasta.", "Showing the {0} largest files out of {1} found in this folder.", "Mostrando los {0} archivos más grandes de {1} encontrados en esta carpeta.", "Affichage des {0} plus gros fichiers sur {1} trouvés dans ce dossier.", "Zeigt die {0} größten von {1} gefundenen Dateien in diesem Ordner."],
         ["cl.clean.one"] = ["Limpar só este item", "Clean only this item", "Limpiar solo este elemento", "Nettoyer cet élément", "Nur dieses Element leeren"],
+
+        // Navegador Escolher pasta estilo Windows Explorer (4.0.0)
+        ["pick.thispc"] = ["Este Computador", "This PC", "Este equipo", "Ce PC", "Dieser PC"],
+        ["pick.thispc.hint"] = ["Escolha uma unidade ou atalho ao lado para navegar pelas pastas.", "Choose a drive or shortcut on the left to browse folders.", "Elija una unidad o acceso rápido a la izquierda para explorar.", "Choisissez un lecteur ou raccourci à gauche pour parcourir.", "Wählen Sie links ein Laufwerk oder einen Schnellzugriff."],
+        ["pick.quick"] = ["Acesso rápido", "Quick access", "Acceso rápido", "Accès rapide", "Schnellzugriff"],
+        ["pick.drives"] = ["Unidades", "Drives", "Unidades", "Lecteurs", "Laufwerke"],
+        ["pick.q.desktop"] = ["Área de Trabalho", "Desktop", "Escritorio", "Bureau", "Desktop"],
+        ["pick.q.downloads"] = ["Downloads", "Downloads", "Descargas", "Téléchargements", "Downloads"],
+        ["pick.q.documents"] = ["Documentos", "Documents", "Documentos", "Documents", "Dokumente"],
+        ["pick.q.pictures"] = ["Imagens", "Pictures", "Imágenes", "Images", "Bilder"],
+        ["pick.q.videos"] = ["Vídeos", "Videos", "Videos", "Vidéos", "Videos"],
+        ["pick.filter"] = ["Filtrar pasta", "Filter folder", "Filtrar carpeta", "Filtrer le dossier", "Ordner filtern"],
+        ["pick.address.hint"] = ["Digite ou cole um caminho e pressione Enter", "Type or paste a path and press Enter", "Escriba o pegue una ruta y pulse Enter", "Saisissez ou collez un chemin puis Entrée", "Pfad eingeben oder einfügen und Enter"],
+        ["pick.selected"] = ["Selecionada: {0}", "Selected: {0}", "Seleccionada: {0}", "Sélectionné : {0}", "Ausgewählt: {0}"],
+        ["pick.free"] = ["{0} livres", "{0} free", "{0} libres", "{0} libres", "{0} frei"],
+        ["pick.new"] = ["Nova pasta", "New folder", "Nueva carpeta", "Nouveau dossier", "Neuer Ordner"],
+        ["pick.new.hint"] = ["Nome da nova pasta", "New folder name", "Nombre de la nueva carpeta", "Nom du nouveau dossier", "Name des neuen Ordners"],
+        ["pick.create"] = ["Criar", "Create", "Crear", "Créer", "Erstellen"],
     };
 }

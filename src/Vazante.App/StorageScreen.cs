@@ -116,11 +116,37 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     ListBox? list;
     Button? enter, up, backBtn, forwardBtn, open, quarantine, details, safetyBtn, copyBtn;
 
-    // De onde: unidades e pasta na mesma linha.
+    // De onde: unidades, acesso rapido e pasta na mesma linha.
     protected override IEnumerable<UIElement> Chooser()
     {
         foreach (var item in Drives()) yield return item;
+        if (Data.Sandbox is null && BuildQuickAccessMenu() is { } quick) yield return quick;
         if (Listing) yield return Folder();
+    }
+
+    Button? BuildQuickAccessMenu()
+    {
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var entries = new (string Key, string Path)[]
+        {
+            ("pick.q.desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)),
+            ("pick.q.downloads", Path.Combine(profile, "Downloads")),
+            ("pick.q.documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)),
+            ("pick.q.pictures", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
+            ("pick.q.videos", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)),
+        }.Where(e => !string.IsNullOrWhiteSpace(e.Path) && Directory.Exists(e.Path)).ToList();
+        if (entries.Count == 0) return null;
+        var menu = new ContextMenu();
+        foreach (var (key, path) in entries)
+            menu.Items.Add(Ui.MenuAction(Loc.T(key), () => { _ = ScanInternal(path, recordBack: true); }));
+        Button? btn = null;
+        btn = Ui.Button("st.quick", Loc.T("pick.quick"), () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        });
+        btn.ContextMenu = menu;
+        return btn;
     }
 
     bool Listing => result is not null && node is not null && result.Root.Files > 0;
