@@ -125,6 +125,64 @@ internal static class FileIcons
         return Cache[key] = img;
     }
 
+    /// <summary>Icone vetorial quadrado 24x24 para cada area/acao no historico de Atividade.</summary>
+    public static ImageSource ForActivity(string area, string action)
+    {
+        SyncTheme();
+        var iconKey = area switch
+        {
+            "lixeira" => "Icon.recycle",
+            "programas" => "Icon.programs",
+            "recuperacao" => "Icon.recovery",
+            "desempenho" => "Icon.performance",
+            "lote" when action is "organizar" or "desfazer" => "Icon.organize",
+            "lote" => "Icon.cleanup",
+            _ => "Icon.storage",
+        };
+        var colorKey = area switch
+        {
+            "lixeira" => "CatArchives",
+            "programas" => "CatPrograms",
+            "recuperacao" => "RecGood",
+            "desempenho" => "CatVideos",
+            "lote" when action is "organizar" or "desfazer" => "CatDocuments",
+            "lote" => "Ambar",
+            _ => "Texto",
+        };
+        var key = "act:" + iconKey + ":" + colorKey;
+        if (Cache.TryGetValue(key, out var cached)) return cached;
+
+        var group = new DrawingGroup();
+        using (var dc = group.Open())
+        {
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 24, 24));
+            var border = new Pen(Ui.Brush("Borda"), 1);
+            border.Freeze();
+            dc.DrawRoundedRectangle(Ui.Brush("Realce"), border, new Rect(1, 1, 22, 22), 6, 6);
+
+            if (Application.Current.Resources[iconKey] is Geometry geo)
+            {
+                var strokeBrush = colorKey is "CatArchives" or "CatPrograms" && !AppTheme.IsLight ? Ui.Brush("Texto") : Ui.Brush(colorKey);
+                var pen = new Pen(strokeBrush, 1.55)
+                {
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round,
+                    LineJoin = PenLineJoin.Round,
+                };
+                pen.Freeze();
+                dc.PushTransform(new TranslateTransform(4, 4));
+                dc.PushTransform(new ScaleTransform(0.8, 0.8));
+                dc.DrawGeometry(null, pen, geo);
+                dc.Pop();
+                dc.Pop();
+            }
+        }
+        group.Freeze();
+        var img = new DrawingImage(group);
+        img.Freeze();
+        return Cache[key] = img;
+    }
+
     /// <summary>Selo vetorial 50x22 com a extensao do arquivo (ex.: MP4, PDF, EXE, VHDX, DMP).</summary>
     public static ImageSource ForFile(string pathOrName) => ForExtension(Path.GetExtension(pathOrName));
 

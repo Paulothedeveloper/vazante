@@ -605,6 +605,28 @@ static class Program
         Shot(rec, "v320-recuperacao-previa");
         await Click(rec, "keep");
         await prevTask;
+
+        // 4.3.0: Recuperacao forense completa (Varredura completa, Origem, Validar integridade, Galeria e menu de contexto)
+        Check("4.3.0 recuperacao: botoes Varredura completa, Origem, Validar integridade e Icones",
+            Find(rec, "rc.full") is Button { IsEnabled: true }
+            && Find(rec, "rc.source") is Button { IsEnabled: true }
+            && Find(rec, "rc.verify") is Button { IsEnabled: true }
+            && Find(rec, "rc.view") is Button { IsEnabled: true });
+        await Click(rec, "rc.verify");
+        await Until(() => rec.Current.Notice is not null, "verificar integridade");
+        Check("4.3.0 recuperacao: validar integridade marca texto residente como Verificado",
+            MainList(rec).Items.Cast<Row>().Any(r => r.Title == "contrato-vss.txt" && r.Info == Loc.T("rc.int.verified")));
+        var rcCtx = recScreen.BuildContextMenu(MainList(rec).Items.Cast<Row>().First());
+        var rcCtxHeaders = rcCtx?.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList() ?? [];
+        Check("4.3.0 recuperacao: menu de contexto forense completo",
+            rcCtxHeaders.Contains(Loc.T("rc.preview")) && rcCtxHeaders.Contains(Loc.T("rc.recover.flat")) && rcCtxHeaders.Contains(Loc.T("rc.copy.path")),
+            string.Join(" | ", rcCtxHeaders));
+        recScreen.SetIconSize(IconViewSize.Large);
+        await Idle();
+        Measured(rec, "v430 recuperacao galeria");
+        Shot(rec, "v430-recuperacao-galeria");
+        recScreen.SetIconSize(IconViewSize.Compact);
+        await Idle();
         rec.Close();
 
         // 2. Quarentena: exibe backup de registro de desinstalacao profunda
@@ -836,9 +858,13 @@ static class Program
         await Click(shell, "keep");
         await Until(() => !shell.DialogOpen, "fechar modal nova versao");
 
-        // 3.9.0: Configuracoes + 5 temas oficiais (WCAG AA + layout) + persistencia de preferencias
-        await Go(shell, "settings");
-        await Idle();
+        // 3.9.0 / 4.3.0: Configuracoes no topo (fora da navegacao) + 5 temas oficiais (WCAG AA + layout) + preferencias
+        Check("4.3.0 configuracoes fora da barra de navegacao (botao no topo)",
+            Shell.Find((DependencyObject)shell.Content, "nav.settings") is null
+            && Find(shell, "app.settings") is Button { IsEnabled: true });
+        await Click(shell, "app.settings");
+        await Settle(shell);
+        Check("4.3.0 clique no botao de configuracoes no topo abre Configuracoes", shell.Current.Id == "settings");
         Measured(shell, "v390 configuracoes escuro");
         Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v390-configuracoes.png"));
         foreach (var themeId in new[] { AppThemeId.Ocean, AppThemeId.Paper, AppThemeId.Slate, AppThemeId.Light, AppThemeId.Dark })
@@ -853,6 +879,45 @@ static class Program
         Check("3.9.0 preferencias: tamanho padrao salvo", Settings.LoadPrefs(data.Env).DefaultIconSize == IconViewSize.Medium);
         await Click(shell, "set.size.Compact");
         await Idle();
+
+        // 4.3.0: Atividade com icones + seletor de icones + menu de contexto
+        data.Activity = () =>
+        [
+            new(DateTime.UtcNow, "lote", "quarentena", 4, 0, 12_500_000, null),
+            new(DateTime.UtcNow.AddMinutes(-5), "programas", "limpeza profunda: AppTeste", 12, 0, 8_400_000, null),
+            new(DateTime.UtcNow.AddMinutes(-10), "desempenho", "liberar ram: chrome", 1, 0, 240_000_000, null),
+        ];
+        await Go(shell, "activity");
+        await Settle(shell);
+        var acList43 = MainList(shell);
+        Check("4.3.0 atividade: todas as linhas tem icone vetorial e seletor de icones",
+            acList43.Items.Count > 0
+            && acList43.Items.Cast<Row>().All(r => r.Icon is not null)
+            && Find(shell, "ac.view") is Button { IsEnabled: true });
+        var acCtx = ((ActivityScreen)shell.Current).BuildContextMenu(acList43.Items.Cast<Row>().First());
+        var acCtxHeaders = acCtx?.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList() ?? [];
+        Check("4.3.0 atividade: menu de contexto tem Detalhes, Ir para area e Copiar resumo",
+            acCtxHeaders.Contains(Loc.T("ac.details")) && acCtxHeaders.Contains(Loc.T("ac.copy")),
+            string.Join(" | ", acCtxHeaders));
+        Measured(shell, "v430 atividade lista");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v430-atividade.png"));
+
+        // 4.3.0: Desempenho estilo Windows (Tipo + CPU + Icones + Multi-selecao + Menu de contexto)
+        await Go(shell, "performance");
+        await Settle(shell);
+        var pfList43 = MainList(shell);
+        Check("4.3.0 desempenho: multi-selecao, icones e seletor de tamanho",
+            pfList43.SelectionMode == SelectionMode.Extended
+            && pfList43.Items.Count > 0
+            && pfList43.Items.Cast<Row>().All(r => r.Icon is not null)
+            && Find(shell, "pf.view") is Button { IsEnabled: true });
+        var pfCtx = ((PerformanceScreen)shell.Current).BuildContextMenu(pfList43.Items.Cast<Row>().First());
+        var pfCtxHeaders = pfCtx?.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList() ?? [];
+        Check("4.3.0 desempenho: menu de contexto tem Detalhes e Liberar RAM",
+            pfCtxHeaders.Contains(Loc.T("pf.details")) && pfCtxHeaders.Contains(Loc.T("pf.trim")),
+            string.Join(" | ", pfCtxHeaders));
+        Measured(shell, "v430 desempenho lista");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v430-desempenho.png"));
 
         // 3.9.0: Limpeza Inteligente (categorias + inspetor completo de arquivos)
         var smartDir = Path.Combine(data.Sandbox!, "smart-browser");

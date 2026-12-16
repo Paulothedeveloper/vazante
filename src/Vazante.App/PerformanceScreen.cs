@@ -18,10 +18,26 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
     (MemoryInfo Memory, IReadOnlyList<ProcessInfo> Processes)? data;
     string filter = "";
     string tab = "all";
+    IconViewSize iconSize = Settings.LoadPrefs(shell.Data.Env).DefaultIconSize;
     bool live;
     DispatcherTimer? timer;
     ListBox? list;
     Button? liveBtn, detailsBtn, killBtn, treeBtn, prioBtn, trimBtn, openBtn;
+
+    internal void ApplySavedPrefs()
+    {
+        var next = Settings.LoadPrefs(Data.Env).DefaultIconSize;
+        if (iconSize == next) return;
+        iconSize = next;
+        if (Shell.Current == this) Render();
+    }
+
+    internal void SetIconSize(IconViewSize next)
+    {
+        if (iconSize == next) return;
+        iconSize = next;
+        Render();
+    }
 
     public override void Shown()
     {
@@ -84,6 +100,7 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
         yield return Ui.Tab("pf.f.apps", Loc.T("pf.f.apps"), "pff", tab == "apps", () => SetTab("apps"), "Modo");
         yield return Ui.Tab("pf.f.heavy", Loc.T("pf.f.heavy"), "pff", tab == "heavy", () => SetTab("heavy"), "Modo");
         yield return Ui.Tab("pf.f.system", Loc.T("pf.f.system"), "pff", tab == "system", () => SetTab("system"), "Modo");
+        yield return Ui.BuildViewSizeMenu("pf.view", iconSize, SetIconSize);
     }
 
     void SetTab(string next)
@@ -139,18 +156,26 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
 
     ProcessInfo? Selected => (list?.SelectedItem as Row)?.Tag as ProcessInfo;
 
+    IReadOnlyList<ProcessInfo> SelectedProcesses() =>
+        list?.SelectedItems.OfType<Row>().Select(r => r.Tag).OfType<ProcessInfo>().ToList() ?? [];
+
+    static bool IsActionable(ProcessInfo p) =>
+        ProcessControl.Classify(p) is ProcessSafety.SafeUser or ProcessSafety.ElevatedOrProtected;
+
     void Update()
     {
         if (detailsBtn is null) return;
-        var p = Selected;
-        var safety = p is null ? ProcessSafety.CriticalSystem : ProcessControl.Classify(p);
-        var actionable = p is not null && safety is ProcessSafety.SafeUser or ProcessSafety.ElevatedOrProtected && !Shell.Busy && Data.Sandbox is null;
-        detailsBtn.Offer(p is not null && !Shell.Busy);
-        killBtn!.Offer(actionable);
-        treeBtn!.Offer(actionable);
-        prioBtn!.Offer(actionable);
-        trimBtn!.Offer(p is not null && p.Id > 4 && !Shell.Busy && Data.Sandbox is null);
-        openBtn!.Offer(p is { ExecutablePath.Length: > 0 } && Data.Sandbox is null && !Shell.Busy);
+        var chosen = SelectedProcesses();
+        var single = chosen.Count == 1 ? chosen[0] : null;
+        var actionable = chosen.Where(IsActionable).ToList();
+        var canAct = actionable.Count > 0 && !Shell.Busy && Data.Sandbox is null;
+
+        detailsBtn.Offer(single is not null && !Shell.Busy);
+        killBtn!.Offer(canAct);
+        treeBtn!.Offer(single is not null && IsActionable(single) && !Shell.Busy && Data.Sandbox is null);
+        prioBtn!.Offer(single is not null && IsActionable(single) && !Shell.Busy && Data.Sandbox is null);
+        trimBtn!.Offer(chosen.Any(p => p.Id > 4) && !Shell.Busy && Data.Sandbox is null);
+        openBtn!.Offer(single is { ExecutablePath.Length: > 0 } && Data.Sandbox is null && !Shell.Busy);
     }
 
     bool Matches(object item)
@@ -166,6 +191,14 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
             || (p.Publisher is { } pub && pub.Contains(filter, StringComparison.CurrentCultureIgnoreCase))
             || (p.WindowTitle is { } wt && wt.Contains(filter, StringComparison.CurrentCultureIgnoreCase));
     }
+
+    static string ShortType(ProcessInfo p) => ProcessControl.Classify(p) switch
+    {
+        ProcessSafety.Self => Loc.T("pf.type.self"),
+        ProcessSafety.CriticalSystem => Loc.T("pf.f.system"),
+        ProcessSafety.ElevatedOrProtected => Loc.T("pf.type.admin"),
+        _ => !string.IsNullOrWhiteSpace(p.WindowTitle) ? Loc.T("pf.type.app") : Loc.T("pf.type.bg"),
+    };
 
     protected override UIElement Body()
     {
@@ -186,23 +219,92 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
         head.Children.Add(bar);
         head.Children.Add(sub);
 
+        var (iw, ih) = Ui.IconDimensions(iconSize, false, squareApp: true);
         list = Ui.List(Loc.T("nav.performance"), d.Processes.Select(p => new Row
         {
             Title = p.Name,
             Icon = ProgramIcons.ForExecutable(p.Name, p.ExecutablePath, Data.Sandbox is null),
-            Detail = FormatDetail(p),
+            IconWidth = iw,
+            IconHeight = ih,
+            Detail = ShortType(p),
             Info = p.Id.ToString(),
             InfoFont = Ui.Mono,
+            Extra = $"{p.CpuSeconds.ToString("0.0", Loc.Culture)} s",
             Value = Loc.Bytes(p.WorkingSet),
             SortInfo = p.Id,
+            SortExtra = (long)(p.CpuSeconds * 1000),
             SortValue = p.WorkingSet,
             Tag = p,
-        }).ToList(), new Cols("col.process", detail: ("col.desc", 0), info: ("col.pid", 96), value: ("col.memory", 124)));
+        }).ToList(), new Cols("col.process", detail: ("col.type", 156), info: ("col.pid", 88), extra: ("col.cpu", 96), value: ("col.memory", 124)), multiSelect: true);
+        Ui.ApplyIconView(list, iconSize);
         list.Items.Filter = Matches;
         list.SelectionChanged += (_, _) => Update();
         list.MouseDoubleClick += (_, e) => { if (e.ChangedButton == MouseButton.Left && Selected is not null) _ = ShowDetails(); };
+        list.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Delete && SelectedProcesses().Any(IsActionable) && Data.Sandbox is null && !Shell.Busy)
+            {
+                _ = KillSelected(false);
+                e.Handled = true;
+            }
+        };
+        Ui.AttachContextMenu(list, BuildContextMenu);
         Update();
         return Ui.Fill(head.Dock(Dock.Top), list);
+    }
+
+    internal ContextMenu? BuildContextMenu(Row? row)
+    {
+        var chosen = SelectedProcesses();
+        if (chosen.Count == 0 && row?.Tag is ProcessInfo fallback) chosen = [fallback];
+        if (chosen.Count == 0) return null;
+
+        var menu = new ContextMenu();
+        var single = chosen.Count == 1 ? chosen[0] : null;
+        var actionable = chosen.Where(IsActionable).ToList();
+        var canReal = !Shell.Busy && Data.Sandbox is null;
+
+        if (single is not null)
+        {
+            menu.Items.Add(Ui.MenuAction(Loc.T("pf.details"), () => { _ = ShowDetails(); }, !Shell.Busy));
+            if (!string.IsNullOrWhiteSpace(single.ExecutablePath))
+            {
+                menu.Items.Add(Ui.MenuAction(Loc.T("pf.open"), OpenFolder, canReal));
+                menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => CopyPath(single.ExecutablePath)));
+            }
+            menu.Items.Add(new Separator());
+        }
+
+        var trimLabel = chosen.Count > 1 ? Loc.T("pf.trim.multi", Loc.Number(chosen.Count)) : Loc.T("pf.trim");
+        menu.Items.Add(Ui.MenuAction(trimLabel, TrimSelected, canReal && chosen.Any(p => p.Id > 4)));
+
+        if (single is not null && IsActionable(single))
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("pf.prio") + ": " + Loc.T("pf.prio.below"), () => ApplyPriority(ProcessPriorityClass.BelowNormal, Loc.T("pf.prio.below")), canReal));
+            menu.Items.Add(Ui.MenuAction(Loc.T("pf.prio") + ": " + Loc.T("pf.prio.normal"), () => ApplyPriority(ProcessPriorityClass.Normal, Loc.T("pf.prio.normal")), canReal));
+            menu.Items.Add(Ui.MenuAction(Loc.T("pf.prio") + ": " + Loc.T("pf.prio.above"), () => ApplyPriority(ProcessPriorityClass.AboveNormal, Loc.T("pf.prio.above")), canReal));
+        }
+
+        if (actionable.Count > 0)
+        {
+            menu.Items.Add(new Separator());
+            var killLabel = actionable.Count > 1 ? Loc.T("pf.kill.multi", Loc.Number(actionable.Count)) : Loc.T("pf.kill");
+            menu.Items.Add(Ui.MenuAction(killLabel, () => { _ = KillSelected(false); }, canReal, danger: true));
+            if (single is not null && IsActionable(single))
+                menu.Items.Add(Ui.MenuAction(Loc.T("pf.killtree"), () => { _ = KillSelected(true); }, canReal, danger: true));
+        }
+
+        return menu;
+    }
+
+    void CopyPath(string path)
+    {
+        if (Ui.TryCopyText(path))
+        {
+            Notice = new(() => Loc.T("copied"));
+            Render();
+        }
     }
 
     static string FormatDetail(ProcessInfo p)
@@ -281,19 +383,46 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
 
     internal async Task KillSelected(bool entireTree)
     {
-        if (Selected is not { } p) return;
-        var bodyKey = entireTree ? "pf.killtree.body" : "pf.kill.body";
-        var ok = await Shell.Confirm(
-            () => Loc.T("pf.kill.title", p.Name),
-            () => Ui.Wrap(entireTree ? Loc.T(bodyKey, p.Name, p.Id.ToString()) : Loc.T(bodyKey, p.Name, p.Id.ToString(), Loc.Bytes(p.WorkingSet))),
-            entireTree ? "pf.killtree" : "pf.kill",
-            danger: true);
-        if (!ok) return;
+        var targets = SelectedProcesses().Where(IsActionable).ToList();
+        if (targets.Count == 0) return;
 
-        var res = Data.KillProcess(p, entireTree);
-        Notice = res.Ok
-            ? new(() => Loc.T("pf.killed", p.Name, Loc.Bytes(res.BytesFreed)))
-            : new(() => Loc.T("error", Loc.Reason(res.Reason ?? "acesso negado")), Failed: true);
+        if (targets.Count == 1)
+        {
+            var p = targets[0];
+            var bodyKey = entireTree ? "pf.killtree.body" : "pf.kill.body";
+            var ok = await Shell.Confirm(
+                () => Loc.T("pf.kill.title", p.Name),
+                () => Ui.Wrap(entireTree ? Loc.T(bodyKey, p.Name, p.Id.ToString()) : Loc.T(bodyKey, p.Name, p.Id.ToString(), Loc.Bytes(p.WorkingSet))),
+                entireTree ? "pf.killtree" : "pf.kill",
+                danger: true);
+            if (!ok) return;
+
+            var res = Data.KillProcess(p, entireTree);
+            Notice = res.Ok
+                ? new(() => Loc.T("pf.killed", p.Name, Loc.Bytes(res.BytesFreed)))
+                : new(() => Loc.T("error", Loc.Reason(res.Reason ?? "acesso negado")), Failed: true);
+            await Refresh();
+            return;
+        }
+
+        var totalBytes = targets.Sum(t => t.WorkingSet);
+        var okMulti = await Shell.Confirm(
+            () => Loc.T("pf.kill.multi.title", Loc.Number(targets.Count)),
+            () => Ui.Wrap(Loc.T("pf.kill.multi.body", Loc.Number(targets.Count), Loc.Bytes(totalBytes))),
+            "pf.kill",
+            danger: true);
+        if (!okMulti) return;
+
+        int closed = 0;
+        long freed = 0;
+        foreach (var p in targets)
+        {
+            var r = Data.KillProcess(p, false);
+            if (r.Ok) { closed++; freed += r.BytesFreed; }
+        }
+        Notice = closed > 0
+            ? new(() => Loc.T("pf.killed.multi", Loc.Number(closed), Loc.Bytes(freed)))
+            : new(() => Loc.T("error", Loc.Reason("acesso negado")), Failed: true);
         await Refresh();
     }
 
@@ -309,11 +438,28 @@ internal sealed class PerformanceScreen(Shell shell) : Screen(shell)
 
     void TrimSelected()
     {
-        if (Selected is not { } p) return;
-        var res = Data.TrimProcessRam(p);
-        Notice = res.Ok
-            ? new(() => Loc.T("pf.trimmed", p.Name, Loc.Bytes(res.BytesFreed)))
-            : new(() => Loc.T("error", Loc.Reason(res.Reason ?? "acesso negado")), Failed: true);
+        var targets = SelectedProcesses().Where(p => p.Id > 4).ToList();
+        if (targets.Count == 0) return;
+        if (targets.Count == 1)
+        {
+            var p = targets[0];
+            var res = Data.TrimProcessRam(p);
+            Notice = res.Ok
+                ? new(() => Loc.T("pf.trimmed", p.Name, Loc.Bytes(res.BytesFreed)))
+                : new(() => Loc.T("error", Loc.Reason(res.Reason ?? "acesso negado")), Failed: true);
+            _ = Refresh();
+            return;
+        }
+        int okCount = 0;
+        long freed = 0;
+        foreach (var p in targets)
+        {
+            var res = Data.TrimProcessRam(p);
+            if (res.Ok) { okCount++; freed += res.BytesFreed; }
+        }
+        Notice = okCount > 0
+            ? new(() => Loc.T("pf.trimmed.multi", Loc.Number(okCount), Loc.Bytes(freed)))
+            : new(() => Loc.T("error", Loc.Reason("acesso negado")), Failed: true);
         _ = Refresh();
     }
 

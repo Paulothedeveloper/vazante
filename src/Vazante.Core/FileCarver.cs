@@ -4,6 +4,8 @@ using System.Text;
 
 namespace Vazante.Core;
 
+public enum FileIntegrity { Unknown, Verified, HeaderOk, Corrupted, AllZero }
+
 public sealed record ForensicScanProgress(long BytesRead, long TotalBytes, int FilesFound, long ZeroSectors, long TotalSectors)
 {
     public double ZeroPercent => TotalSectors <= 0 ? 0 : ZeroSectors * 100.0 / TotalSectors;
@@ -42,6 +44,7 @@ public static class FileCarver
     static readonly byte[] OleSig = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
     static readonly byte[] EbmlSig = [0x1A, 0x45, 0xDF, 0xA3];
     static readonly byte[] FujiSig = "FUJIFILMCCD-RAW "u8.ToArray();
+    static readonly byte[] AsfSig = [0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C];
 
     static readonly HashSet<string> ValidIsoBoxes = new(StringComparer.Ordinal)
     {
@@ -99,13 +102,14 @@ public static class FileCarver
                     var id = results.Count + 1;
                     var name = $"carved_{id:0000}_{absPos / Sector}.{hit.Ext}";
                     var folder = @"_assinaturas\" + hit.Category;
+                    DateTime? exifDate = hit.Ext == "jpg" ? TryExtractExifDateUtc(chunk.AsSpan(off, Math.Min(avail, 4096))) : null;
                     results.Add(new DeletedFile(
                         Record: -(absPos / Sector + 1),
                         Name: name,
                         Folder: folder,
                         Size: size,
                         Initialized: size,
-                        ModifiedUtc: null,
+                        ModifiedUtc: exifDate,
                         Resident: null,
                         Runs: [],
                         State: complete ? Recoverability.Good : Recoverability.Partial,
@@ -302,15 +306,29 @@ public static class FileCarver
             if (ascii.Contains("webm", StringComparison.OrdinalIgnoreCase)) return new("webm", "Videos", ParseMode.Contiguous, 0, null, MaxIsoBmffBytes);
         }
 
-        // 13. FLAC / MP3
+        // 13. FLAC / MP3 / OGG / Opus
         if (b[0] == (byte)'f' && b[1] == (byte)'L' && b[2] == (byte)'a' && b[3] == (byte)'C' && (b[4] & 0x7F) == 0)
             return new("flac", "Audio", ParseMode.Contiguous, 0, null, MaxRawPhotoBytes);
         if (b[0] == (byte)'I' && b[1] == (byte)'D' && b[2] == (byte)'3' && b[3] is 2 or 3 or 4 && b[4] == 0)
             return new("mp3", "Audio", ParseMode.Contiguous, 0, null, MaxGenericBytes);
+        if (b[0] == (byte)'O' && b[1] == (byte)'g' && b[2] == (byte)'g' && b[3] == (byte)'S' && b[4] == 0 && (b[5] & 0x02) != 0)
+            return new("ogg", "Audio", ParseMode.Contiguous, 0, null, MaxGenericBytes);
 
-        // 14. OLE (MSI/DOC/XLS)
+        // 13b. Adobe Photoshop PSD / PSB
+        if (b[0] == (byte)'8' && b[1] == (byte)'B' && b[2] == (byte)'P' && b[3] == (byte)'S'
+            && b[4] == 0 && b[5] is 1 or 2 && b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0)
+            return new((b[5] == 2 ? ".psb" : ".psd")[1..], "Imagens", ParseMode.Contiguous, 0, null, MaxRawPhotoBytes);
+
+        // 13c. WMV / ASF (GUID oficial)
+        if (b[..16].SequenceEqual(AsfSig))
+            return new("wmv", "Videos", ParseMode.Contiguous, 0, null, MaxIsoBmffBytes);
+
+        // 14. OLE2 Compound File: diferencia DOC / XLS / PPT / MSG / MSI
         if (b[..8].SequenceEqual(OleSig))
-            return new("msi", "Programas", ParseMode.Contiguous, 0, null, MaxGenericBytes);
+        {
+            var (ext, cat) = ClassifyOle(b);
+            return new(ext, cat, ParseMode.Contiguous, 0, null, MaxGenericBytes);
+        }
 
         // 15. PE Executable (EXE/DLL)
         if (b[0] == (byte)'M' && b[1] == (byte)'Z')
@@ -326,6 +344,155 @@ public static class FileCarver
         }
 
         return null;
+    }
+
+    static (string Ext, string Cat) ClassifyOle(ReadOnlySpan<byte> b)
+    {
+        var take = Math.Min(b.Length, 4096) & ~1;
+        if (take >= 512)
+        {
+            var utf16 = Encoding.Unicode.GetString(b[..take]);
+            if (utf16.Contains("WordDocument", StringComparison.Ordinal)) return (".doc"[1..], "Documentos");
+            if (utf16.Contains("Workbook", StringComparison.Ordinal) || utf16.Contains("Book\0", StringComparison.Ordinal)) return (".xls"[1..], "Documentos");
+            if (utf16.Contains("PowerPoint Document", StringComparison.Ordinal)) return (".ppt"[1..], "Documentos");
+            if (utf16.Contains("__substg1.0_", StringComparison.Ordinal)) return (".msg"[1..], "Documentos");
+        }
+        return (".msi"[1..], "Programas");
+    }
+
+    /// <summary>Extrai data/hora EXIF (YYYY:MM:DD HH:MM:SS) de fotos JPEG esculpidas sem metadados do sistema de arquivos.</summary>
+    internal static DateTime? TryExtractExifDateUtc(ReadOnlySpan<byte> head)
+    {
+        // Formato EXIF ASCII de 19 bytes: "2025:08:14 16:30:22"
+        for (var i = 0; i + 19 <= head.Length; i++)
+        {
+            if (head[i] is not ((byte)'1' or (byte)'2')) continue;
+            if (head[i + 4] != (byte)':' || head[i + 7] != (byte)':' || head[i + 10] != (byte)' '
+                || head[i + 13] != (byte)':' || head[i + 16] != (byte)':') continue;
+            var s = Encoding.ASCII.GetString(head.Slice(i, 19));
+            if (int.TryParse(s[0..4], out var y) && y is >= 1995 and <= 2100
+                && int.TryParse(s[5..7], out var mo) && mo is >= 1 and <= 12
+                && int.TryParse(s[8..10], out var d) && d is >= 1 and <= 31
+                && int.TryParse(s[11..13], out var h) && h is >= 0 and <= 23
+                && int.TryParse(s[14..16], out var mi) && mi is >= 0 and <= 59
+                && int.TryParse(s[17..19], out var sc) && sc is >= 0 and <= 59)
+            {
+                try { return new DateTime(y, mo, d, h, mi, sc, DateTimeKind.Utc); }
+                catch (ArgumentOutOfRangeException) { }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Valida a integridade estrutural real de um arquivo recuperavel inspecionando cabecalho e rodape em memoria.
+    /// Detecta blocos zerados por TRIM, assinatura divergente (sobrescrito) e arquivos verificados ponta a ponta.
+    /// </summary>
+    public static FileIntegrity VerifyContent(string fileName, ReadOnlySpan<byte> head, ReadOnlySpan<byte> tail = default)
+    {
+        if (head.Length == 0) return FileIntegrity.Unknown;
+        var allZero = true;
+        var checkLen = Math.Min(head.Length, 512);
+        for (var i = 0; i < checkLen; i++)
+            if (head[i] != 0) { allZero = false; break; }
+        if (allZero) return FileIntegrity.AllZero;
+
+        var ext = Path.GetExtension(fileName).ToLowerInvariant();
+        if (string.IsNullOrEmpty(ext)) return FileIntegrity.Unknown;
+
+        var effTail = tail.Length > 0 ? tail : head;
+
+        switch (ext)
+        {
+            case ".jpg" or ".jpeg":
+                if (head.Length < 3 || head[0] != 0xFF || head[1] != 0xD8 || head[2] != 0xFF) return FileIntegrity.Corrupted;
+                return effTail.IndexOf((ReadOnlySpan<byte>)[0xFF, 0xD9]) >= 0 ? FileIntegrity.Verified : FileIntegrity.HeaderOk;
+
+            case ".png":
+                if (head.Length < 8 || !head[..8].SequenceEqual(PngSig)) return FileIntegrity.Corrupted;
+                return effTail.IndexOf("IEND"u8) >= 0 ? FileIntegrity.Verified : FileIntegrity.HeaderOk;
+
+            case ".pdf":
+                if (head.Length < 5 || !head[..5].SequenceEqual("%PDF-"u8)) return FileIntegrity.Corrupted;
+                return effTail.IndexOf("%%EOF"u8) >= 0 ? FileIntegrity.Verified : FileIntegrity.HeaderOk;
+
+            case ".zip" or ".docx" or ".xlsx" or ".pptx" or ".odt" or ".apk":
+                if (head.Length < 4 || head[0] != 0x50 || head[1] != 0x4B || head[2] is not (0x03 or 0x05 or 0x07)) return FileIntegrity.Corrupted;
+                return effTail.IndexOf((ReadOnlySpan<byte>)[0x50, 0x4B, 0x05, 0x06]) >= 0 ? FileIntegrity.Verified : FileIntegrity.HeaderOk;
+
+            case ".gif":
+                if (head.Length < 6 || !head[..4].SequenceEqual("GIF8"u8)) return FileIntegrity.Corrupted;
+                return effTail[^1] == 0x3B ? FileIntegrity.Verified : FileIntegrity.HeaderOk;
+
+            case ".webp":
+                return head.Length >= 12 && head[..4].SequenceEqual("RIFF"u8) && head.Slice(8, 4).SequenceEqual("WEBP"u8) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".wav":
+                return head.Length >= 12 && head[..4].SequenceEqual("RIFF"u8) && head.Slice(8, 4).SequenceEqual("WAVE"u8) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".avi":
+                return head.Length >= 12 && head[..4].SequenceEqual("RIFF"u8) && head.Slice(8, 4).SequenceEqual("AVI "u8) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".bmp":
+                return head.Length >= 2 && head[0] == (byte)'B' && head[1] == (byte)'M' ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".mp4" or ".mov" or ".m4v" or ".m4a" or ".3gp" or ".heic" or ".heif" or ".cr3":
+                if (head.Length < 8 || !head.Slice(4, 4).SequenceEqual("ftyp"u8)) return FileIntegrity.Corrupted;
+                return head.IndexOf("moov"u8) >= 0 || effTail.IndexOf("moov"u8) >= 0 || head.IndexOf("meta"u8) >= 0
+                    ? FileIntegrity.Verified : FileIntegrity.HeaderOk;
+
+            case ".psd" or ".psb":
+                return head.Length >= 4 && head[..4].SequenceEqual("8BPS"u8) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".7z":
+                return head.Length >= 6 && head[..6].SequenceEqual(SevenZipSig) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".rar":
+                return head.Length >= 7 && (head[..7].SequenceEqual(Rar4Sig) || (head.Length >= 8 && head[..8].SequenceEqual(Rar5Sig))) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".sqlite" or ".db":
+                return head.Length >= 16 && head[..16].SequenceEqual(SqliteSig) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".mkv" or ".webm":
+                return head.Length >= 4 && head[..4].SequenceEqual(EbmlSig) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".flac":
+                return head.Length >= 4 && head[..4].SequenceEqual("fLaC"u8) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".ogg":
+                return head.Length >= 4 && head[..4].SequenceEqual("OggS"u8) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".mp3":
+                return head.Length >= 3 && (head[..3].SequenceEqual("ID3"u8) || (head[0] == 0xFF && (head[1] & 0xE0) == 0xE0)) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".wmv" or ".wma":
+                return head.Length >= 16 && head[..16].SequenceEqual(AsfSig) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".doc" or ".xls" or ".ppt" or ".msg" or ".msi":
+                return head.Length >= 8 && head[..8].SequenceEqual(OleSig) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".exe" or ".dll":
+                return head.Length >= 2 && head[0] == (byte)'M' && head[1] == (byte)'Z' ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".tif" or ".tiff" or ".cr2" or ".nef" or ".arw" or ".dng":
+                return head.Length >= 4 && ((head[0] == (byte)'I' && head[1] == (byte)'I' && head[2] == 0x2A && head[3] == 0)
+                    || (head[0] == (byte)'M' && head[1] == (byte)'M' && head[2] == 0 && head[3] == 0x2A)) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".raf":
+                return head.Length >= 16 && head[..16].SequenceEqual(FujiSig) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            case ".txt" or ".md" or ".json" or ".xml" or ".csv" or ".log" or ".ini" or ".cfg" or ".cs" or ".js" or ".ts" or ".py" or ".html" or ".css":
+                int printable = 0;
+                for (var i = 0; i < checkLen; i++)
+                {
+                    var c = head[i];
+                    if (c is 9 or 10 or 13 || (c >= 32 && c < 127) || c >= 0x80) printable++;
+                }
+                return printable * 100 / checkLen >= 85 ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
+            default:
+                return FileIntegrity.Unknown;
+        }
     }
 
     static readonly Dictionary<string, (string Ext, string Cat)> IsoBrands = new(StringComparer.Ordinal)

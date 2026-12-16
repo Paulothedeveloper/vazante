@@ -403,6 +403,23 @@ internal static class Ui
         return button;
     }
 
+    /// <summary>Botao de Configuracoes na barra de titulo (fora do trilho de navegacao principal).</summary>
+    public static Button SettingsToggle(Action open, bool active)
+    {
+        var label = Loc.T("nav.settings");
+        var button = Button("app.settings", label, open, "Janela");
+        button.Content = Icon("Icon.settings", 18, 1.6);
+        AutomationProperties.SetName(button, label);
+        button.ToolTip = label;
+        button.Width = 40;
+        if (active)
+        {
+            button.Background = Brush("Realce");
+            button.Foreground = Brush("Ambar");
+        }
+        return button;
+    }
+
     public static IEnumerable<T> Selected<T>(this ListBox list) => list.SelectedItems.Cast<Row>().Select(r => (T)r.Tag!);
 
     public static TextBox Search(string label, string value, Action<string> changed)
