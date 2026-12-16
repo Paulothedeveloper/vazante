@@ -195,6 +195,8 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             return new Row
             {
                 Title = f.Name,
+                Icon = FileIcons.ForFile(f.Name),
+                IconWidth = FileIcons.BadgeWidth,
                 Detail = f.Folder,
                 Info = infoText,
                 InfoForeground = Ui.Brush(infoColor),
