@@ -61,6 +61,8 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
         list = Ui.List(Loc.T("nav.recycle"), items.Select(i => new Row
         {
             Title = Path.GetFileName(i.OriginalPath),
+            Icon = i.IsDirectory ? FileIcons.Folder(wideSlot: true) : FileIcons.ForFile(i.OriginalPath),
+            IconWidth = FileIcons.BadgeWidth,
             Detail = Path.GetDirectoryName(i.OriginalPath) ?? "",
             Extra = Loc.Date(i.DeletedUtc),
             Value = Loc.Bytes(i.Size),

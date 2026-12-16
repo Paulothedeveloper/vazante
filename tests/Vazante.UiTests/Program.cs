@@ -712,7 +712,10 @@ static class Program
         await Settle(shell);
         Check("3.3.0 atividade: limpar esvazia historico", cleared && MainListOrNull(shell) is null);
 
-        // 3. Armazenamento -> Maiores arquivos: veredito de importancia, filtro, modal "Posso apagar?" e Quarentena reversivel
+        // 3. Armazenamento -> Pastas e Maiores arquivos: icone de pasta, selo de extensao, veredito de importancia, filtro, modal "Posso apagar?" e Quarentena reversivel
+        var subDir = Path.Combine(data.Sandbox!, "Projetos");
+        Directory.CreateDirectory(subDir);
+        File.WriteAllText(Path.Combine(subDir, "notas.txt"), "abc");
         var bigFile = Path.Combine(data.Sandbox!, "video-gigante.mp4");
         File.WriteAllText(bigFile, new string('X', 2048));
         var dumpFile = Path.Combine(data.Sandbox!, "erro-antigo.dmp");
@@ -720,11 +723,19 @@ static class Program
         await Go(shell, "storage");
         await ((StorageScreen)shell.Current).Scan(data.Sandbox!);
         await Settle(shell);
+        var treeList = MainList(shell);
+        var folderRow = treeList.Items.Cast<Row>().Single(r => r.Title == "Projetos");
+        Check("3.6.1 armazenamento: pasta exibe icone vetorial de pasta",
+            folderRow.Icon is not null && folderRow.IconWidth == FileIcons.FolderWidth);
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v361-armazenamento-pastas.png"));
         await Click(shell, "st.largest");
         await Idle();
         var stList = MainList(shell);
         var videoRow = stList.Items.Cast<Row>().Single(r => r.Title == "video-gigante.mp4");
         var dumpRow = stList.Items.Cast<Row>().Single(r => r.Title == "erro-antigo.dmp");
+        Check("3.6.1 armazenamento: arquivos exibem selo vetorial com extensao",
+            videoRow.Icon is not null && videoRow.IconWidth == FileIcons.BadgeWidth
+            && dumpRow.Icon is not null && dumpRow.IconWidth == FileIcons.BadgeWidth);
         Check("3.6.0 armazenamento: classifica .dmp como Seguro limpar e .mp4 como Revisar",
             dumpRow.Info == Loc.T("st.imp.SafeToClean") && videoRow.Info == Loc.T("st.imp.ReviewPersonal"),
             $"dmp={dumpRow.Info}, mp4={videoRow.Info}");

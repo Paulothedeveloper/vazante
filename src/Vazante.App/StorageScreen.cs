@@ -340,6 +340,8 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
                 return new Row
                 {
                     Title = Path.GetFileName(f.Path),
+                    Icon = FileIcons.ForFile(f.Path),
+                    IconWidth = FileIcons.BadgeWidth,
                     Detail = Path.GetRelativePath(result.Root.Path, Path.GetDirectoryName(f.Path) ?? f.Path),
                     Info = ImportanceLabel(advice.Importance),
                     InfoForeground = Ui.Brush(ImportanceColor(advice.Importance)),
@@ -373,6 +375,8 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             return new Row
             {
                 Title = c.Name,
+                Icon = FileIcons.Folder(),
+                IconWidth = FileIcons.FolderWidth,
                 Detail = Loc.T("st.short." + advice.Reason),
                 Info = ImportanceLabel(advice.Importance),
                 InfoForeground = Ui.Brush(ImportanceColor(advice.Importance)),
@@ -388,7 +392,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         var loose = node.Bytes - node.Children.Sum(c => c.Bytes);
         var looseFiles = node.Files - node.Children.Sum(c => c.Files);
         if (looseFiles > 0)
-            rows.Add(new Row { Title = Loc.T("st.loose"), Extra = Loc.Number(looseFiles), Value = Loc.Bytes(loose), SortExtra = looseFiles, SortValue = loose });
+            rows.Add(new Row { Title = Loc.T("st.loose"), Icon = FileIcons.LooseFiles(), IconWidth = FileIcons.FolderWidth, Extra = Loc.Number(looseFiles), Value = Loc.Bytes(loose), SortExtra = looseFiles, SortValue = loose });
 
         list = Ui.List(Loc.T("st.tree"), rows, new Cols("col.folder", detail: ("col.what", 0), info: ("col.safety", 148), extra: ("col.files", 96), value: ("col.size", 112)));
         list.Items.Filter = Matches;
@@ -459,6 +463,8 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             return new Row
             {
                 Title = t.Extension switch { null => Loc.T("st.moretypes"), "" => Loc.T("st.noext"), var e => e },
+                Icon = FileIcons.ForExtension(t.Extension),
+                IconWidth = FileIcons.BadgeWidth,
                 Detail = Path.GetFileName(t.Largest),
                 Info = ImportanceLabel(advice.Importance),
                 InfoForeground = Ui.Brush(ImportanceColor(advice.Importance)),

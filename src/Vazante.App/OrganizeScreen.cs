@@ -124,6 +124,8 @@ internal sealed class OrganizeScreen(Shell shell) : Screen(shell)
         list = Ui.List(Loc.T("or.plan"), plan.Select(m => new Row
         {
             Title = Path.GetFileName(m.From),
+            Icon = FileIcons.ForFile(m.From),
+            IconWidth = FileIcons.BadgeWidth,
             Detail = into[(m.Category, Loc.Language)],
             Value = Loc.Bytes(m.Size),
             SortValue = m.Size,

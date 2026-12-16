@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.6.1 (2026-12-16)
+
+- **Ícone de pasta e selo de extensão nas listas (`FileIcons.cs`, `StorageScreen.cs`, `RecycleScreen.cs`, `OrganizeScreen.cs`, `RecoveryScreen.cs`):**
+  - Pastas agora exibem ícone vetorial nítido de pasta (e ícone de arquivo solto na linha de arquivos soltos), enquanto arquivos exibem um selo vetorial monoespaçado com a extensão (`MP4`, `PDF`, `EXE`, `VHDX`, `ZIP`, `DMP`, `FILE`, etc.) seguindo a mesma paleta de categorias *Atlas de Marés* nos temas Escuro e Claro.
+  - Em listas mistas (como **Lixeira**), pastas e selos de extensão compartilham a mesma largura fixa (`50 DIP`), mantendo todos os nomes perfeitamente alinhados no mesmo eixo vertical.
+
 ## 3.6.0 (2026-12-16)
 
 - **Classificador de Importância e Guia "Posso apagar?" no Armazenamento (`StorageAdvisor.cs`, `StorageScreen.cs`):**

@@ -16,6 +16,7 @@ internal sealed class Row
 {
     public required string Title { get; init; }
     public ImageSource? Icon { get; init; }
+    public double IconWidth { get; init; } = 22;
     public Visibility IconVis => Icon is null ? Visibility.Collapsed : Visibility.Visible;
     public string Detail { get; init; } = "";
     public string Info { get; init; } = "";
