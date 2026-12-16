@@ -12,6 +12,11 @@ internal static class Program
     static int Main(string[] args)
     {
         var sandbox = Environment.GetEnvironmentVariable(Data.SandboxVar);
+        if (args.Length >= 3 && args[0] == DeepUninstall.ElevatedCleanArg)
+        {
+            if (!string.IsNullOrWhiteSpace(sandbox)) return 2;
+            return DeepUninstall.ExecuteElevatedPlan(args[1], args[2]);
+        }
         if (args.Contains("--install") || args.Contains("--uninstall"))
         {
             // Instalar e remover mexem no perfil real: recusado no modo de teste.
@@ -23,7 +28,7 @@ internal static class Program
                     var setupApp = CreateApplication();
                     var env = KnownLocations.Env();
                     Loc.Set(Settings.LoadLanguage(env));
-                    AppTheme.Apply(Settings.LoadTheme(env), notify: false);
+                    AppTheme.Apply(Settings.LoadThemeId(env), notify: false);
                     CrashLog.Hook(setupApp, env);
                     var window = SetupWindow.Real(args.Contains("--uninstall"));
                     setupApp.Run(window);
@@ -48,7 +53,7 @@ internal static class Program
         var mode = Startup.Decide(data.Env.Elevated, args);
         var app = CreateApplication();
         Loc.Set(Settings.LoadLanguage(data.Env));
-        AppTheme.Apply(Settings.LoadTheme(data.Env), notify: false);
+        AppTheme.Apply(Settings.LoadThemeId(data.Env), notify: false);
         CrashLog.Hook(app, data.Env);
 
         // A elevada nao disputa a trava da comum (seria barrada por ela).
@@ -101,7 +106,7 @@ internal static class Program
         foreach (var value in theme.Values)
             if (value is System.Windows.Freezable f && f.CanFreeze && !f.IsFrozen) f.Freeze();
         app.Resources.MergedDictionaries.Add(theme);
-        AppTheme.Apply(AppTheme.IsLight, notify: false);
+        AppTheme.Apply(AppTheme.Current, notify: false);
         return app;
     }
 }
@@ -155,20 +160,58 @@ internal static class Settings
 
     static string ThemeFile(Env env) => Path.Combine(env.DataDir, "tema.txt");
 
-    public static bool LoadTheme(Env env)
+    public static AppThemeId LoadThemeId(Env env)
     {
-        try { return File.Exists(ThemeFile(env)) && File.ReadAllText(ThemeFile(env)).Trim().Equals("light", StringComparison.OrdinalIgnoreCase); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        try { return File.Exists(ThemeFile(env)) ? AppTheme.Parse(File.ReadAllText(ThemeFile(env))) : AppThemeId.Dark; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return AppThemeId.Dark; }
     }
 
-    public static void SaveTheme(Env env, bool light)
+    public static bool LoadTheme(Env env) => LoadThemeId(env) is AppThemeId.Light or AppThemeId.Paper;
+
+    public static void SaveThemeId(Env env, AppThemeId id)
     {
         if (env.Elevated) return;
         try
         {
             Directory.CreateDirectory(env.DataDir);
-            File.WriteAllText(ThemeFile(env), light ? "light" : "dark");
+            File.WriteAllText(ThemeFile(env), AppTheme.Serialize(id));
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    public static void SaveTheme(Env env, bool light) =>
+        SaveThemeId(env, light ? AppThemeId.Light : AppThemeId.Dark);
+
+    public sealed record AppPrefs(IconViewSize DefaultIconSize = IconViewSize.Compact, bool ShowHiddenFiles = false, bool ConfirmRecycle = true);
+
+    static string PrefsFile(Env env) => Path.Combine(env.DataDir, "preferencias.json");
+
+    public static AppPrefs LoadPrefs(Env env)
+    {
+        try
+        {
+            if (File.Exists(PrefsFile(env)))
+                return System.Text.Json.JsonSerializer.Deserialize<AppPrefs>(File.ReadAllText(PrefsFile(env))) ?? new AppPrefs();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        return new AppPrefs();
+    }
+
+    public static void SavePrefs(Env env, AppPrefs prefs)
+    {
+        if (env.Elevated) return;
+        try
+        {
+            Directory.CreateDirectory(env.DataDir);
+            File.WriteAllText(PrefsFile(env), System.Text.Json.JsonSerializer.Serialize(prefs));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    public static void ResetHints(Env env)
+    {
+        if (env.Elevated) return;
+        try { if (File.Exists(Hints(env))) File.Delete(Hints(env)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

@@ -20,11 +20,24 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
     string filter = "";
     string mode = "all";
     IconViewSize iconSize = IconViewSize.Compact;
+    bool prefsLoaded;
     InstalledProgram? waiting;
     CancellationTokenSource? stop;
 
+    internal void ApplySavedPrefs()
+    {
+        iconSize = Settings.LoadPrefs(Data.Env).DefaultIconSize;
+        prefsLoaded = true;
+        if (Shell.Current == this && !Loading) Render();
+    }
+
     public override void Shown()
     {
+        if (!prefsLoaded)
+        {
+            iconSize = Settings.LoadPrefs(Data.Env).DefaultIconSize;
+            prefsLoaded = true;
+        }
         if (programs is null && !Loading) _ = Refresh();
     }
 
@@ -304,9 +317,25 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
         {
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.C) { CopyPath(); e.Handled = true; }
         };
+        Ui.AttachContextMenu(list, BuildContextMenu);
         var bar = PathBar();
         UpdateActions();
         return Ui.Fill(bar.Dock(Dock.Top), list);
+    }
+
+    ContextMenu? BuildContextMenu(Row? row)
+    {
+        if (row?.Tag is not InstalledProgram p || Shell.Busy || waiting is not null) return null;
+        var folder = ResolveFolder(p);
+        var hasUninst = Data.Sandbox is null && !string.IsNullOrWhiteSpace(p.UninstallString);
+        var menu = new ContextMenu();
+        menu.Items.Add(Ui.MenuAction(Loc.T("pg.details"), () => { _ = ShowDetails(); }));
+        menu.Items.Add(Ui.MenuAction(Loc.T("pg.open"), () => Ui.Explore(Data, folder), enabled: folder is not null && Data.Sandbox is null && Directory.Exists(folder)));
+        menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => CopyPath(folder ?? p.RegistryKey), enabled: folder is not null || !string.IsNullOrWhiteSpace(p.RegistryKey)));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Ui.MenuAction(Loc.T("pg.uninstall"), () => { _ = Uninstall(); }, enabled: hasUninst));
+        menu.Items.Add(Ui.MenuAction(Loc.T("pg.deep"), () => { _ = DeepScanAndClean(p); }, danger: true));
+        return menu;
     }
 
     async Task Uninstall()
@@ -387,42 +416,109 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
         }
 
         if (Shell.Current == this) Render();
-        var chosen = new List<LeftoverItem>(leftovers);
+        var chosen = leftovers.Where(i => !i.IsWindowsProtected).ToList();
+        var closeLocking = true;
         var totalBytes = leftovers.Sum(i => i.Bytes);
         var confirmed = await Shell.Confirm(
             () => Loc.T("pg.deep.title", program.Name),
-            () => BuildLeftoverReview(leftovers, totalBytes, chosen),
+            () => BuildLeftoverReview(leftovers, totalBytes, chosen, v => closeLocking = v),
             "pg.deep.go",
             danger: true);
         if (!confirmed || chosen.Count == 0) return;
 
-        await Operate(chosen.Count, (p, ct) => Data.CleanLeftovers(program, chosen, p, ct), r =>
+        var needsAdmin = Data.Sandbox is null && chosen.Any(i => i.RequiresAdmin);
+        if (needsAdmin)
         {
-            if (r.Skipped == 0 && r.Failed.Count == 0)
-                return r.RegBackupId is not null
-                    ? new(() => Loc.T("pg.deep.done.reg", Loc.Number(r.Removed), Loc.Bytes(r.Bytes)))
-                    : new(() => Loc.T("pg.deep.done", program.Name, Loc.Number(r.Removed), Loc.Bytes(r.Bytes)));
-            return new(() => Loc.T("pg.deep.partial", program.Name, Loc.Number(r.Removed), Loc.Bytes(r.Bytes), Loc.Number(r.Skipped)),
-                () => r.Failed.Select(f => new Row { Title = f.Path, Extra = Loc.Reason(f.Reason) }).ToList(), Failed: r.Removed == 0);
-        });
+            await RunElevatedDeepClean(program, chosen, closeLocking);
+            return;
+        }
+
+        await Operate(chosen.Count, (p, ct) => Data.CleanLeftovers(program, chosen, p, ct), r =>
+            BuildDeepResultNotice(program, chosen, closeLocking, r));
         programs = await Data.Programs();
         if (Shell.Current == this) Render();
     }
 
-    static UIElement BuildLeftoverReview(IReadOnlyList<LeftoverItem> items, long totalBytes, List<LeftoverItem> chosen)
+    async Task RunElevatedDeepClean(InstalledProgram program, IReadOnlyList<LeftoverItem> chosen, bool closeLocking)
     {
+        await Operate(chosen.Count, (_, ct) => Data.CleanLeftoversElevated(program, chosen, closeLocking, ct), r =>
+            BuildDeepResultNotice(program, chosen, closeLocking, r, alreadyElevated: true));
+        programs = await Data.Programs();
+        if (Shell.Current == this) Render();
+    }
+
+    Notice BuildDeepResultNotice(InstalledProgram program, IReadOnlyList<LeftoverItem> chosen, bool closeLocking, DeepCleanResult r, bool alreadyElevated = false)
+    {
+        if (r.Skipped == 0 && r.Failed.Count == 0)
+            return r.RegBackupId is not null
+                ? new(() => Loc.T("pg.deep.done.reg", Loc.Number(r.Removed), Loc.Bytes(r.Bytes)))
+                : new(() => Loc.T("pg.deep.done", program.Name, Loc.Number(r.Removed), Loc.Bytes(r.Bytes)));
+
+        var hasAccessDenied = !alreadyElevated && Data.Sandbox is null
+            && r.Failed.Any(f => string.Equals(f.Reason, "acesso negado", StringComparison.OrdinalIgnoreCase));
+        var retryable = chosen.Where(i => !i.IsWindowsProtected).ToList();
+        return new(
+            () => Loc.T("pg.deep.partial", program.Name, Loc.Number(r.Removed), Loc.Bytes(r.Bytes), Loc.Number(r.Skipped)),
+            () => r.Failed.Select(f => new Row { Title = f.Path, Extra = Loc.Reason(f.Reason) }).ToList(),
+            Failed: r.Removed == 0,
+            ActionLabel: hasAccessDenied && retryable.Count > 0 ? () => Loc.T("pg.deep.retryadmin") : null,
+            Action: hasAccessDenied && retryable.Count > 0 ? () => { _ = RunElevatedDeepClean(program, retryable, closeLocking); } : null,
+            ActionId: "pg.retryadmin");
+    }
+
+    static UIElement BuildLeftoverReview(IReadOnlyList<LeftoverItem> items, long totalBytes, List<LeftoverItem> chosen, Action<bool> onCloseLocking)
+    {
+        var stack = new StackPanel();
         var intro = Ui.Wrap(Loc.T("pg.deep.body", Loc.Number(items.Count), Loc.Bytes(totalBytes)), Ui.Small, "Texto2");
-        intro.Margin = new(0, 0, 0, 12);
-        var rows = items.Select(i => new Row
+        intro.Margin = new(0, 0, 0, 10);
+        stack.Children.Add(intro);
+
+        if (items.Any(i => i.IsWindowsProtected))
         {
-            Title = i.ValueName is null ? i.Path : $"{i.Path}\\{i.ValueName}",
-            Detail = Loc.T("pg.kind." + i.Kind),
-            Value = i.Bytes > 0 ? Loc.Bytes(i.Bytes) : "",
-            Tag = i,
+            stack.Children.Add(new Border
+            {
+                Background = Ui.Brush("Fundo"),
+                BorderBrush = Ui.Brush("RecPartial"),
+                BorderThickness = new(1),
+                CornerRadius = new(8),
+                Padding = new(10),
+                Margin = new(0, 0, 0, 10),
+                Child = Ui.Wrap(Loc.T("pg.deep.winprot"), Ui.Small, "Texto"),
+            });
+        }
+        else if (items.Any(i => i.RequiresAdmin))
+        {
+            stack.Children.Add(new Border
+            {
+                Background = Ui.Brush("Fundo"),
+                BorderBrush = Ui.Brush("Ambar"),
+                BorderThickness = new(1),
+                CornerRadius = new(8),
+                Padding = new(10),
+                Margin = new(0, 0, 0, 10),
+                Child = Ui.Wrap(Loc.T("pg.deep.adminhint"), Ui.Small, "Texto"),
+            });
+        }
+
+        var rows = items.Select(i =>
+        {
+            var tags = new List<string> { Loc.T("pg.kind." + i.Kind) };
+            if (i.IsWindowsProtected) tags.Add(Loc.T("pg.tag.winprot"));
+            else if (i.RequiresAdmin) tags.Add(Loc.T("pg.tag.admin"));
+            if (i.LockingProcesses is { Count: > 0 } procs) tags.Add(Loc.T("pg.tag.inuse", string.Join(", ", procs.Take(2))));
+            return new Row
+            {
+                Title = i.ValueName is null ? i.Path : $"{i.Path}\\{i.ValueName}",
+                Detail = string.Join(" · ", tags),
+                Value = i.Bytes > 0 ? Loc.Bytes(i.Bytes) : "",
+                Tag = i,
+            };
         }).ToList();
-        var picker = Ui.List(Loc.T("pg.deep"), rows, new Cols("col.folder", detail: ("col.state", 112), value: ("col.size", 96), checks: true));
+
+        var picker = Ui.List(Loc.T("pg.deep"), rows, new Cols("col.folder", detail: ("col.state", 180), value: ("col.size", 96), checks: true));
         picker.Height = 200;
-        picker.SelectAll();
+        foreach (var row in rows)
+            if (row.Tag is LeftoverItem li && !li.IsWindowsProtected) picker.SelectedItems.Add(row);
         picker.SelectionChanged += (_, _) =>
         {
             chosen.Clear();
@@ -437,9 +533,21 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
             Padding = new(4),
             Child = picker,
         };
-        var stack = new StackPanel();
-        stack.Children.Add(intro);
         stack.Children.Add(well);
+
+        var lockingAll = items.SelectMany(i => i.LockingProcesses ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (lockingAll.Count > 0)
+        {
+            var chk = new CheckBox
+            {
+                Content = Ui.Wrap(Loc.T("pg.deep.closelock", string.Join(", ", lockingAll.Take(3))), Ui.Small, "Texto"),
+                IsChecked = true,
+                Margin = new(0, 10, 0, 0),
+            };
+            chk.Checked += (_, _) => onCloseLocking(true);
+            chk.Unchecked += (_, _) => onCloseLocking(false);
+            stack.Children.Add(chk);
+        }
         return stack;
     }
 

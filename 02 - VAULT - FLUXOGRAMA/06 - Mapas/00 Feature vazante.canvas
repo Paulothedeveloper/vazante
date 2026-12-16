@@ -74,7 +74,7 @@
 			"y": 320,
 			"width": 440,
 			"height": 170,
-			"text": "### entrada: src/Vazante.App/Program.cs\n`src/Vazante.App/Program.cs:12`\nPonto de entrada STAThread. Decide fluxo de instalacao (`--install`/`--uninstall`), sandbox (`VAZANTE_SANDBOX`), trava unica `OpLock` e modo elevado (`Startup.Decide`).",
+			"text": "### entrada: src/Vazante.App/Program.cs\n`src/Vazante.App/Program.cs:12`\nPonto de entrada STAThread. Decide fluxo de instalacao (`--install`/`--uninstall`), auxiliar elevado de sobras (`--limpar-sobras`), sandbox (`VAZANTE_SANDBOX`), trava unica `OpLock` e modo elevado (`Startup.Decide`).",
 			"color": "6"
 		},
 		{
@@ -104,7 +104,7 @@
 			"y": 550,
 			"width": 440,
 			"height": 170,
-			"text": "### tela: Shell\n`src/Vazante.App/Shell.cs:19`\nJanela principal com trilho de 9 areas (overview, storage, cleanup, recycle, organize, programs, recovery, performance, activity), tema, idioma e camada de dialogos.",
+			"text": "### tela: Shell\n`src/Vazante.App/Shell.cs:19`, `src/Vazante.App/SettingsScreen.cs:11`, `src/Vazante.App/AppTheme.cs:17`\nJanela principal com trilho de 10 areas (overview, storage, cleanup, recycle, organize, programs, recovery, performance, activity, settings), 5 temas WCAG AA, idioma, menus de contexto estilo Explorer e camada de dialogos.",
 			"color": "6"
 		},
 		{
@@ -114,7 +114,7 @@
 			"y": 980,
 			"width": 440,
 			"height": 170,
-			"text": "### Motor seguro de limpeza, armazenamento, programas, processos e atualizacao\n`src/Vazante.Core/Journal.cs:7`, `src/Vazante.Core/Batches.cs:18`, `src/Vazante.Core/StorageAdvisor.cs:42`, `src/Vazante.Core/DeepUninstall.cs:9`, `src/Vazante.Core/ProcessControl.cs:15`, `src/Vazante.Core/AppUpdater.cs:31`\nRegistra diario antes de mover para quarentena, classifica importancia de arquivos/pastas no Armazenamento, limpa sobras de programas com backup `.reg` (`src/Vazante.Core/RegBackup.cs:10`), gerencia processos com guarda anti-BSOD e verifica atualizacoes sob demanda via GitHub Releases com SHA-256."
+			"text": "### Motor seguro de limpeza, armazenamento, programas, processos e atualizacao\n`src/Vazante.Core/Journal.cs:7`, `src/Vazante.Core/Batches.cs:18`, `src/Vazante.Core/FileOps.cs:27`, `src/Vazante.Core/SmartCleanup.cs:8`, `src/Vazante.Core/StorageAdvisor.cs:42`, `src/Vazante.Core/DeepUninstall.cs:20`, `src/Vazante.Core/ProcessControl.cs:15`, `src/Vazante.Core/AppUpdater.cs:31`\nRegistra diario antes de mover para quarentena, executa operacoes Explorer seguras (Mover, Renomear, Lixeira), descobre caches inteligentes de apps/sites/GPU/Dev, classifica importancia no Armazenamento, limpa sobras com elevacao UAC opcional e backup `.reg` (`src/Vazante.Core/RegBackup.cs:10`), gerencia processos com guarda anti-BSOD e verifica atualizacoes sob demanda via GitHub Releases com SHA-256."
 		},
 		{
 			"id": "a1b2c3d4e5f60708",

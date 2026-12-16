@@ -1,22 +1,38 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Vazante.Core;
 
 namespace Vazante.App;
 
 internal sealed class CleanupScreen(Shell shell) : Screen(shell)
 {
+    const int MaxInspectRows = 500;
     public override string Id => "cleanup";
     protected override string? Description => Loc.T("desc.cleanup");
+
+    static readonly (CleanupCategory? Value, string Key)[] CategoryOptions =
+    [
+        (null, "filter.all"),
+        (CleanupCategory.BrowsersAndSites, "cl.cat.BrowsersAndSites"),
+        (CleanupCategory.AppsAndSoftware, "cl.cat.AppsAndSoftware"),
+        (CleanupCategory.GamesAndGpu, "cl.cat.GamesAndGpu"),
+        (CleanupCategory.SystemAndLogs, "cl.cat.SystemAndLogs"),
+        (CleanupCategory.DevTools, "cl.cat.DevTools"),
+    ];
 
     IReadOnlyList<CachePreview> caches = [];
     IReadOnlyList<Batch> batches = [];
     IReadOnlyList<RegBackupRecord> regBackups = [];
     bool quarantine;
+    bool syncing;
     string filter = "";
+    CleanupCategory? categoryFilter;
     // Redesenhar (aviso dispensado, idioma, aba, reanalise) nao pode remarcar o que o usuario tirou.
     readonly HashSet<string> unchecked_ = [];
+    readonly HashSet<string> checkedReview_ = [];
 
     // Reanalisa a cada visita: a confirmacao mostra quantidade e tamanho, que nao podem ser de horas atras.
     public override void Shown()
@@ -49,12 +65,51 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
     static string Name(CacheDef def) => Strings.All.ContainsKey("cache." + def.Id) ? Loc.T("cache." + def.Id) : def.Name;
 
     ListBox? list;
+    Button? move, toggle, inspectBtn, catBtn, restore, delete, open;
 
-    protected override IEnumerable<UIElement> Tabs() =>
-    [
-        Ui.Tab("cl.caches", Loc.T("cl.caches"), "cl", !quarantine, () => Switch(false), "Modo"),
-        Ui.Tab("cl.quarantine", Loc.T("cl.quarantine", Loc.Number(batches.Count + StandaloneRegs().Count)), "cl", quarantine, () => Switch(true), "Modo"),
-    ];
+    protected override IEnumerable<UIElement> Tabs()
+    {
+        yield return Ui.Tab("cl.caches", Loc.T("cl.caches"), "cl", !quarantine, () => Switch(false), "Modo");
+        yield return Ui.Tab("cl.quarantine", Loc.T("cl.quarantine", Loc.Number(batches.Count + StandaloneRegs().Count)), "cl", quarantine, () => Switch(true), "Modo");
+        if (!quarantine && caches.Count > 0)
+            yield return catBtn = BuildCategoryMenu();
+    }
+
+    Button BuildCategoryMenu()
+    {
+        var menu = new ContextMenu();
+        foreach (var (val, key) in CategoryOptions)
+        {
+            var count = val is null ? caches.Count : caches.Count(c => c.Def.Category == val);
+            var bytes = val is null ? caches.Sum(c => c.Bytes) : caches.Where(c => c.Def.Category == val).Sum(c => c.Bytes);
+            var label = val is null ? Loc.T(key) : $"{Loc.T(key)} ({Loc.Number(count)}, {Loc.Bytes(bytes)})";
+            var item = new MenuItem { Header = label, Tag = val };
+            item.Click += (_, _) => SetCategoryFilter(val);
+            menu.Items.Add(item);
+        }
+        Button? btn = null;
+        btn = Ui.Button("cl.catfilter", CategoryButtonLabel(), () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        });
+        btn.Margin = new(12, 0, 8, 8);
+        btn.ContextMenu = menu;
+        return btn;
+    }
+
+    string CategoryButtonLabel()
+    {
+        var key = CategoryOptions.FirstOrDefault(o => o.Value == categoryFilter).Key ?? "filter.all";
+        return Loc.T("cl.cat.btn", Loc.T(key));
+    }
+
+    internal void SetCategoryFilter(CleanupCategory? next)
+    {
+        if (categoryFilter == next) return;
+        categoryFilter = next;
+        Render();
+    }
 
     Button Analyze(string? style = null) => Ui.Button("analyze", Loc.T("analyze"), () => { Notice = null; _ = Refresh(); }, style);
 
@@ -63,10 +118,22 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         if (!quarantine)
         {
             if (caches.Count == 0) yield break;
-            yield return move = Ui.Button("cl.move", Loc.T("cl.move", Loc.Bytes(0)), () => { _ = Quarantine(); }, "Primario");
+            yield return move = Ui.Button("cl.move", Loc.T("cl.move", Loc.Bytes(0)), () => { _ = Quarantine(Chosen); }, "Primario");
+            yield return inspectBtn = Ui.Button("cl.inspect", Loc.T("cl.inspect"), () => { _ = InspectFocusedAsync(); });
+            inspectBtn.Offer(false);
             yield return toggle = Ui.Button("cl.toggle", Loc.T("sel.none"), ToggleAll);
             yield return Analyze();
-            var box = Ui.Search(Loc.T("filter.list"), filter, text => { filter = text; if (list is not null) list.Items.Filter = Matches; });
+            var box = Ui.Search(Loc.T("filter.list"), filter, text =>
+            {
+                filter = text;
+                if (list is not null)
+                {
+                    syncing = true;
+                    try { list.Items.Filter = Matches; }
+                    finally { syncing = false; }
+                    Update();
+                }
+            });
             box.Width = 200;
             yield return box;
             yield break;
@@ -79,8 +146,6 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         qbox.Width = 200;
         yield return qbox;
     }
-
-    Button? move, toggle, restore, delete, open;
 
     void ToggleAll()
     {
@@ -95,13 +160,24 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         Shell.Dispatcher.BeginInvoke(Swap);
     }
 
-    bool Matches(object item) => string.IsNullOrWhiteSpace(filter)
-        || (item is Row r && (r.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
-            || r.Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase)));
+    bool Matches(object item)
+    {
+        if (item is not Row r) return false;
+        if (!quarantine && categoryFilter is { } wanted && r.Tag is CachePreview cp && cp.Def.Category != wanted)
+            return false;
+        return string.IsNullOrWhiteSpace(filter)
+            || r.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
+            || r.Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
+            || r.Info.Contains(filter, StringComparison.CurrentCultureIgnoreCase);
+    }
 
     List<CachePreview> Chosen => list?.Selected<CachePreview>().ToList() ?? [];
+    CachePreview? FocusedCache => (list?.SelectedItem as Row)?.Tag as CachePreview;
     Batch? Batch => (list?.SelectedItem as Row)?.Tag as Batch;
     RegBackupRecord? SelectedReg => (list?.SelectedItem as Row)?.Tag as RegBackupRecord;
+
+    bool ShouldSelectByDefault(CacheDef def) =>
+        def.Risk == CleanupRisk.Safe ? !unchecked_.Contains(def.Id) : checkedReview_.Contains(def.Id);
 
     void Update()
     {
@@ -109,13 +185,14 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         {
             var chosen = Chosen;
             move.Content = Loc.T("cl.move", Loc.Bytes(chosen.Sum(c => c.Bytes)));
-            System.Windows.Automation.AutomationProperties.SetName(move, (string)move.Content);
+            AutomationProperties.SetName(move, (string)move.Content);
             move.Offer(chosen.Count > 0 && !Shell.Busy);
+            inspectBtn?.Offer((FocusedCache is not null || chosen.Count > 0 || list?.Items.Count > 0) && !Shell.Busy);
             if (toggle is not null && list is not null)
             {
                 var label = Loc.T(list.Items.Count > 0 && chosen.Count == list.Items.Count ? "sel.none" : "sel.all");
                 toggle.Content = label;
-                System.Windows.Automation.AutomationProperties.SetName(toggle, label);
+                AutomationProperties.SetName(toggle, label);
             }
         }
         else if (restore is not null)
@@ -128,6 +205,103 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         }
     }
 
+    string BuildSmartSummary()
+    {
+        var totalBytes = caches.Sum(c => c.Bytes);
+        var parts = new List<string> { Loc.T("cl.smart.total", Loc.Bytes(totalBytes), Loc.Number(caches.Count)) };
+        foreach (var cat in new[] { CleanupCategory.BrowsersAndSites, CleanupCategory.AppsAndSoftware, CleanupCategory.GamesAndGpu, CleanupCategory.SystemAndLogs, CleanupCategory.DevTools })
+        {
+            var b = caches.Where(c => c.Def.Category == cat).Sum(c => c.Bytes);
+            if (b > 0) parts.Add($"{Loc.T("cl.cat." + cat)}: {Loc.Bytes(b)}");
+        }
+        return string.Join(" · ", parts);
+    }
+
+    internal async Task InspectFocusedAsync()
+    {
+        var target = FocusedCache ?? Chosen.FirstOrDefault() ?? (list is { Items.Count: > 0 } ? (list.Items[0] as Row)?.Tag as CachePreview : null);
+        if (target is null) return;
+        await InspectCacheAsync(target);
+    }
+
+    internal async Task InspectCacheAsync(CachePreview preview)
+    {
+        await Shell.InfoWide(() => Loc.T("cl.inspect.title", Name(preview.Def)), () => BuildInspector(preview));
+    }
+
+    UIElement BuildInspector(CachePreview preview)
+    {
+        var stack = new StackPanel();
+        var riskColor = preview.Def.Risk == CleanupRisk.Safe ? "RecGood" : "RecPartial";
+        var riskText = Ui.Wrap(Loc.T("cl.inspect.meta",
+            Loc.T("cl.cat." + preview.Def.Category),
+            Loc.T("cl.risk." + preview.Def.Risk),
+            Loc.Number(preview.Files.Count),
+            Loc.Bytes(preview.Bytes)), Ui.Small, riskColor);
+        riskText.FontWeight = FontWeights.SemiBold;
+        riskText.Margin = new(0, 0, 0, 6);
+        stack.Children.Add(riskText);
+
+        var dirLine = Ui.Wrap(preview.Def.Dir, Ui.Small, "Texto2");
+        dirLine.FontFamily = Ui.Mono;
+        dirLine.Margin = new(0, 0, 0, 8);
+        stack.Children.Add(dirLine);
+
+        var actions = new WrapPanel { Margin = new(0, 0, -8, 10) };
+        actions.Children.Add(Ui.Button("cl.insp.copy", Loc.T("copy.path"), () => Ui.TryCopyText(preview.Def.Dir)));
+        if (Data.Sandbox is null && Directory.Exists(preview.Def.Dir))
+            actions.Children.Add(Ui.Button("cl.insp.open", Loc.T("st.open"), () => Ui.Explore(Data, preview.Def.Dir)));
+        stack.Children.Add(actions);
+
+        var ordered = preview.Files.OrderByDescending(f => f.Size).ToList();
+        var shown = ordered.Take(MaxInspectRows).Select(f =>
+        {
+            var rel = Path.GetRelativePath(preview.Def.Dir, Path.GetDirectoryName(f.Path) ?? preview.Def.Dir);
+            return new Row
+            {
+                Title = Path.GetFileName(f.Path),
+                Icon = FileIcons.ForFile(f.Path),
+                IconWidth = FileIcons.BadgeWidth,
+                Detail = rel == "." ? Path.GetFileName(preview.Def.Dir) : rel,
+                Extra = Loc.Date(f.ModifiedUtc),
+                Value = Loc.Bytes(f.Size),
+                SortExtra = f.ModifiedUtc.Ticks,
+                SortValue = f.Size,
+                Tag = f,
+            };
+        }).ToList();
+
+        var fileList = Ui.List(Name(preview.Def), shown, new Cols("col.name", detail: ("col.folder", 0), extra: ("col.modified", 140), value: ("col.size", 104)));
+        fileList.Height = 260;
+        Ui.AttachContextMenu(fileList, row =>
+        {
+            if (row?.Tag is not FileEntry fe) return null;
+            var menu = new ContextMenu();
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.explorer"), () => Ui.ExploreSelect(Data, fe.Path, isDirectory: false), enabled: Data.Sandbox is null));
+            menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => Ui.TryCopyText(fe.Path)));
+            return menu;
+        });
+
+        var well = new Border
+        {
+            Background = Ui.Brush("Fundo"),
+            BorderBrush = Ui.Brush("Borda"),
+            BorderThickness = new(1),
+            CornerRadius = new(8),
+            Padding = new(4),
+            Child = fileList,
+        };
+        stack.Children.Add(well);
+
+        if (ordered.Count > MaxInspectRows)
+        {
+            var note = Ui.Wrap(Loc.T("cl.inspect.more", Loc.Number(MaxInspectRows), Loc.Number(ordered.Count)), Ui.Small, "Texto2");
+            note.Margin = new(0, 8, 0, 0);
+            stack.Children.Add(note);
+        }
+        return stack;
+    }
+
     protected override UIElement Body()
     {
         UIElement body;
@@ -136,26 +310,72 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             list = caches.Count == 0 ? null : Ui.List(Loc.T("cl.caches"), caches.Select(p => new Row
             {
                 Title = Name(p.Def),
-                Detail = p.Def.Dir,
-                Info = Loc.Number(p.Files.Count),
-                InfoFont = Ui.Mono,
+                Icon = FileIcons.Folder(wideSlot: false),
+                IconWidth = FileIcons.FolderWidth,
+                Detail = $"{Loc.T("cl.cat." + p.Def.Category)} · {p.Def.Dir}",
+                Info = Loc.T("cl.risk." + p.Def.Risk),
+                InfoForeground = Ui.Brush(p.Def.Risk == CleanupRisk.Safe ? "RecGood" : "RecPartial"),
+                InfoWeight = FontWeights.SemiBold,
+                SortInfo = (long)p.Def.Risk,
+                Extra = Loc.Number(p.Files.Count),
                 Value = Loc.Bytes(p.Bytes),
-                SortInfo = p.Files.Count,
+                SortExtra = p.Files.Count,
                 SortValue = p.Bytes,
                 Tag = p,
-            }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.files", 120), value: ("col.size", 120), checks: true));
+            }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.safety", 136), extra: ("col.files", 96), value: ("col.size", 112), checks: true));
+
             if (list is not null)
             {
                 var shown = list;
-                foreach (var row in shown.Items.Cast<Row>())
-                    if (!unchecked_.Contains(((CachePreview)row.Tag!).Def.Id)) shown.SelectedItems.Add(row);
+                syncing = true;
+                try
+                {
+                    shown.Items.Filter = Matches;
+                    foreach (var row in shown.Items.Cast<Row>())
+                        if (ShouldSelectByDefault(((CachePreview)row.Tag!).Def)) shown.SelectedItems.Add(row);
+                }
+                finally { syncing = false; }
                 shown.SelectionChanged += (_, e) =>
                 {
-                    foreach (Row row in e.RemovedItems) unchecked_.Add(((CachePreview)row.Tag!).Def.Id);
-                    foreach (Row row in e.AddedItems) unchecked_.Remove(((CachePreview)row.Tag!).Def.Id);
+                    if (syncing) return;
+                    foreach (Row row in e.RemovedItems)
+                    {
+                        var def = ((CachePreview)row.Tag!).Def;
+                        if (def.Risk == CleanupRisk.Safe) unchecked_.Add(def.Id);
+                        else checkedReview_.Remove(def.Id);
+                    }
+                    foreach (Row row in e.AddedItems)
+                    {
+                        var def = ((CachePreview)row.Tag!).Def;
+                        if (def.Risk == CleanupRisk.Safe) unchecked_.Remove(def.Id);
+                        else checkedReview_.Add(def.Id);
+                    }
                 };
+                shown.MouseDoubleClick += (_, e) =>
+                {
+                    if (e.ChangedButton == MouseButton.Left && shown.SelectedItem is Row { Tag: CachePreview cp })
+                        _ = InspectCacheAsync(cp);
+                };
+                Ui.AttachContextMenu(shown, row =>
+                {
+                    if (row?.Tag is not CachePreview cp || Shell.Busy) return null;
+                    var menu = new ContextMenu();
+                    menu.Items.Add(Ui.MenuAction(Loc.T("cl.inspect"), () => { _ = InspectCacheAsync(cp); }));
+                    menu.Items.Add(Ui.MenuAction(Loc.T("ctx.explorer"), () => Ui.Explore(Data, cp.Def.Dir), enabled: Data.Sandbox is null && Directory.Exists(cp.Def.Dir)));
+                    menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => Ui.TryCopyText(cp.Def.Dir)));
+                    menu.Items.Add(new Separator());
+                    menu.Items.Add(Ui.MenuAction(Loc.T("cl.clean.one"), () => { _ = Quarantine([cp]); }));
+                    return menu;
+                });
+
+                var sum = Ui.MonoLine(BuildSmartSummary(), Ui.Small, "Texto2", FontWeights.Medium);
+                sum.Margin = new(0, 0, 0, 8);
+                body = Ui.Fill(sum.Dock(Dock.Top), list);
             }
-            body = list ?? Ui.Empty(Loc.T("cl.empty"), Analyze("Primario"));
+            else
+            {
+                body = Ui.Empty(Loc.T("cl.empty"), Analyze("Primario"));
+            }
         }
         else
         {
@@ -195,6 +415,18 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             if (list is null) body = Ui.Empty(Loc.T("cl.noquarantine"), Ui.Button("cl.see", Loc.T("cl.see"), () => Switch(false), "Primario"));
             else
             {
+                Ui.AttachContextMenu(list, row =>
+                {
+                    if (row?.Tag is null || Shell.Busy) return null;
+                    var menu = new ContextMenu();
+                    var can = BatchRows.Actionable(Batch) || SelectedReg is not null;
+                    menu.Items.Add(Ui.MenuAction(Loc.T("cl.restore"), () => { _ = Restore(); }, enabled: can));
+                    if (Folder(Batch) is { } folder && Data.Sandbox is null)
+                        menu.Items.Add(Ui.MenuAction(Loc.T("cl.open"), () => Ui.Explore(Data, folder)));
+                    menu.Items.Add(new Separator());
+                    menu.Items.Add(Ui.MenuAction(Loc.T("cl.delete"), () => { _ = Delete(); }, enabled: can, danger: true));
+                    return menu;
+                });
                 var sum = Ui.MonoLine(Loc.T("cl.qsummary", Loc.Bytes(batches.Sum(b => b.Bytes)), Loc.Number(qRows.Count)), Ui.Small, "Texto2", FontWeights.Medium);
                 sum.Margin = new(0, 0, 0, 8);
                 body = Ui.Fill(sum.Dock(Dock.Top), list);
@@ -202,7 +434,9 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         }
         if (list is not null)
         {
-            list.Items.Filter = Matches;
+            syncing = true;
+            try { list.Items.Filter = Matches; }
+            finally { syncing = false; }
             list.SelectionChanged += (_, _) => Update();
         }
         // Quarentena abre com o primeiro lote marcado: as acoes aparecem sem texto explicando.
@@ -211,9 +445,9 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         return body;
     }
 
-    async Task Quarantine()
+    async Task Quarantine(IReadOnlyList<CachePreview> selected)
     {
-        var files = Chosen.SelectMany(p => p.Files).ToList();
+        var files = selected.SelectMany(p => p.Files).ToList();
         if (files.Count == 0) return;
         var bytes = Meter.Total(files);
         if (!await Shell.Confirm(() => Loc.T("cl.confirm.title"), () => Ui.Wrap(Loc.T("cl.confirm.body", Loc.Number(files.Count), Loc.Bytes(bytes))), "cl.confirm.go")) return;

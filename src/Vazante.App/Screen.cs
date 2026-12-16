@@ -7,7 +7,8 @@ using Vazante.Core;
 namespace Vazante.App;
 
 /// <summary>Resultado a mostrar acima do conteudo; os textos sao funcoes para acompanhar o idioma.</summary>
-internal sealed record Notice(Func<string> Text, Func<IReadOnlyList<Row>>? Details = null, bool Failed = false);
+internal sealed record Notice(Func<string> Text, Func<IReadOnlyList<Row>>? Details = null, bool Failed = false,
+    Func<string>? ActionLabel = null, Action? Action = null, string ActionId = "notice.action");
 
 /// <summary>Base das telas: titulo, barra de acoes, aviso e os estados carregando / erro / vazio / conteudo.</summary>
 internal abstract partial class Screen(Shell shell) : IDisposable
@@ -193,11 +194,18 @@ internal abstract partial class Screen(Shell shell) : IDisposable
             Padding = new(12, 8, 8, 8),
             Margin = new(0, 0, 0, 12),
         };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+        if (notice.ActionLabel is not null && notice.Action is not null)
+        {
+            var act = Ui.Button(notice.ActionId, notice.ActionLabel(), notice.Action, "Primario");
+            act.Margin = new(12, 0, 0, 0);
+            actions.Children.Add(act);
+        }
         var dismiss = Ui.Button("dismiss", Loc.T("dismiss"), () => Leave(box));
-        dismiss.Margin = new(12, 0, 0, 0);
-        dismiss.VerticalAlignment = VerticalAlignment.Top;
+        dismiss.Margin = new(8, 0, 0, 0);
+        actions.Children.Add(dismiss);
         var stack = new StackPanel();
-        stack.Children.Add(Ui.Fill(dismiss.Dock(Dock.Right), text));
+        stack.Children.Add(Ui.Fill(actions.Dock(Dock.Right), text));
         if (notice.Details?.Invoke() is { Count: > 0 } rows)
         {
             var list = Ui.List(notice.Text(), rows, new Cols());

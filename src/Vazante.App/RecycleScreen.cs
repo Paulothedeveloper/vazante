@@ -84,6 +84,17 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
                 System.Windows.Automation.AutomationProperties.SetName(toggle, label);
             }
         };
+        Ui.AttachContextMenu(shown, row =>
+        {
+            if (row?.Tag is not RecycleItem rec || Shell.Busy) return null;
+            var targets = Chosen.Count > 0 && Chosen.Contains(rec) ? Chosen : [rec];
+            var menu = new ContextMenu();
+            menu.Items.Add(Ui.MenuAction(Loc.T("rb.restore"), () => { _ = Act(targets, restoring: true); }));
+            menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => Ui.TryCopyText(rec.OriginalPath)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("rb.delete"), () => { _ = Act(targets, restoring: false); }, danger: true));
+            return menu;
+        });
         return Ui.Fill(summary.Dock(Dock.Top), list);
     }
 
