@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.0.0 (2026-12-16)
+
+- **Novo Branding e Logo "Array de Discos" (`Theme.xaml`, `AppTheme.cs`, `Icon.cs`, `vazante.ico`, `splash.png`):**
+  - Nova logo vetorial geométrica representando **3 HDs empilhados** com baias de capacidade graduadas e LEDs de atividade (com variante óptica dedicada `LogoPequeno` alinhada à grade par para nitidez em `16×16`).
+  - Novo ícone do aplicativo (`vazante.ico` em 7 tamanhos de `16×16` a `256×256`), nova tela de abertura (`splash.png`) e kit de marca SVG/PNG completo regenerado em `Vazante - Apresentação`.
+  - Nova paleta principal **Obsidiana Cobalto** (`#0D131C` + ciano de precisão `#56D4EC`) e **Claro Técnico** (`#EFF3F8` + azul cobalto `#0B5EA8`), mantendo os 5 temas oficiais selecionáveis em **Configurações** (todos verificados `>= 4,5:1` WCAG AA).
+- **Novo Navegador de Pastas estilo Windows Explorer (`Shell.Dialogs.cs`, `FileIcons.cs`, `StorageScreen.cs`):**
+  - Diálogo **Escolher pasta** (usado em Armazenamento, Organizar, Mover para..., Recuperação e Exportação) completamente reconstruído no padrão Windows Explorer:
+    - **Painel lateral esquerdo** com **Este Computador**, **Acesso rápido** (Área de Trabalho, Downloads, Documentos, Imagens, Vídeos) e **Unidades** clicáveis em 1 clique.
+    - **Barra superior Explorer** com **Voltar** (`Alt+Left`), **Avançar** (`Alt+Right`), **Subir** (`Alt+Up`/`Backspace`), breadcrumb clicável + **barra de endereço editável** (`Ctrl+L` ou duplo clique para colar qualquer caminho) e **filtro instantâneo** de pastas.
+    - **Lista principal com ícones de HD e Pasta**, formato de arquivo + espaço livre em *Este Computador*, datas de modificação nas subpastas, botão **Nova pasta** inline, botão **Entrar na pasta** e **menu de contexto com botão direito**.
+  - Adicionado também menu **Acesso rápido** direto na faixa superior de **Armazenamento** para saltar em 1 clique para Área de Trabalho, Downloads, Documentos, Imagens e Vídeos.
+
 ## 3.9.0 (2026-12-16)
 
 - **Menu de contexto estilo Windows Explorer (`FileOps.cs`, `Ui.cs`, `StorageScreen.cs`, `ProgramsScreen.cs`, `CleanupScreen.cs`, `RecycleScreen.cs`):**

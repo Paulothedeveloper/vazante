@@ -5,17 +5,22 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 /// <summary>
-/// Gera o .ico, o splash e o kit de marca 3.0 (Atlas de Mares — Margem revelada) a partir do vetor do XAML:
+/// Gera o .ico, o splash e o kit de marca 4.0 (Array de Discos — pilha de 3 HDs) a partir dos vetores:
 /// --icon src\Vazante.App\vazante.ico   |   --brand pasta-do-kit
 /// </summary>
 static class Icon
 {
     static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
-    static Geometry Shape(string key) => (Geometry)Application.Current.Resources[key];
     static Typeface Heavy => new((FontFamily)Application.Current.Resources["Fonte"], FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
 
-    static readonly Brush IconFill = Frozen("#94234A");
-    static readonly Brush IconCut = Frozen("#F4F6FA");
+    static readonly Brush ChassisFill = Frozen("#0D1724");
+    static readonly Brush ChassisBorder = Frozen("#2D4A6B");
+    static readonly Brush DriveBody = Frozen("#EAF2FA");
+    static readonly Brush DriveBodyMid = Frozen("#D4E4F2");
+    static readonly Brush DriveBodyLow = Frozen("#BBD2E8");
+    static readonly Brush SlotCut = Frozen("#0D1724");
+    static readonly Brush LedCyan = Frozen("#56D4EC");
+    static readonly Brush LedMint = Frozen("#4CE0B3");
 
     static Brush Frozen(string hex)
     {
@@ -50,27 +55,63 @@ static class Icon
         File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "splash.png"), Splash());
     }
 
-    /// <summary>Margem revelada: base framboesa profundo #94234A (leitura em taskbar clara e escura) com canal vazado #F4F6FA.</summary>
+    /// <summary>Array de Discos 4.0: chassi escuro cobalto (legivel em taskbar clara e escura) com 3 HDs empilhados e LEDs ativos.</summary>
+    static void DrawDriveStackBadge(DrawingContext dc, bool small)
+    {
+        var rim = new Pen(ChassisBorder, small ? 1.5 : 1.1);
+        rim.Freeze();
+        dc.DrawRoundedRectangle(ChassisFill, rim, new Rect(1.5, 1.5, 29, 29), 6.5, 6.5);
+
+        if (small)
+        {
+            // Versao 16/24px: 3 barras nitidas de HD com LED colorido para leitura instantanea na barra de tarefas
+            (double y, Brush body, double slotW, Brush led)[] bays =
+            [
+                (5.5, DriveBody, 9.5, LedCyan),
+                (13.25, DriveBodyMid, 11.0, LedCyan),
+                (21.0, DriveBodyLow, 7.5, LedMint),
+            ];
+            foreach (var (y, body, slotW, led) in bays)
+            {
+                dc.DrawRoundedRectangle(body, null, new Rect(5, y, 22, 5.5), 1.5, 1.5);
+                dc.DrawRoundedRectangle(SlotCut, null, new Rect(7, y + 1.9, slotW, 1.7), 0.8, 0.8);
+                dc.DrawEllipse(led, null, new Point(23.5, y + 2.75), 1.35, 1.35);
+            }
+            return;
+        }
+
+        // Versao >= 32px: 3 HDs empilhados com chanfro sutil, barra de capacidade graduada e LEDs de atividade
+        (double y, Brush body, double slotW, Brush led)[] fullBays =
+        [
+            (5.4, DriveBody, 10.5, LedCyan),
+            (13.1, DriveBodyMid, 12.2, LedCyan),
+            (20.8, DriveBodyLow, 7.8, LedMint),
+        ];
+        foreach (var (y, body, slotW, led) in fullBays)
+        {
+            dc.DrawRoundedRectangle(body, null, new Rect(5.0, y, 22.0, 5.8), 1.7, 1.7);
+            dc.DrawRoundedRectangle(SlotCut, null, new Rect(7.2, y + 2.0, slotW, 1.8), 0.9, 0.9);
+            dc.DrawEllipse(SlotCut, null, new Point(23.6, y + 2.9), 1.7, 1.7);
+            dc.DrawEllipse(led, null, new Point(23.6, y + 2.9), 1.15, 1.15);
+        }
+    }
+
     static byte[] Mark(int size) => Png(size, size, dc =>
     {
-        var small = size <= 24;
         dc.PushTransform(new ScaleTransform(size / 32.0, size / 32.0));
-        // Fundo interno para que os canais recortados tenham alto contraste sobre qualquer barra de tarefas.
-        var inset = small ? 3.0 : 4.0;
-        dc.DrawRoundedRectangle(IconCut, null, new Rect(inset, inset, 32 - inset * 2, 32 - inset * 2), 4, 4);
-        dc.DrawGeometry(IconFill, null, Shape(small ? "LogoPequeno" : "Logo"));
+        DrawDriveStackBadge(dc, size <= 24);
     });
 
     static byte[] Splash() => Png(480, 280, dc =>
     {
         dc.DrawRectangle(Brush("Fundo"), new Pen(Brush("Borda"), 1), new Rect(0.5, 0.5, 479, 279));
         var name = Text("Vazante", 44, Brush("Texto"));
-        var symbolSize = 64.0;
-        var gap = 16.0;
+        var symbolSize = 68.0;
+        var gap = 18.0;
         var totalW = symbolSize + gap + name.Width;
         var startX = (480 - totalW) / 2;
         dc.PushTransform(new MatrixTransform(symbolSize / 32.0, 0, 0, symbolSize / 32.0, startX, (280 - symbolSize) / 2));
-        dc.DrawGeometry(Brush("Ambar"), null, Shape("Logo"));
+        DrawDriveStackBadge(dc, small: false);
         dc.Pop();
         dc.DrawText(name, new Point(startX + symbolSize + gap, (280 - name.Height) / 2));
     });
@@ -91,7 +132,7 @@ static class Icon
         return stream.ToArray();
     }
 
-    // ---- kit de marca ----
+    // ---- kit de marca 4.0 (Array de Discos) ----
 
     static string Hex(string key)
     {
@@ -107,7 +148,14 @@ static class Icon
         var box = word.Bounds;
         var letters = word.ToString(CultureInfo.InvariantCulture);
         if (letters.StartsWith('F')) letters = letters[2..];
-        const string markPath = "M9,3 H23 A6,6 0 0 1 29,9 V23 A6,6 0 0 1 23,29 H9 A6,6 0 0 1 3,23 V9 A6,6 0 0 1 9,3 Z M8,9 H24 V12 H21 V21 H8 V18 H18 V12 H8 Z";
+
+        const string markPath =
+            "M5,3 H27 A2,2 0 0 1 29,5 V8 A2,2 0 0 1 27,10 H5 A2,2 0 0 1 3,8 V5 A2,2 0 0 1 5,3 Z " +
+            "M6,5.5 H18 V7.5 H6 Z M23.25,6.5 A1.25,1.25 0 1 0 25.75,6.5 A1.25,1.25 0 1 0 23.25,6.5 Z " +
+            "M5,12.5 H27 A2,2 0 0 1 29,14.5 V17.5 A2,2 0 0 1 27,19.5 H5 A2,2 0 0 1 3,17.5 V14.5 A2,2 0 0 1 5,12.5 Z " +
+            "M6,15 H20 V17 H6 Z M23.25,16 A1.25,1.25 0 1 0 25.75,16 A1.25,1.25 0 1 0 23.25,16 Z " +
+            "M5,22 H27 A2,2 0 0 1 29,24 V27 A2,2 0 0 1 27,29 H5 A2,2 0 0 1 3,27 V24 A2,2 0 0 1 5,22 Z " +
+            "M6,24.5 H14.5 V26.5 H6 Z M23.25,25.5 A1.25,1.25 0 1 0 25.75,25.5 A1.25,1.25 0 1 0 23.25,25.5 Z";
 
         static string Symbol(string color, string at) =>
             $"""<g transform="{at}"><path fill="{color}" fill-rule="evenodd" d="{markPath}"/></g>""";
@@ -122,9 +170,9 @@ static class Icon
 
         (string Folder, string? Back, string Mark, string Name)[] versions =
         [
-            ("", null, "#94234A", "#151D2A"),
+            ("", null, "#0B5EA8", "#101926"),
             ("Versoes/Fundo-Escuro", Hex("Fundo"), Hex("Ambar"), Hex("Texto")),
-            ("Versoes/Fundo-Claro", "#F1F3F7", "#94234A", "#151D2A"),
+            ("Versoes/Fundo-Claro", "#EFF3F8", "#0B5EA8", "#101926"),
             ("Versoes/Monocromatico", null, "#000000", "#000000"),
         ];
         foreach (var v in versions)
