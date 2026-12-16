@@ -222,7 +222,9 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
         {
             BorderBrush = Ui.Brush("Borda"),
             BorderThickness = new(1),
-            CornerRadius = new(0),
+            CornerRadius = new(12),
+            Padding = new(2),
+            Background = Ui.Brush("Fundo"),
             SnapsToDevicePixels = true,
             Child = map,
         };
@@ -307,8 +309,8 @@ internal sealed class OverviewScreen(Shell shell) : Screen(shell)
             Background = Ui.Brush("Painel"),
             BorderBrush = Ui.Brush("Borda"),
             BorderThickness = new(1),
-            CornerRadius = new(8),
-            Padding = new(14, 10, 14, 6),
+            CornerRadius = new(14),
+            Padding = new(16, 12, 16, 8),
             Margin = new(0, 12, 0, 0),
             SnapsToDevicePixels = true,
             Child = stack,

@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.2.0 (2026-12-16)
+
+- **Refinamento visual completo estilo macOS (`Theme.xaml`, `Shell.cs`, `Shell.Dialogs.cs`, `OverviewScreen.cs`, `StorageScreen.cs`, `ProgramsScreen.cs`, `Screen.cs`):**
+  - **Cantos arredondados nativos na janela** via Win32 DWM (`DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`).
+  - Fim das bordas grossas/grosseiras (`BordaControle` em todos os botões): agora botões, pílulas de unidade, abas de modo, campo de busca e barra de endereço usam **cantos arredondados suaves (`10`–`12 DIP`)** com contorno discreto (`Borda`) que acende apenas no hover/foco.
+  - Linhas das listas estilo **macOS Finder** (`CornerRadius="9"`, espaçamento suave e anel de seleção fino de `1 DIP`), cards grandes com `CornerRadius="14"`, menus de contexto com `CornerRadius="12"` + sombra de elevação funcional e modais com `CornerRadius="16"`.
+- **Ações completas em `Outros por tipo` (`StorageScreen.cs`):**
+  - Agora a aba **Outros por tipo** oferece na barra superior e no menu de contexto com botão direito: **Ver na pasta** (entra direto na pasta do maior arquivo dentro do Vazante), **Abrir pasta**, **Quarentena** e **Apagar** (Lixeira ou **Apagar como Administrador via UAC**).
+
 ## 4.1.0 (2026-12-16)
 
 - **Seleção múltipla estilo Windows Explorer em Armazenamento (`StorageScreen.cs`, `Ui.cs`):**

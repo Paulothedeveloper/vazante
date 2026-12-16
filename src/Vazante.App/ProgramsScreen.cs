@@ -276,9 +276,9 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
             Background = Ui.Brush("Painel"),
             BorderBrush = Ui.Brush("Borda"),
             BorderThickness = new(1),
-            CornerRadius = new(6),
-            Padding = new(10, 4, 10, 4),
-            MinHeight = 36,
+            CornerRadius = new(10),
+            Padding = new(12, 4, 12, 4),
+            MinHeight = 38,
             VerticalAlignment = VerticalAlignment.Center,
             Child = pathText,
         });

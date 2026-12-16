@@ -136,8 +136,24 @@ internal sealed partial class Shell : Window
         };
         StateChanged += (_, _) => FitMaximized();
         StateChanged += (_, _) => captions["win.max"].Content = Icon_(WindowState == WindowState.Maximized ? "M3,1 H9 V7 M1,3 H7 V9 H1 Z" : "M1,1 H9 V9 H1 Z");
+        SourceInitialized += (_, _) => ApplyRoundedWindowCorners();
 
         Rebuild();
+    }
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    void ApplyRoundedWindowCorners()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            var pref = 2; // DWMWCP_ROUND (cantos arredondados nativos estilo macOS / Windows 11)
+            _ = DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref pref, sizeof(int));
+        }
+        catch (Exception) { }
     }
 
     void SetLanguage(string language)

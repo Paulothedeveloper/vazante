@@ -184,7 +184,7 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
     }
 
     ListBox? list;
-    Button? enter, up, backBtn, forwardBtn, open, moveBtn, quarantine, deleteBtn, details, safetyBtn, copyBtn;
+    Button? enter, gotoBtn, up, backBtn, forwardBtn, open, moveBtn, quarantine, deleteBtn, details, safetyBtn, copyBtn;
     TextBlock? summaryTextBlock;
 
     // De onde: unidades, acesso rapido e pasta na mesma linha.
@@ -264,8 +264,14 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         details.Offer(false);
         if (view == "st.other")
         {
+            yield return gotoBtn = Ui.Button("st.goto", Loc.T("st.goto"), GoToTypeFolder);
+            gotoBtn.Offer(false);
             yield return open = Ui.Button("st.open", Loc.T("st.open"), Explore);
             open.Offer(false);
+            yield return quarantine = Ui.Button("st.quarantine", Loc.T("st.quarantine"), () => { _ = QuarantineSelected(); });
+            quarantine.Offer(false);
+            yield return deleteBtn = Ui.Button("st.delete", Loc.T("ctx.delete"), () => { _ = DeleteSelectedAsync(); }, "Perigo");
+            deleteBtn.Offer(false);
         }
         else if (view == "st.largest")
         {
@@ -694,6 +700,14 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
     }
 
+    void GoToTypeFolder()
+    {
+        if (list?.SelectedItem is not Row { Tag: TypeTotal type } || string.IsNullOrWhiteSpace(type.Largest)) return;
+        var dir = Path.GetDirectoryName(type.Largest);
+        if (string.IsNullOrWhiteSpace(dir)) return;
+        NavigateToPath(dir, recordHistory: true);
+    }
+
     List<(string Path, bool IsDir, long Bytes)> SelectedFileSystemItems()
     {
         var items = new List<(string, bool, long)>();
@@ -702,6 +716,13 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         {
             if (obj is Row { Tag: FileEntry file }) items.Add((file.Path, false, file.Size));
             else if (obj is Row { Tag: DirNode dir }) items.Add((dir.Path, true, dir.Bytes));
+            else if (obj is Row { Tag: TypeTotal type } && !string.IsNullOrWhiteSpace(type.Largest))
+            {
+                long sz = 0;
+                try { if (File.Exists(type.Largest)) sz = new FileInfo(type.Largest).Length; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                items.Add((type.Largest, false, sz));
+            }
         }
         return items;
     }
@@ -982,8 +1003,18 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         }
         if (row.Tag is TypeTotal type)
         {
-            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.explorer"), () => Ui.ExploreSelect(Data, type.Largest, isDirectory: false), enabled: Data.Sandbox is null && !string.IsNullOrWhiteSpace(type.Largest)));
-            menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => CopyPath(type.Largest), enabled: !string.IsNullOrWhiteSpace(type.Largest)));
+            var hasFile = !string.IsNullOrWhiteSpace(type.Largest);
+            var canMod = hasFile && CanModifyPath(type.Largest, isDir: false);
+            var canQ = hasFile && CanDirectQuarantineItem(type.Largest, isDir: false);
+            var canAdmin = hasFile && CanAdminDeletePath(type.Largest);
+            menu.Items.Add(Ui.MenuAction(Loc.T("st.goto"), GoToTypeFolder, enabled: hasFile));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.explorer"), () => Ui.ExploreSelect(Data, type.Largest, isDirectory: false), enabled: Data.Sandbox is null && hasFile));
+            menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => CopyPath(type.Largest), enabled: hasFile));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("st.quarantine"), () => { _ = QuarantineSelected(); }, enabled: canQ));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ctx.delete"), () => { _ = DeleteSelectedAsync(); }, enabled: canMod || canAdmin, danger: true));
+            if (canAdmin && !canMod)
+                menu.Items.Add(Ui.MenuAction(Loc.T("ctx.admindel"), () => { _ = AdminDeleteSelectedAsync(); }, danger: true));
             menu.Items.Add(new Separator());
             menu.Items.Add(Ui.MenuAction(Loc.T("st.details"), () => { _ = ShowDetails(); }));
             return menu;
@@ -1063,9 +1094,9 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
                 Background = Ui.Brush("Painel"),
                 BorderBrush = Ui.Brush("Borda"),
                 BorderThickness = new(1),
-                CornerRadius = new(6),
-                Padding = new(8, 2, 10, 2),
-                MinHeight = 36,
+                CornerRadius = new(10),
+                Padding = new(10, 2, 12, 2),
+                MinHeight = 38,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             address.MouseLeftButtonDown += (_, e) =>
@@ -1384,9 +1415,14 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
         current.Items.Filter = Matches;
         current.SelectionChanged += (_, _) =>
         {
-            var hasRow = current.SelectedItem is Row { Tag: TypeTotal };
+            var type = (current.SelectedItem as Row)?.Tag as TypeTotal;
+            var hasRow = type is not null;
+            var hasFile = hasRow && !string.IsNullOrWhiteSpace(type!.Largest);
             details?.Offer(hasRow && !Shell.Busy);
-            open?.Offer(hasRow && Data.Sandbox is null && !Shell.Busy);
+            gotoBtn?.Offer(hasFile && !Shell.Busy);
+            open?.Offer(hasFile && Data.Sandbox is null && !Shell.Busy);
+            quarantine?.Offer(hasFile && CanDirectQuarantineItem(type!.Largest, isDir: false));
+            deleteBtn?.Offer(hasFile && (CanModifyPath(type!.Largest, isDir: false) || CanAdminDeletePath(type!.Largest)));
         };
         current.MouseDoubleClick += (_, e) => { if (e.ChangedButton == MouseButton.Left && current.SelectedItem is Row { Tag: TypeTotal }) _ = ShowDetails(); };
         AttachNavigationKeys(current);
