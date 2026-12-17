@@ -294,6 +294,30 @@ internal static class Ui
                 if (FindColsHost(thumb) is not { } host) return;
                 host.Cols.ResetWidths();
             }));
+        // Rolagem controlada em pixels (~1 linha por clique da rodinha) em todas as listas.
+        EventManager.RegisterClassHandler(typeof(ListBox), UIElement.PreviewMouseWheelEvent,
+            new MouseWheelEventHandler((s, e) =>
+            {
+                if (e.Handled || s is not ListBox lb || FindScrollViewer(lb) is not { ScrollableHeight: > 0 } sv) return;
+                var delta = -e.Delta * 0.34;
+                var next = Math.Clamp(sv.VerticalOffset + delta, 0, sv.ScrollableHeight);
+                if (Math.Abs(next - sv.VerticalOffset) > 0.1)
+                {
+                    sv.ScrollToVerticalOffset(next);
+                    e.Handled = true;
+                }
+            }));
+    }
+
+    static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer sv) return sv;
+            if (FindScrollViewer(child) is { } found) return found;
+        }
+        return null;
     }
 
     static (Cols Cols, double HeaderWidth)? FindColsHost(DependencyObject node)
@@ -651,7 +675,7 @@ internal static class Ui
             MinWidth = 38,
             MinHeight = 36,
             Margin = new(0, 0, 4, 0),
-            Tag = label,
+            ToolTip = label,
         };
         AutomationProperties.SetAutomationId(btn, id);
         AutomationProperties.SetName(btn, label);

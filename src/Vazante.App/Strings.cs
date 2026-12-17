@@ -666,5 +666,16 @@ internal static class Strings
         ["rc.int.verified"] = ["Verificado", "Verified", "Verificado", "Vérifié", "Geprüft"],
         ["rc.int.header"] = ["Cabeçalho válido", "Valid header", "Cabecera válida", "En-tête valide", "Header gültig"],
         ["rc.int.corrupted"] = ["Corrompido", "Corrupted", "Dañado", "Corrompu", "Beschädigt"],
+
+        // Remocao forcada de programas e barra limpa de Recuperacao (4.5.0)
+        ["pg.force"] = ["Remover à força...", "Force remove...", "Forzar eliminación...", "Forcer la suppression...", "Entfernung erzwingen..."],
+        ["pg.force.title"] = ["Remover {0} à força?", "Force remove {0}?", "¿Forzar eliminación de {0}?", "Forcer la suppression de {0} ?", "{0} zwangsweise entfernen?"],
+        ["pg.force.body"] = ["O Vazante encontrou {0} {0|item|itens} ({1}), incluindo a pasta raiz de instalação e a entrada do Registro. Os arquivos vão para a Quarentena reversível e as chaves removidas ganham backup .reg.", "Vazante found {0} {0|item|items} ({1}), including the root install folder and Registry entry. Files move to reversible Quarantine and removed keys get a .reg backup.", "Vazante encontró {0} {0|elemento|elementos} ({1}), incluida la carpeta raíz y el Registro. Los archivos van a Cuarentena reversible con copia .reg.", "Vazante a trouvé {0} {0|élément|éléments} ({1}), dont le dossier d’installation et le Registre. Les fichiers vont en Quarantaine réversible avec sauvegarde .reg.", "Vazante fand {0} {0|Element|Elemente} ({1}) samt Installationsordner und Registrierung. Dateien gehen in die umkehrbare Quarantäne mit .reg-Sicherung."],
+        ["pg.force.go"] = ["Remover pasta e registro", "Remove folder and registry", "Quitar carpeta y registro", "Supprimer dossier et registre", "Ordner und Registrierung entfernen"],
+        ["pg.failed.force"] = ["O desinstalador oficial de {0} não abriu. Use Remover à força para limpar a pasta raiz, sobras e entrada do Registro.", "The official uninstaller for {0} failed to open. Use Force remove to clean the install folder, leftovers and Registry entry.", "El desinstalador oficial de {0} no abrió. Use Forzar eliminación para limpiar la carpeta raíz y el Registro.", "Le désinstalleur officiel de {0} ne s’est pas ouvert. Utilisez Forcer la suppression pour nettoyer dossier et Registre.", "Der offizielle Deinstaller für {0} startete nicht. Nutzen Sie Entfernung erzwingen für Ordner und Registrierung."],
+        ["pg.none.force"] = ["{0} não tem desinstalador oficial. Use Remover à força para limpar a pasta raiz e a entrada do Registro.", "{0} has no official uninstaller. Use Force remove to clean the install folder and Registry entry.", "{0} no tiene desinstalador oficial. Use Forzar eliminación para limpiar la carpeta raíz y el Registro.", "{0} n’a pas de désinstalleur officiel. Utilisez Forcer la suppression pour nettoyer dossier et Registre.", "{0} hat keinen offiziellen Deinstaller. Nutzen Sie Entfernung erzwingen für Ordner und Registrierung."],
+        ["rc.drive"] = ["Unidade: {0}", "Drive: {0}", "Unidad: {0}", "Lecteur : {0}", "Laufwerk: {0}"],
+        ["rc.modes"] = ["Modos de varredura", "Scan modes", "Modos de análisis", "Modes d’analyse", "Suchmodi"],
+        ["rc.folder"] = ["Pasta: {0}", "Folder: {0}", "Carpeta: {0}", "Dossier : {0}", "Ordner: {0}"],
     };
 }
