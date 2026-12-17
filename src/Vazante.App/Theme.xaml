@@ -618,11 +618,44 @@
 
     <BooleanToVisibilityConverter x:Key="Visivel"/>
 
+    <!-- Alca divisoria arrastavel entre colunas do cabecalho (estilo Windows Explorer) -->
+    <Style x:Key="DivisorColuna" TargetType="Thumb">
+        <Setter Property="Width" Value="8"/>
+        <Setter Property="HorizontalAlignment" Value="Right"/>
+        <Setter Property="VerticalAlignment" Value="Stretch"/>
+        <Setter Property="Margin" Value="0,4,-4,4"/>
+        <Setter Property="Cursor" Value="SizeWE"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Panel.ZIndex" Value="4"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Thumb">
+                    <Grid Background="Transparent">
+                        <Border x:Name="bar" Width="1" HorizontalAlignment="Center" CornerRadius="1" Background="{DynamicResource Borda}" Opacity="0.6" SnapsToDevicePixels="True"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bar" Property="Width" Value="2"/>
+                            <Setter TargetName="bar" Property="Background" Value="{DynamicResource BordaControle}"/>
+                            <Setter TargetName="bar" Property="Opacity" Value="1"/>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="bar" Property="Width" Value="2"/>
+                            <Setter TargetName="bar" Property="Background" Value="{DynamicResource Ambar}"/>
+                            <Setter TargetName="bar" Property="Opacity" Value="1"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Linha de tabela: valores numericos em IBM Plex Mono 16 / 500 -->
     <DataTemplate x:Key="Linha1">
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="{Binding Tag.TitleWidth, RelativeSource={RelativeSource AncestorType=ListBox}, FallbackValue=*}"/>
                 <ColumnDefinition Width="{Binding Tag.DetailWidth, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
                 <ColumnDefinition Width="{Binding Tag.InfoWidth, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
                 <ColumnDefinition Width="{Binding Tag.ExtraWidth, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
@@ -670,14 +703,14 @@
                         <Grid x:Name="cabecalho" DockPanel.Dock="Top" Height="32" Margin="{Binding Tag.HeaderMargin, RelativeSource={RelativeSource TemplatedParent}}"
                               Visibility="{Binding Tag.Header, RelativeSource={RelativeSource TemplatedParent}, FallbackValue=Collapsed, TargetNullValue=Collapsed}">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="{Binding Tag.TitleWidth, RelativeSource={RelativeSource TemplatedParent}, FallbackValue=*}"/>
                                 <ColumnDefinition Width="{Binding Tag.DetailWidth, RelativeSource={RelativeSource TemplatedParent}}"/>
                                 <ColumnDefinition Width="{Binding Tag.InfoWidth, RelativeSource={RelativeSource TemplatedParent}}"/>
                                 <ColumnDefinition Width="{Binding Tag.ExtraWidth, RelativeSource={RelativeSource TemplatedParent}}"/>
                                 <ColumnDefinition Width="{Binding Tag.ValueWidth, RelativeSource={RelativeSource TemplatedParent}}"/>
                             </Grid.ColumnDefinitions>
                             <Button Grid.Column="0" Style="{StaticResource Cabecalho}" Command="{Binding Tag.SortCommand, RelativeSource={RelativeSource TemplatedParent}}" CommandParameter="0"
-                                    Visibility="{Binding Tag.TitleVis, RelativeSource={RelativeSource TemplatedParent}}"
+                                    Visibility="{Binding Tag.TitleVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="0,0,6,0"
                                     AutomationProperties.Name="{Binding Tag.TitleSortName, RelativeSource={RelativeSource TemplatedParent}}">
                                 <DockPanel>
                                     <Path DockPanel.Dock="Right" Data="{Binding Tag.TitleSortGeo, RelativeSource={RelativeSource TemplatedParent}}" Visibility="{Binding Tag.TitleSortVis, RelativeSource={RelativeSource TemplatedParent}}"
@@ -685,8 +718,9 @@
                                     <TextBlock Text="{Binding Tag.TitleHead, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tag.TitleHead, RelativeSource={RelativeSource TemplatedParent}}"/>
                                 </DockPanel>
                             </Button>
+                            <Thumb Grid.Column="0" Style="{StaticResource DivisorColuna}" Tag="0" Visibility="{Binding Tag.Split0Vis, RelativeSource={RelativeSource TemplatedParent}}"/>
                             <Button Grid.Column="1" Style="{StaticResource Cabecalho}" Command="{Binding Tag.SortCommand, RelativeSource={RelativeSource TemplatedParent}}" CommandParameter="1"
-                                    Visibility="{Binding Tag.DetailVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,0,0"
+                                    Visibility="{Binding Tag.DetailVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,6,0"
                                     AutomationProperties.Name="{Binding Tag.DetailSortName, RelativeSource={RelativeSource TemplatedParent}}">
                                 <DockPanel>
                                     <Path DockPanel.Dock="Right" Data="{Binding Tag.DetailSortGeo, RelativeSource={RelativeSource TemplatedParent}}" Visibility="{Binding Tag.DetailSortVis, RelativeSource={RelativeSource TemplatedParent}}"
@@ -694,8 +728,9 @@
                                     <TextBlock Text="{Binding Tag.DetailHead, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tag.DetailHead, RelativeSource={RelativeSource TemplatedParent}}"/>
                                 </DockPanel>
                             </Button>
+                            <Thumb Grid.Column="1" Style="{StaticResource DivisorColuna}" Tag="1" Visibility="{Binding Tag.Split1Vis, RelativeSource={RelativeSource TemplatedParent}}"/>
                             <Button Grid.Column="2" Style="{StaticResource Cabecalho}" HorizontalContentAlignment="Right" Command="{Binding Tag.SortCommand, RelativeSource={RelativeSource TemplatedParent}}" CommandParameter="2"
-                                    Visibility="{Binding Tag.InfoVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,0,0"
+                                    Visibility="{Binding Tag.InfoVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,6,0"
                                     AutomationProperties.Name="{Binding Tag.InfoSortName, RelativeSource={RelativeSource TemplatedParent}}">
                                 <DockPanel>
                                     <Path DockPanel.Dock="Left" Data="{Binding Tag.InfoSortGeo, RelativeSource={RelativeSource TemplatedParent}}" Visibility="{Binding Tag.InfoSortVis, RelativeSource={RelativeSource TemplatedParent}}"
@@ -703,8 +738,9 @@
                                     <TextBlock Text="{Binding Tag.InfoHead, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tag.InfoHead, RelativeSource={RelativeSource TemplatedParent}}"/>
                                 </DockPanel>
                             </Button>
+                            <Thumb Grid.Column="2" Style="{StaticResource DivisorColuna}" Tag="2" Visibility="{Binding Tag.Split2Vis, RelativeSource={RelativeSource TemplatedParent}}"/>
                             <Button Grid.Column="3" Style="{StaticResource Cabecalho}" HorizontalContentAlignment="Right" Command="{Binding Tag.SortCommand, RelativeSource={RelativeSource TemplatedParent}}" CommandParameter="3"
-                                    Visibility="{Binding Tag.ExtraVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,0,0"
+                                    Visibility="{Binding Tag.ExtraVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,6,0"
                                     AutomationProperties.Name="{Binding Tag.ExtraSortName, RelativeSource={RelativeSource TemplatedParent}}">
                                 <DockPanel>
                                     <Path DockPanel.Dock="Left" Data="{Binding Tag.ExtraSortGeo, RelativeSource={RelativeSource TemplatedParent}}" Visibility="{Binding Tag.ExtraSortVis, RelativeSource={RelativeSource TemplatedParent}}"
@@ -712,6 +748,7 @@
                                     <TextBlock Text="{Binding Tag.ExtraHead, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tag.ExtraHead, RelativeSource={RelativeSource TemplatedParent}}"/>
                                 </DockPanel>
                             </Button>
+                            <Thumb Grid.Column="3" Style="{StaticResource DivisorColuna}" Tag="3" Visibility="{Binding Tag.Split3Vis, RelativeSource={RelativeSource TemplatedParent}}"/>
                             <Button Grid.Column="4" Style="{StaticResource Cabecalho}" HorizontalContentAlignment="Right" Command="{Binding Tag.SortCommand, RelativeSource={RelativeSource TemplatedParent}}" CommandParameter="4"
                                     Visibility="{Binding Tag.ValueVis, RelativeSource={RelativeSource TemplatedParent}}" Margin="12,0,0,0"
                                     AutomationProperties.Name="{Binding Tag.ValueSortName, RelativeSource={RelativeSource TemplatedParent}}">

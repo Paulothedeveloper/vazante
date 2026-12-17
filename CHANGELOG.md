@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.4.0 (2026-12-16)
+
+- **Redimensionamento arrastável de colunas em todas as tabelas (`Theme.xaml`, `Ui.cs`):**
+  - Adicionadas alças divisórias (`DivisorColuna`, cursor `SizeWE`) entre as colunas do cabeçalho em todas as listas do Vazante (**Armazenamento**, **Escolher pasta**, **Programas**, **Limpeza**, **Lixeira**, **Organizar**, **Recuperação**, **Desempenho** e **Atividade**): arraste para ajustar a largura de `Nome`, `Pasta`, `Importância`, `Alterado`, `Tamanho` etc. em tempo real, e dê **duplo clique** na divisória para restaurar as larguras padrão.
+- **Janela `Escolher pasta` ampliada com tamanho real de pastas e divisória lateral (`Shell.Dialogs.cs`):**
+  - Modal ampliado (`760`–`1080 × 460`–`700 DIP`), coluna `Alterado` expandida para `172 DIP` (sem cortar datas), breadcrumb enxuto sem corte na pasta atual e painel lateral redimensionável via `GridSplitter`.
+  - Cálculo assíncrono em background do **tamanho real de cada subpasta** exibido diretamente na coluna **Tamanho** (sem travar a navegação, respeitando junctions e cancelando ao trocar de pasta).
+- **Correção definitiva de `Organizar` (`KnownLocations.cs`):**
+  - Removida a leitura legada de `ORGANIZADOR-*/config.json` e o fallback que bloqueava `Documentos`, `Imagens` e unidades `D:\`/`E:\`/`G:\` inteiras com *"área de outra tarefa de organização"*. Agora todas as pastas pessoais do usuário podem ser organizadas normalmente, preservando integralmente as proteções contra pastas críticas do Windows (`Windows`, `Program Files`, `ProgramData`, `AppData`, raiz de unidade, quarentena e links/junctions).
+
 ## 4.3.0 (2026-12-16)
 
 - **Configurações movido para o topo da janela (`Shell.cs`, `Shell.Chrome.cs`, `Ui.cs`, `Theme.xaml`):**

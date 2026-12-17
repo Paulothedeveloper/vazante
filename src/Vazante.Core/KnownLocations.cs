@@ -69,19 +69,9 @@ public static class KnownLocations
     public static OrganizeRules OrganizeRules()
     {
         var profile = GetFolderPath(SpecialFolder.UserProfile);
-        // Reserva quando o config da tarefa nao existe ou nao abre: Documentos, Imagens e, por seguranca,
-        // toda unidade que nao e a do sistema (sem letra fixa no codigo).
-        var system = Path.GetPathRoot(GetFolderPath(SpecialFolder.Windows));
-        string[] fallback = [GetFolderPath(SpecialFolder.MyDocuments), GetFolderPath(SpecialFolder.MyPictures),
-            Path.Combine(profile, "Documents"), Path.Combine(profile, "Pictures"),
-            .. VolumeRoots().Where(r => !r.Equals(system, StringComparison.OrdinalIgnoreCase))];
-        string? config = null;
-        try
-        {
-            config = Directory.GetDirectories(Local, "ORGANIZADOR-*").Select(d => Path.Combine(d, "config.json")).FirstOrDefault(File.Exists);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return new(Organizer.LoadZones(config, fallback.Where(p => p.Length > 0).ToList()),
+        // Bloqueia apenas pastas criticas do sistema e dados de aplicativos;
+        // pastas pessoais do usuario (Documentos, Imagens, Downloads e outras unidades) podem ser organizadas normalmente.
+        return new([],
         [
             Path.Combine(profile, "AppData"),
             GetFolderPath(SpecialFolder.Windows),
