@@ -581,8 +581,10 @@ static class Program
         var rows = rcList.Items.Cast<Row>().ToList();
         Check("3.2.0 recuperacao: mostra TRIM zerado", rows.Any(r => r.Info == Loc.T("rc.trimzero")));
         Check("3.2.0 recuperacao: mostra assinatura e copia de sombra", rows.Any(r => r.Info == Loc.T("rc.carved")) && rows.Any(r => r.Info == Loc.T("rc.shadow")));
-        Check("3.5.0 recuperacao: mostra reconstruido e botao Midia formatada / RAW",
-            rows.Any(r => r.Info == Loc.T("rc.rebuilt")) && Find(rec, "rc.formatted") is Button { IsEnabled: true });
+        Check("3.5.0 recuperacao: mostra reconstruido e menu Modos de varredura com Midia formatada / RAW",
+            rows.Any(r => r.Info == Loc.T("rc.rebuilt"))
+            && Find(rec, "rc.modes") is Button { IsEnabled: true, ContextMenu: { } modesMenu }
+            && modesMenu.Items.OfType<MenuItem>().Any(m => (m.Header?.ToString() ?? "") == Loc.T("rc.formatted")));
         Check("3.2.0 recuperacao: mostra data modificado", rows.Any(r => r.Extra.Length > 0));
         Measured(rec, "3.2.0 recuperacao completa");
         Shot(rec, "v320-recuperacao-completa");
@@ -606,9 +608,11 @@ static class Program
         await Click(rec, "keep");
         await prevTask;
 
-        // 4.3.0: Recuperacao forense completa (Varredura completa, Origem, Validar integridade, Galeria e menu de contexto)
-        Check("4.3.0 recuperacao: botoes Varredura completa, Origem, Validar integridade e Icones",
-            Find(rec, "rc.full") is Button { IsEnabled: true }
+        // 4.3.0 / 4.5.0: Recuperacao forense limpa (Unidade, Modos de varredura, Pasta, Origem, Validar integridade e Icones)
+        Check("4.5.0 recuperacao: barra enxuta com Unidade, Modos, Pasta, Origem, Validar integridade e Icones",
+            Find(rec, "rc.drive") is Button { IsEnabled: true }
+            && Find(rec, "rc.modes") is Button { IsEnabled: true, ContextMenu: { } rm } && rm.Items.Count == 4
+            && Find(rec, "rc.folder") is Button { IsEnabled: true }
             && Find(rec, "rc.source") is Button { IsEnabled: true }
             && Find(rec, "rc.verify") is Button { IsEnabled: true }
             && Find(rec, "rc.view") is Button { IsEnabled: true });
@@ -931,6 +935,10 @@ static class Program
         testCols.ResetWidths();
         Check("4.4.0 duplo clique no divisor restaura larguras originais",
             Math.Abs(testCols.TitleWidth.Value - beforeTitle) < 0.01 && Math.Abs(testCols.InfoWidth.Value - beforeInfo) < 0.01);
+
+        // 4.5.0: Nenhum botao de navegacao na barra lateral pode vazar Geometry/SVG em ToolTip
+        var navProgs = Find(shell, "nav.programs");
+        Check("4.5.0 barra lateral sem ToolTip de Geometry SVG vazado", navProgs.ToolTip is null, navProgs.ToolTip?.ToString() ?? "");
 
         // 3.9.0: Limpeza Inteligente (categorias + inspetor completo de arquivos)
         var smartDir = Path.Combine(data.Sandbox!, "smart-browser");

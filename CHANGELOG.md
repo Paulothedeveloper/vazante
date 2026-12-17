@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.5.0 (2026-12-17)
+
+- **Design mais minimalista e silencioso (`Theme.xaml`):**
+  - Removidas bordas fechadas em repouso dos botões secundários e pílulas (`BorderBrush="Transparent"` com superfície suave `Painel` acendendo só no hover), removida a alternância zebra pesada nas linhas das tabelas (lista plana com separadores hair-line `Opacity="0.14"`, estilo macOS Finder / Linear).
+  - Divisores horizontais arrastáveis (`DivisorColuna`) ampliados para `10 DIP` de área de agarre para ajuste confortável igual ao Windows Explorer.
+- **Correção do ToolTip vazando código SVG (`Theme.xaml`, `Ui.cs`):**
+  - Removido o binding genérico `ToolTip="{Binding Tag, RelativeSource={RelativeSource Self}}"` em `Trilho`, `Button`, `Aba`, `Modo`, `CheckBox`, `ListBoxItem`, `ItemGrade` e `MenuItem` que vazava geometrias SVG (`M3.5,3.5...`) na barra lateral e tags técnicas em menus.
+- **Rolagem suave e controlada nas listas (`Theme.xaml`, `Ui.cs`):**
+  - `VirtualizingPanel.ScrollUnit` alterado de `Item` para `Pixel` + controlador de roda do mouse (`~1 linha por detent`, `-e.Delta * 0.34`) em todas as listas, eliminando saltos bruscos de 3–4 linhas por clique.
+- **Remoção Forçada em Programas (`DeepUninstall.cs`, `ProgramsScreen.cs`):**
+  - Nova ação **Remover à força...** (na barra, no menu de contexto e automaticamente no banner quando o desinstalador oficial não abre ou não existe): resolve a pasta raiz de instalação via `InstallLocation`, `UninstallString` ou `DisplayIcon` (aceitando nomes curtos como `GBA`/`VLC`/`OBS`), encontra sobras e a chave `Uninstall` do Registro, envia arquivos para a **Quarentena reversível** (ou remove com **elevação UAC** em `Program Files`/`HKLM`) e salva backup `.reg`.
+- **Barra de Recuperação limpa e organizada (`RecoveryScreen.cs`):**
+  - Substituídos os 8 botões de varredura espalhados no topo por apenas 2 menus limpos (**`Unidade: C:\`** e **`Modos de varredura`**) + novo filtro **`Pasta: Todas`** (agrupando as principais pastas com contagem de arquivos).
+
 ## 4.4.0 (2026-12-16)
 
 - **Redimensionamento arrastável de colunas em todas as tabelas (`Theme.xaml`, `Ui.cs`):**

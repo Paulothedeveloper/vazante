@@ -44,7 +44,7 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
     Task Refresh() => Load(_ => Data.Programs(), p => programs = p);
 
     ListBox? list;
-    Button? uninstall, deep, detailsBtn, copyBtn, openBtn;
+    Button? uninstall, deep, forceBtn, detailsBtn, copyBtn, openBtn;
     TextBlock? pathText;
 
     Button Again(string? style = null) => Ui.Button("refresh", Loc.T("refresh"), () => { _ = Refresh(); }, style);
@@ -99,6 +99,8 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
         uninstall.Offer(false);
         yield return deep = Ui.Button("pg.deep", Loc.T("pg.deep"), () => { _ = DeepScanAndClean(Chosen); });
         deep.Offer(false);
+        yield return forceBtn = Ui.Button("pg.force", Loc.T("pg.force"), () => { _ = DeepScanAndClean(Chosen, forceRemoval: true); }, "Perigo");
+        forceBtn.Offer(false);
         if (waiting is not null) yield return Ui.Button("pg.stop", Loc.T("pg.stop"), () => stop?.Cancel());
     }
 
@@ -155,6 +157,7 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
             deep.Offer(canDeep);
             deep.Style = canDeep && !canUninstall ? Ui.Style("Primario") : (Style)Application.Current.Resources[typeof(Button)];
         }
+        forceBtn?.Offer(canDeep && Data.Sandbox is null);
         copyBtn?.Offer(chosen is not null && (folder is not null || !string.IsNullOrWhiteSpace(chosen.RegistryKey)) && !Shell.Busy);
         openBtn?.Offer(folder is not null && Data.Sandbox is null && !Shell.Busy && Directory.Exists(folder));
         if (pathText is not null)
@@ -334,7 +337,8 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
         menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => CopyPath(folder ?? p.RegistryKey), enabled: folder is not null || !string.IsNullOrWhiteSpace(p.RegistryKey)));
         menu.Items.Add(new Separator());
         menu.Items.Add(Ui.MenuAction(Loc.T("pg.uninstall"), () => { _ = Uninstall(); }, enabled: hasUninst));
-        menu.Items.Add(Ui.MenuAction(Loc.T("pg.deep"), () => { _ = DeepScanAndClean(p); }, danger: true));
+        menu.Items.Add(Ui.MenuAction(Loc.T("pg.deep"), () => { _ = DeepScanAndClean(p); }));
+        menu.Items.Add(Ui.MenuAction(Loc.T("pg.force"), () => { _ = DeepScanAndClean(p, forceRemoval: true); }, danger: true));
         return menu;
     }
 
@@ -359,8 +363,10 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
             }
             else Notice = result.Outcome switch
             {
-                UninstallOutcome.Failed => new(() => Loc.T("pg.failed"), Failed: true),
-                UninstallOutcome.NoUninstaller => new(() => Loc.T("pg.none"), Failed: true),
+                UninstallOutcome.Failed => new(() => Loc.T("pg.failed.force", program.Name), Failed: true,
+                    ActionLabel: () => Loc.T("pg.force"), Action: () => { _ = DeepScanAndClean(program, forceRemoval: true); }, ActionId: "pg.force.banner"),
+                UninstallOutcome.NoUninstaller => new(() => Loc.T("pg.none.force", program.Name), Failed: true,
+                    ActionLabel: () => Loc.T("pg.force"), Action: () => { _ = DeepScanAndClean(program, forceRemoval: true); }, ActionId: "pg.force.banner"),
                 _ => null,
             };
         }
@@ -373,7 +379,7 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
         if (finished && Shell.Current == this) await DeepScanAndClean(program, silentIfNone: true);
     }
 
-    internal async Task DeepScanAndClean(InstalledProgram? program, bool silentIfNone = false)
+    internal async Task DeepScanAndClean(InstalledProgram? program, bool silentIfNone = false, bool forceRemoval = false)
     {
         if (program is null || Shell.Busy || waiting is not null) return;
         waiting = program;
@@ -420,9 +426,9 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
         var closeLocking = true;
         var totalBytes = leftovers.Sum(i => i.Bytes);
         var confirmed = await Shell.Confirm(
-            () => Loc.T("pg.deep.title", program.Name),
-            () => BuildLeftoverReview(leftovers, totalBytes, chosen, v => closeLocking = v),
-            "pg.deep.go",
+            () => Loc.T(forceRemoval ? "pg.force.title" : "pg.deep.title", program.Name),
+            () => BuildLeftoverReview(leftovers, totalBytes, chosen, v => closeLocking = v, forceRemoval),
+            forceRemoval ? "pg.force.go" : "pg.deep.go",
             danger: true);
         if (!confirmed || chosen.Count == 0) return;
 
@@ -466,10 +472,10 @@ internal sealed class ProgramsScreen(Shell shell) : Screen(shell)
             ActionId: "pg.retryadmin");
     }
 
-    static UIElement BuildLeftoverReview(IReadOnlyList<LeftoverItem> items, long totalBytes, List<LeftoverItem> chosen, Action<bool> onCloseLocking)
+    static UIElement BuildLeftoverReview(IReadOnlyList<LeftoverItem> items, long totalBytes, List<LeftoverItem> chosen, Action<bool> onCloseLocking, bool forceRemoval = false)
     {
         var stack = new StackPanel();
-        var intro = Ui.Wrap(Loc.T("pg.deep.body", Loc.Number(items.Count), Loc.Bytes(totalBytes)), Ui.Small, "Texto2");
+        var intro = Ui.Wrap(Loc.T(forceRemoval ? "pg.force.body" : "pg.deep.body", Loc.Number(items.Count), Loc.Bytes(totalBytes)), Ui.Small, "Texto2");
         intro.Margin = new(0, 0, 0, 10);
         stack.Children.Add(intro);
 

@@ -110,7 +110,6 @@
         <Setter Property="Foreground" Value="{DynamicResource Texto}"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource Foco}"/>
         <Setter Property="MinHeight" Value="40"/>
-        <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
@@ -160,11 +159,10 @@
         <Setter Property="FocusVisualStyle" Value="{StaticResource Foco}"/>
         <Setter Property="Foreground" Value="{DynamicResource Texto}"/>
         <Setter Property="Background" Value="{DynamicResource Painel}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource Borda}"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="Padding" Value="14,4"/>
         <Setter Property="MinHeight" Value="40"/>
-        <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="MinWidth" Value="40"/>
         <Setter Property="Margin" Value="0,0,8,8"/>
         <Setter Property="Template">
@@ -178,14 +176,14 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="b" Property="Background" Value="{DynamicResource Realce}"/>
-                            <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource BordaControle}"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Borda}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="inner" Property="BorderBrush" Value="{DynamicResource Ambar}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="b" Property="Background" Value="{DynamicResource Fundo}"/>
-                            <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Borda}"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="Transparent"/>
                             <Setter Property="Foreground" Value="{DynamicResource Texto2}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -333,7 +331,6 @@
         <Setter Property="Foreground" Value="{DynamicResource Texto}"/>
         <Setter Property="Background" Value="{DynamicResource Fundo}"/>
         <Setter Property="MinHeight" Value="40"/>
-        <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -356,14 +353,13 @@
         </Setter>
     </Style>
 
-    <!-- Menu lateral Atlas de Mares: selecao silenciosa em Realce + peso 600 + suporte a 2 linhas em alemao -->
+    <!-- Menu lateral minimalista: selecao silenciosa em Realce + peso 600 + suporte a 2 linhas em alemao -->
     <Style x:Key="Trilho" TargetType="RadioButton">
         <Setter Property="OverridesDefaultStyle" Value="True"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource Foco}"/>
         <Setter Property="Foreground" Value="{DynamicResource Texto2}"/>
         <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="MinHeight" Value="40"/>
-        <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="Margin" Value="8,0,8,4"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -401,25 +397,24 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <!-- Seletor de unidade / opcao em pilula suave estilo macOS -->
+    <!-- Seletor de unidade / opcao em pilula minimalista -->
     <Style x:Key="Aba" TargetType="RadioButton">
         <Setter Property="OverridesDefaultStyle" Value="True"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource Foco}"/>
         <Setter Property="Foreground" Value="{DynamicResource Texto}"/>
         <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="MinHeight" Value="40"/>
-        <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="MinWidth" Value="40"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="b" Background="{DynamicResource Painel}" BorderThickness="1" BorderBrush="{DynamicResource Borda}" CornerRadius="12" Padding="12,4" SnapsToDevicePixels="True">
+                    <Border x:Name="b" Background="{DynamicResource Painel}" BorderThickness="1" BorderBrush="Transparent" CornerRadius="10" Padding="12,4" SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="b" Property="Background" Value="{DynamicResource Realce}"/>
-                            <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource BordaControle}"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Borda}"/>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="b" Property="Background" Value="{DynamicResource Realce}"/>
@@ -440,7 +435,6 @@
         <Setter Property="Foreground" Value="{DynamicResource Texto2}"/>
         <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="MinHeight" Value="40"/>
-        <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="MinWidth" Value="40"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -620,10 +614,10 @@
 
     <!-- Alca divisoria arrastavel entre colunas do cabecalho (estilo Windows Explorer) -->
     <Style x:Key="DivisorColuna" TargetType="Thumb">
-        <Setter Property="Width" Value="8"/>
+        <Setter Property="Width" Value="10"/>
         <Setter Property="HorizontalAlignment" Value="Right"/>
         <Setter Property="VerticalAlignment" Value="Stretch"/>
-        <Setter Property="Margin" Value="0,4,-4,4"/>
+        <Setter Property="Margin" Value="0,3,-5,3"/>
         <Setter Property="Cursor" Value="SizeWE"/>
         <Setter Property="Focusable" Value="False"/>
         <Setter Property="IsTabStop" Value="False"/>
@@ -693,7 +687,7 @@
         <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
         <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
         <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
-        <Setter Property="VirtualizingPanel.ScrollUnit" Value="Item"/>
+        <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel"/>
         <Setter Property="KeyboardNavigation.TabNavigation" Value="Continue"/>
         <Setter Property="AlternationCount" Value="2"/>
         <Setter Property="Template">
@@ -778,21 +772,17 @@
         <Setter Property="OverridesDefaultStyle" Value="True"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource Foco}"/>
         <Setter Property="MinHeight" Value="40"/>
-        <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="MaxWidth" Value="{Binding ViewportWidth, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Grid>
-                        <Border x:Name="b" Background="{DynamicResource Fundo}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="9" Margin="0,1" Padding="10,2" SnapsToDevicePixels="True">
+                        <Border x:Name="b" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" Margin="0,1" Padding="10,2" SnapsToDevicePixels="True">
                             <ContentPresenter VerticalAlignment="Center"/>
                         </Border>
-                        <Rectangle Height="1" Margin="12,0" VerticalAlignment="Bottom" Fill="{DynamicResource Borda}" Opacity="0.22" IsHitTestVisible="False"/>
+                        <Rectangle Height="1" Margin="12,0" VerticalAlignment="Bottom" Fill="{DynamicResource Borda}" Opacity="0.14" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="ItemsControl.AlternationIndex" Value="1">
-                            <Setter TargetName="b" Property="Background" Value="{DynamicResource Painel}"/>
-                        </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="b" Property="Background" Value="{DynamicResource Realce}"/>
                         </Trigger>
@@ -829,7 +819,6 @@
         <Setter Property="Width" Value="196"/>
         <Setter Property="MinHeight" Value="148"/>
         <Setter Property="Margin" Value="0,0,10,10"/>
-        <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
@@ -879,7 +868,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Grid>
-                        <Border x:Name="b" Background="{DynamicResource Fundo}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="9" Margin="0,1" Padding="10,2" SnapsToDevicePixels="True">
+                        <Border x:Name="b" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" Margin="0,1" Padding="10,2" SnapsToDevicePixels="True">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="40"/>
@@ -891,12 +880,9 @@
                                 <ContentPresenter Grid.Column="1" VerticalAlignment="Center"/>
                             </Grid>
                         </Border>
-                        <Rectangle Height="1" Margin="12,0" VerticalAlignment="Bottom" Fill="{DynamicResource Borda}" Opacity="0.22" IsHitTestVisible="False"/>
+                        <Rectangle Height="1" Margin="12,0" VerticalAlignment="Bottom" Fill="{DynamicResource Borda}" Opacity="0.14" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="ItemsControl.AlternationIndex" Value="1">
-                            <Setter TargetName="b" Property="Background" Value="{DynamicResource Painel}"/>
-                        </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="b" Property="Background" Value="{DynamicResource Realce}"/>
                         </Trigger>
@@ -930,7 +916,6 @@
     <Style TargetType="MenuItem">
         <Setter Property="OverridesDefaultStyle" Value="True"/>
         <Setter Property="MinHeight" Value="36"/>
-        <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
         <Setter Property="Foreground" Value="{DynamicResource Texto}"/>
         <Setter Property="Template">
             <Setter.Value>

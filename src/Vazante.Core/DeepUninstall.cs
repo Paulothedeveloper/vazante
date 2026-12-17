@@ -87,7 +87,7 @@ public static partial class DeepUninstall
         return [.. set];
     }
 
-    static bool IsSafeFolderTarget(string path, IReadOnlyList<string> searchRoots)
+    static bool IsSafeFolderTarget(string path, IReadOnlyList<string> searchRoots, bool explicitInstallDir = false)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
         string full;
@@ -107,8 +107,40 @@ public static partial class DeepUninstall
             if (full.Equals(normRoot, StringComparison.OrdinalIgnoreCase)) return false;
         }
         var leaf = Path.GetFileName(full);
-        if (string.IsNullOrWhiteSpace(leaf) || leaf.Length < 4 || BlockedNames.Contains(leaf)) return false;
+        var minLen = explicitInstallDir ? 2 : 4;
+        if (string.IsNullOrWhiteSpace(leaf) || leaf.Length < minLen || BlockedNames.Contains(leaf)) return false;
         return true;
+    }
+
+    /// <summary>Resolve a pasta raiz de instalacao a partir de InstallLocation, UninstallString ou DisplayIcon.</summary>
+    internal static IReadOnlyList<string> ResolveInstallDirs(InstalledProgram program)
+    {
+        var dirs = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void AddCand(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var clean = raw.Trim().Trim('"');
+            if (clean.Length < 3 || !Directory.Exists(clean)) return;
+            var norm = PathUtil.Normalize(clean);
+            if (seen.Add(norm)) dirs.Add(norm);
+        }
+
+        AddCand(program.InstallLocation);
+        if (!string.IsNullOrWhiteSpace(program.UninstallString)
+            && Programs.Split(program.UninstallString, File.Exists) is { } cmd
+            && !Path.GetFileName(cmd.Exe).Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            AddCand(Path.GetDirectoryName(cmd.Exe));
+        }
+        if (!string.IsNullOrWhiteSpace(program.DisplayIcon))
+        {
+            var raw = program.DisplayIcon.Trim().Trim('"');
+            var comma = raw.LastIndexOf(',');
+            if (comma > 2) raw = raw[..comma].Trim().Trim('"');
+            AddCand(Path.GetDirectoryName(raw));
+        }
+        return dirs;
     }
 
     /// <summary>Varredura somente leitura de pastas, atalhos e chaves de registro orfas do programa.</summary>
@@ -121,10 +153,10 @@ public static partial class DeepUninstall
             var publisher = program.Publisher?.Trim();
             if (publisher is { Length: < 3 }) publisher = null;
 
-            void AddFolder(string dir)
+            void AddFolder(string dir, bool explicitInstallDir = false)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!Directory.Exists(dir) || !IsSafeFolderTarget(dir, roots.SearchDirs)) return;
+                if (!Directory.Exists(dir) || !IsSafeFolderTarget(dir, roots.SearchDirs, explicitInstallDir)) return;
                 var norm = PathUtil.Normalize(dir);
                 if (!seenPaths.Add(norm)) return;
                 var files = Meter.Files(norm, ct).ToList();
@@ -134,8 +166,9 @@ public static partial class DeepUninstall
                 found.Add(new(LeftoverKind.Folder, norm, null, Meter.Total(files), files.Count, needsAdmin, winProtected, locking));
             }
 
-            // 1. InstallLocation (se ainda existir e nao for raiz/protegida)
-            if (!string.IsNullOrWhiteSpace(program.InstallLocation)) AddFolder(program.InstallLocation);
+            // 1. Pasta raiz de instalacao (InstallLocation, UninstallString ou DisplayIcon — inclusive nomes curtos como GBA/VLC/OBS)
+            foreach (var installDir in ResolveInstallDirs(program))
+                AddFolder(installDir, explicitInstallDir: true);
 
             // 2. Subpastas exatas <App> ou <Publisher>\<App> nas raizes de busca
             foreach (var root in roots.SearchDirs)

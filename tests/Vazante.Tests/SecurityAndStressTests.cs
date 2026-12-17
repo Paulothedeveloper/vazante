@@ -447,6 +447,15 @@ internal static class SecurityAndStressTests
             Assert.True(DeepUninstall.IsWindowsProtectedFolder(edgeSim), "detecta AppxSignature.p7x");
             Assert.True(DeepUninstall.IsWindowsProtectedFolder(@"C:\Program Files (x86)\Microsoft\Edge\Application"), "detecta Edge Application");
             Assert.True(DeepUninstall.NeedsAdminForFolder(@"C:\Program Files (x86)\QualquerApp"), "Program Files (x86) requer Admin");
+
+            // 4.5.0: Remocao forcada acha pasta raiz curta (ex.: GBA) via UninstallString mesmo sem InstallLocation
+            var gbaDir = s.Dir(@"123\GBA");
+            var uninstExe = s.File(@"123\GBA\unins000.exe", "MZ");
+            s.File(@"123\GBA\mGBA.exe", "MZ-app");
+            var prog = new InstalledProgram("mGBA 0.10.5", "0.10.5", "Jeffrey Pfau", 50_000, null, $"\"{uninstExe}\"", "HKCU\\Uninstall\\mGBA");
+            var items = DeepUninstall.ScanAsync(prog, new DeepScanRoots([], [], IncludeRegistry: false)).GetAwaiter().GetResult();
+            Assert.True(items.Any(i => i.Kind == LeftoverKind.Folder && i.Path.Equals(PathUtil.Normalize(gbaDir), StringComparison.OrdinalIgnoreCase)),
+                "Remoção forçada inclui pasta raiz curta GBA via UninstallString");
         });
 
         test("FileOps.IsFatalSystemPath: protege nucleo do Windows/DriverStore e permite subpastas de Program Files via UAC", s =>

@@ -60,6 +60,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     string filter = "";
     string categoryFilter = "";
     string sourceFilter = "";
+    string folderFilter = "";
     Recoverability? stateFilter;
     IconViewSize iconSize = Settings.LoadPrefs(shell.Data.Env).DefaultIconSize;
     readonly Dictionary<DeletedFile, FileIntegrity> verified = [];
@@ -93,7 +94,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 
     ListBox? list;
     TextBlock? summary;
-    Button? toggle, recover, preview, verifyBtn, typeBtn, sourceBtn;
+    Button? toggle, recover, preview, verifyBtn, typeBtn, sourceBtn, folderBtn;
 
     Button[] Volumes(string? style = null) => volumes
         .Select(disk => Ui.Button("scan." + disk.Root, Loc.T("rc.scan", disk.Root), () => { _ = Scan(disk.Root[0]); }, style, !Shell.Busy)).ToArray();
@@ -141,6 +142,19 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         ApplyFilter();
     }
 
+    void SetFolderFilter(string next)
+    {
+        if (folderFilter == next) return;
+        folderFilter = next;
+        if (folderBtn is not null)
+        {
+            var label = FolderButtonLabel();
+            folderBtn.Content = label;
+            AutomationProperties.SetName(folderBtn, label);
+        }
+        ApplyFilter();
+    }
+
     void ApplyFilter()
     {
         if (list is not null) list.Items.Filter = Matches;
@@ -159,22 +173,24 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         return Loc.T("rc.source", Loc.T(key));
     }
 
+    string FolderButtonLabel()
+    {
+        if (folderFilter.Length == 0) return Loc.T("rc.folder", Loc.T("filter.all"));
+        var shortName = folderFilter.Length > 20 ? "…" + folderFilter[^19..] : folderFilter;
+        return Loc.T("rc.folder", shortName);
+    }
+
     protected override IEnumerable<UIElement> Toolbar()
     {
         // Antes da primeira varredura os botoes ficam no proprio estado vazio.
         if (Shell.Mode != StartMode.Recovery || found is null) yield break;
-        foreach (var button in Volumes()) yield return button;
-        if (activeDrive is not null || volumes.Count > 0)
-        {
-            yield return Ui.Button("rc.full", Loc.T("rc.full"), () => { _ = ScanAll(); }, enabled: !Shell.Busy);
-            yield return Ui.Button("rc.formatted", Loc.T("rc.formatted"), () => { _ = ScanFormatted(); }, enabled: !Shell.Busy);
-            yield return Ui.Button("rc.deep", Loc.T("rc.deep"), () => { _ = DeepCarve(); }, enabled: !Shell.Busy);
-            yield return Ui.Button("rc.vss", Loc.T("rc.vss"), () => { _ = ScanShadowCopies(); }, enabled: !Shell.Busy);
-        }
+        if (volumes.Count > 0) yield return BuildDriveMenu();
+        if (activeDrive is not null || volumes.Count > 0) yield return BuildModesMenu();
         if (found.Count == 0) yield break;
         var box = Ui.Search(Loc.T("rc.search"), filter, text => { filter = text; ApplyFilter(); });
-        box.Width = 220;
+        box.Width = 200;
         yield return box;
+        yield return folderBtn = BuildFolderMenu();
         yield return typeBtn = BuildCategoryMenu();
         yield return sourceBtn = BuildSourceMenu();
         yield return verifyBtn = Ui.Button("rc.verify", Loc.T("rc.verify"), () => { _ = VerifyVisible(); }, enabled: !Shell.Busy);
@@ -183,6 +199,99 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         yield return toggle = Ui.Button("rc.toggle", Loc.T("sel.all"), ToggleAll);
         yield return recover = Ui.Button("rc.recover", Loc.T("rc.recover", Loc.Number(0)), () => { _ = Recover(preserveStructure: true); }, "Primario");
         recover.Offer(false);
+    }
+
+    Button BuildDriveMenu()
+    {
+        var menu = new ContextMenu();
+        foreach (var disk in volumes)
+        {
+            var root = disk.Root;
+            var label = $"{root} ({disk.Format}, {Loc.Bytes(disk.Total)})";
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) => { _ = Scan(root[0]); };
+            menu.Items.Add(item);
+        }
+        var current = activeDrive is { } ch ? ch + @":\" : volumes[0].Root;
+        var btnLabel = Loc.T("rc.drive", current);
+        Button? btn = null;
+        btn = Ui.Button("rc.drive", btnLabel, () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        }, enabled: !Shell.Busy);
+        btn.ContextMenu = menu;
+        return btn;
+    }
+
+    Button BuildModesMenu()
+    {
+        var menu = new ContextMenu();
+        var mFull = new MenuItem { Header = Loc.T("rc.full") };
+        mFull.Click += (_, _) => { _ = ScanAll(); };
+        var mFmt = new MenuItem { Header = Loc.T("rc.formatted") };
+        mFmt.Click += (_, _) => { _ = ScanFormatted(); };
+        var mDeep = new MenuItem { Header = Loc.T("rc.deep") };
+        mDeep.Click += (_, _) => { _ = DeepCarve(); };
+        var mVss = new MenuItem { Header = Loc.T("rc.vss") };
+        mVss.Click += (_, _) => { _ = ScanShadowCopies(); };
+        menu.Items.Add(mFull);
+        menu.Items.Add(mFmt);
+        menu.Items.Add(mDeep);
+        menu.Items.Add(mVss);
+
+        Button? btn = null;
+        btn = Ui.Button("rc.modes", Loc.T("rc.modes"), () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        }, enabled: !Shell.Busy);
+        btn.ContextMenu = menu;
+        return btn;
+    }
+
+    Button BuildFolderMenu()
+    {
+        var menu = new ContextMenu();
+        var allItem = new MenuItem { Header = Loc.T("filter.all") };
+        allItem.Click += (_, _) => SetFolderFilter("");
+        menu.Items.Add(allItem);
+
+        if (found is { Count: > 0 })
+        {
+            var groups = found
+                .Select(f => TopFolderGroup(f.Folder))
+                .Where(g => g.Length > 0)
+                .GroupBy(g => g, StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(g => g.Count())
+                .Take(20)
+                .ToList();
+            if (groups.Count > 0) menu.Items.Add(new Separator());
+            foreach (var g in groups)
+            {
+                var key = g.Key;
+                var item = new MenuItem { Header = $"{key} ({Loc.Number(g.Count())})" };
+                item.Click += (_, _) => SetFolderFilter(key);
+                menu.Items.Add(item);
+            }
+        }
+
+        Button? btn = null;
+        btn = Ui.Button("rc.folder", FolderButtonLabel(), () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        });
+        btn.ContextMenu = menu;
+        return btn;
+    }
+
+    static string TopFolderGroup(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder)) return "";
+        var parts = folder.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return "";
+        return parts.Length == 1 ? parts[0] : parts[0] + "\\" + parts[1];
     }
 
     Button BuildCategoryMenu()
@@ -264,6 +373,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         else if (categoryFilter.Length > 0 && !FileCategory(f.Name).Equals(categoryFilter, StringComparison.OrdinalIgnoreCase))
             return false;
         if (sourceFilter.Length > 0 && !MatchesSource(f, sourceFilter)) return false;
+        if (folderFilter.Length > 0 && !TopFolderGroup(f.Folder).Equals(folderFilter, StringComparison.OrdinalIgnoreCase)) return false;
         return string.IsNullOrWhiteSpace(filter)
             || row.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
             || row.Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase);
@@ -496,6 +606,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         if (!await Shell.Confirm(() => Loc.T("rc.trim.title", letter + ":"), () => Ui.Wrap(Loc.T("rc.trim.body")), "rc.trim.go")) return;
         Notice = null;
         found = null;
+        folderFilter = "";
         verified.Clear();
         thumbCache.Clear();
         activeDrive = letter;
