@@ -470,5 +470,64 @@ internal static class SecurityAndStressTests
             Assert.True(!FileOps.IsFatalSystemPath(@"C:\ProgramData\SobrasApp"), "permite subpasta de ProgramData via UAC");
             Assert.True(!FileOps.IsFatalSystemPath(@"C:\Windows\Temp\lixo.tmp"), "permite item em Windows\\Temp via UAC");
         });
+
+        test("VersionAndStaleScanner: detecta projetos duplicados de IA, package.json igual, instaladores antigos, builds inativos e arquivos velhos", s =>
+        {
+            var ws = s.Dir("dev-workspace");
+            var oldTime = DateTime.UtcNow.AddDays(-90);
+            var recentTime = DateTime.UtcNow.AddDays(-1);
+
+            // 1. Projeto duplicado por sufixo de backup/versao de IA
+            var pNew = s.File(@"dev-workspace\AppStudio\package.json", """{"name":"app-studio-unique"}""");
+            var pSrc = s.File(@"dev-workspace\AppStudio\index.ts", new string('a', 4096));
+            File.SetLastWriteTimeUtc(pNew, recentTime);
+            File.SetLastWriteTimeUtc(pSrc, recentTime);
+
+            var pBak = s.File(@"dev-workspace\AppStudio-backup\index.ts", new string('b', 4096));
+            var pOld = s.File(@"dev-workspace\AppStudio-v1\index.ts", new string('c', 4096));
+            File.SetLastWriteTimeUtc(pBak, oldTime);
+            File.SetLastWriteTimeUtc(pOld, oldTime.AddDays(-10));
+            Directory.SetLastWriteTimeUtc(Path.Combine(ws, "AppStudio-backup"), oldTime);
+            Directory.SetLastWriteTimeUtc(Path.Combine(ws, "AppStudio-v1"), oldTime.AddDays(-10));
+
+            // 2. Projeto duplicado com nomes diferentes mas mesmo package.json "name"
+            var pkgA = s.File(@"dev-workspace\ClienteNovo\package.json", """{"name":"saas-vendas"}""");
+            var pkgB = s.File(@"dev-workspace\CopiaPastaSolta\package.json", """{"name":"saas-vendas"}""");
+            File.SetLastWriteTimeUtc(pkgA, recentTime);
+            File.SetLastWriteTimeUtc(pkgB, oldTime);
+            Directory.SetLastWriteTimeUtc(Path.Combine(ws, "CopiaPastaSolta"), oldTime);
+
+            // 3. Instaladores duplicados (mantem 4.5.0, sinaliza 4.2.0)
+            var instOld = s.File(@"dev-workspace\Vazante-4.2.0-win-x64.zip", new string('z', 2048));
+            var instNew = s.File(@"dev-workspace\Vazante-4.5.0-win-x64.zip", new string('z', 2048));
+            File.SetLastWriteTimeUtc(instOld, oldTime);
+            File.SetLastWriteTimeUtc(instNew, recentTime);
+
+            // 4. Build inativo (node_modules em projeto parado) vs projeto ativo
+            var nmOld = s.File(@"dev-workspace\ProjetoParado\node_modules\pkg\bundle.js", new string('x', 8192));
+            var ppPkg = s.File(@"dev-workspace\ProjetoParado\package.json", """{"name":"projeto-parado"}""");
+            File.SetLastWriteTimeUtc(nmOld, oldTime);
+            File.SetLastWriteTimeUtc(ppPkg, oldTime);
+            Directory.SetLastWriteTimeUtc(Path.Combine(ws, "ProjetoParado"), oldTime);
+
+            var nmActive = s.File(@"dev-workspace\AppStudio\node_modules\pkg\bundle.js", new string('x', 8192));
+            File.SetLastWriteTimeUtc(nmActive, recentTime);
+
+            // 5. Arquivo pesado antigo (.bak)
+            var staleBak = s.File(@"dev-workspace\dump-antigo.bak", new string('d', 4096));
+            File.SetLastWriteTimeUtc(staleBak, oldTime);
+
+            var opts = new StaleScanOptions(StaleDays: 30, MinStaleFileBytes: 2_048, MinBuildBytes: 2_048, MinInstallerBytes: 1_024);
+            var findings = VersionAndStaleScanner.ScanAsync(ws, opts, null, CancellationToken.None).GetAwaiter().GetResult();
+
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.DuplicateProject && f.Name == "AppStudio-backup" && f.NewerSiblingName == "AppStudio"), "detecta AppStudio-backup mantendo AppStudio");
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.DuplicateProject && f.Name == "AppStudio-v1" && f.NewerSiblingName == "AppStudio"), "detecta AppStudio-v1 mantendo AppStudio");
+            Assert.True(!findings.Any(f => f.Kind == StaleFindingKind.DuplicateProject && f.Name == "AppStudio"), "nao marca a versao mais recente AppStudio");
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.DuplicateProject && f.Name == "CopiaPastaSolta" && f.NewerSiblingName == "ClienteNovo"), "detecta duplicata por package.json name");
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.DuplicateInstaller && f.Name == "Vazante-4.2.0-win-x64.zip" && f.NewerSiblingName == "Vazante-4.5.0-win-x64.zip"), "detecta instalador antigo 4.2.0 mantendo 4.5.0");
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.StaleBuildArtifact && f.Path.Contains("ProjetoParado") && f.Path.EndsWith("node_modules")), "detecta node_modules de projeto inativo");
+            Assert.True(!findings.Any(f => f.Kind == StaleFindingKind.StaleBuildArtifact && f.Path.Contains("AppStudio")), "ignora node_modules de projeto ativo");
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.StaleFile && f.Name == "dump-antigo.bak"), "detecta arquivo antigo .bak");
+        });
     }
 }

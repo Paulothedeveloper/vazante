@@ -59,6 +59,8 @@ internal sealed class Data
         (v, _) => Task.FromResult(new UpdateCheckResult(UpdateStatus.UpToDate, v, new ReleaseInfo(v, AppUpdater.ReleasesPageUrl, null, null, "")));
     public Func<ReleaseInfo, string, CancellationToken, Task<StagedUpdate>> DownloadUpdate { get; set; } =
         (_, _, _) => Task.FromResult(new StagedUpdate(false, Error: UpdateError.InvalidUrl));
+    public Func<string, StaleScanOptions, IProgress<StaleScanProgress>?, CancellationToken, Task<IReadOnlyList<StaleFinding>>> ScanStale { get; set; } =
+        VersionAndStaleScanner.ScanAsync;
     /// <summary>Raizes que o seletor de pasta mostra (e das quais nao sai).</summary>
     public required Func<IReadOnlyList<string>> Roots { get; set; }
 

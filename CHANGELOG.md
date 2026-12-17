@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.6.0 (2026-12-17)
+
+- **Nova aba `Versões e antigos` dentro de Limpeza (`VersionAndStaleScanner.cs`, `CleanupScreen.cs`):**
+  - Motor somente leitura pensado para desenvolvedores e fluxos com IA que criam backups/cópias duplicadas de projetos e acumulam versões antigas em disco:
+    1. **Projetos duplicados / backups de IA (`DuplicateProject`):** detecta pastas com sufixos/prefixos de cópia, backup, data ou versão (`-backup`, `-old`, `_ARQUIVO-ANTIGO`, `-copy`, `(1)`, `-v1` vs `-v2`, `-2026-12-10`) e também pastas com nomes diferentes que compartilham o mesmo projeto interno (`package.json` `"name"`, `.sln`, `.csproj`, `Cargo.toml`) via agrupamento *Union-Find*. Sempre preserva a versão mais recente/principal intacta e indica exatamente qual versão está sendo mantida.
+    2. **Instaladores e pacotes duplicados (`DuplicateInstaller`):** identifica versões antigas repetidas de `.exe`, `.msi`, `.zip`, `.7z`, `.apk`, `.iso` (ex.: `Vazante-4.2.0.zip` vs `Vazante-4.5.0.zip`, `Setup (1).exe` vs `Setup.exe`), mantendo sempre a versão mais nova.
+    3. **Builds/dependências pesadas em projetos inativos (`StaleBuildArtifact`):** encontra `node_modules`, `bin`, `obj`, `target`, `.next`, `dist`, `build`, `.venv`, `.gradle` (`>= 10 MB`) dentro de projetos sem atividade recente.
+    4. **Arquivos antigos desatualizados (`StaleFile`):** destaca arquivos pesados esquecidos há `7 / 30 / 60 / 90 / 180` dias (configurável na barra).
+  - **Segurança máxima e fluxo visual:** nenhum item vem pré-marcado; descoberta automática de atalhos de pastas de projetos, `Repos`, `Downloads` e `Documentos`; filtros por **Idade**, **Tipo** e busca instantânea; modal **Comparar** lado a lado (mostrando o caminho antigo e o card verde da versão mais recente mantida intacta); menu de contexto (`Comparar`, `Abrir no Explorador`, `Abrir versão mantida`, `Copiar caminho`, `Mover para quarentena`, `Apagar na Lixeira`); limpeza principal via **Quarentena reversível** com remoção automática das pastas vazias.
+
 ## 4.5.0 (2026-12-17)
 
 - **Design mais minimalista e silencioso (`Theme.xaml`):**
