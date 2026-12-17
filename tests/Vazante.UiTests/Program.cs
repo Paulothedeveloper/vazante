@@ -308,6 +308,7 @@ static class Program
         await FiltersAndDeepUninstallChecks(temp);
         await RecoveryV32UiChecks(temp);
         await PerformanceAndActivityV33Checks(temp);
+        await VersionsAndStaleV46Checks(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
     }
@@ -2204,4 +2205,91 @@ static class Program
     }
 
     static ListBox? MainListOrNull(Shell shell) => Shell.Find((DependencyObject)shell.Content, "list") as ListBox;
+
+    /// <summary>Regressao 4.6.0: Versoes duplicadas de projetos/softwares, backups de IA, comparacao e quarentena reversivel.</summary>
+    static async Task VersionsAndStaleV46Checks(string temp)
+    {
+        Loc.Set("pt-BR");
+        AppTheme.Apply(false);
+        var data = Fakes.Make(Path.Combine(temp, "versoes-v46"), "normal");
+        var ws = Path.Combine(data.Sandbox!, "projetos");
+        Directory.CreateDirectory(Path.Combine(ws, "VazanteApp"));
+        Directory.CreateDirectory(Path.Combine(ws, "VazanteApp-backup-antigo"));
+        var oldUtc = DateTime.UtcNow.AddDays(-90);
+        var newUtc = DateTime.UtcNow.AddDays(-1);
+        var keptFile = Path.Combine(ws, "VazanteApp", "app.ts");
+        var oldFile = Path.Combine(ws, "VazanteApp-backup-antigo", "app.ts");
+        File.WriteAllText(keptFile, new string('a', 4096));
+        File.WriteAllText(oldFile, new string('b', 4096));
+        File.SetLastWriteTimeUtc(keptFile, newUtc);
+        File.SetLastWriteTimeUtc(oldFile, oldUtc);
+        Directory.SetLastWriteTimeUtc(Path.Combine(ws, "VazanteApp-backup-antigo"), oldUtc);
+
+        var oldInst = Path.Combine(ws, "Editor-1.0.0.zip");
+        var newInst = Path.Combine(ws, "Editor-2.0.0.zip");
+        File.WriteAllText(oldInst, new string('x', 4096));
+        File.WriteAllText(newInst, new string('y', 4096));
+        File.SetLastWriteTimeUtc(oldInst, oldUtc);
+        File.SetLastWriteTimeUtc(newInst, newUtc);
+
+        var oldDump = Path.Combine(ws, "relatorio-velho.bak");
+        File.WriteAllText(oldDump, new string('d', 4096));
+        File.SetLastWriteTimeUtc(oldDump, oldUtc);
+
+        data.ScanStale = (root, opts, prog, ct) =>
+            VersionAndStaleScanner.ScanAsync(root, opts with { MinStaleFileBytes = 2_048, MinBuildBytes = 2_048, MinInstallerBytes = 1_024 }, prog, ct);
+
+        var shell = await Open(data);
+        await Go(shell, "cleanup");
+        await Click(shell, "cl.versions");
+        Check("versoes 4.6: exibe estado inicial com Escolher pasta", Shell.Find((DependencyObject)shell.Content, "cl.ver.pick") is Button);
+        Measured(shell, "4.6.0 versoes vazio");
+
+        var cl = (CleanupScreen)shell.Current;
+        await cl.ScanStaleFolderAsync(ws);
+        await Settle(shell);
+
+        var list = MainList(shell);
+        Check("versoes 4.6: encontra duplicata de projeto, instalador e arquivo velho", list.Items.Count == 3, list.Items.Count.ToString());
+        Check("versoes 4.6: nenhum item vem pre-marcado por seguranca", list.SelectedItems.Count == 0);
+        Measured(shell, "4.6.0 versoes lista pt-BR 1280x800");
+        Shot(shell, "v460-versoes-antigos");
+
+        // Valida layout em alemao 1024x640 (textos mais longos)
+        await Language(shell, "de");
+        await Resize(shell, 1024, 640);
+        Measured(shell, "4.6.0 versoes lista de 1024x640");
+        await Language(shell, "pt-BR");
+        await Resize(shell, 1280, 800);
+
+        // Abre modal Comparar no projeto duplicado e confirma que mostra a versao mantida
+        list = MainList(shell);
+        var dupRow = list.Items.Cast<Row>().Single(r => r.Title == "VazanteApp-backup-antigo");
+        list.SelectedItems.Add(dupRow);
+        await Idle();
+        var cmpTask = cl.InspectStaleFocusedAsync();
+        await Until(() => shell.DialogOpen, "modal comparar versoes");
+        var cmpTexts = Texts((DependencyObject)shell.Content).ToList();
+        Check("versoes 4.6: modal comparar exibe versao mantida intacta", cmpTexts.Any(t => t.Contains("VazanteApp")));
+        Measured(shell, "4.6.0 modal comparar versoes");
+        Shot(shell, "v460-comparar-modal");
+        await Click(shell, "keep");
+        await cmpTask;
+        await Idle();
+
+        // Envia copia antiga para Quarentena reversivel e valida que versao recente permanece intacta
+        list = MainList(shell);
+        list.UnselectAll();
+        list.SelectedItems.Add(list.Items.Cast<Row>().Single(r => r.Title == "VazanteApp-backup-antigo"));
+        await Idle();
+        await Click(shell, "cl.ver.move");
+        await Until(() => shell.DialogOpen, "confirmar quarentena versoes");
+        await Click(shell, "go");
+        await Until(() => !shell.Busy && !shell.DialogOpen, "concluir quarentena versoes");
+        await Settle(shell);
+        Check("versoes 4.6: quarentena remove copia antiga e preserva versao recente",
+            !Directory.Exists(Path.Combine(ws, "VazanteApp-backup-antigo")) && File.Exists(keptFile));
+
+        shell.Close();
+    }
 }
