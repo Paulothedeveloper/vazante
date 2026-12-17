@@ -919,6 +919,19 @@ static class Program
         Measured(shell, "v430 desempenho lista");
         Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v430-desempenho.png"));
 
+        // 4.4.0: Redimensionamento arrastavel de colunas (Cols.ResizeColumn e ResetWidths)
+        var testCols = new Cols("col.name", detail: ("col.folder", 0), info: ("col.importance", 136), extra: ("col.modified", 156), value: ("col.size", 112));
+        var beforeTitle = testCols.TitleWidth.Value;
+        var beforeInfo = testCols.InfoWidth.Value;
+        testCols.ResizeColumn(0, 120, 960);
+        testCols.ResizeColumn(1, -40, 960);
+        Check("4.4.0 colunas arrastaveis ajustam proporcao Nome/Pasta e colunas fixas",
+            testCols.TitleWidth.Value > beforeTitle && testCols.InfoWidth.Value > beforeInfo,
+            $"title={beforeTitle:0.00}->{testCols.TitleWidth.Value:0.00}, info={beforeInfo:0}->{testCols.InfoWidth.Value:0}");
+        testCols.ResetWidths();
+        Check("4.4.0 duplo clique no divisor restaura larguras originais",
+            Math.Abs(testCols.TitleWidth.Value - beforeTitle) < 0.01 && Math.Abs(testCols.InfoWidth.Value - beforeInfo) < 0.01);
+
         // 3.9.0: Limpeza Inteligente (categorias + inspetor completo de arquivos)
         var smartDir = Path.Combine(data.Sandbox!, "smart-browser");
         Directory.CreateDirectory(smartDir);
@@ -1888,7 +1901,13 @@ static class Program
                 for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) Walk(VisualTreeHelper.GetChild(node, i));
             }
             Walk(root);
+            // Se focar a lista durante o TabWalk habilitou botoes contextuais na barra (ex.: Detalhes), valida uma segunda volta de Tab.
             var missing = expected.Where(e => e is ListBox l ? !reached.Any(r => r is ListBoxItem i && ItemsControl.ItemsControlFromItemContainer(i) == l) : !reached.Contains(e)).ToList();
+            if (missing.Count > 0)
+            {
+                foreach (var extra in TabWalk(shell)) if (!reached.Contains(extra)) reached.Add(extra);
+                missing = expected.Where(e => e is ListBox l ? !reached.Any(r => r is ListBoxItem i && ItemsControl.ItemsControlFromItemContainer(i) == l) : !reached.Contains(e)).ToList();
+            }
             Check($"teclado: Tab alcanca os {expected.Count} controles de {area}", missing.Count == 0, string.Join(", ", missing.Select(System.Windows.Automation.AutomationProperties.GetAutomationId)));
         }
         var style = (Style)Application.Current.Resources[typeof(Button)];

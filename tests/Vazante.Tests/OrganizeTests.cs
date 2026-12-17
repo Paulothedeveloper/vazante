@@ -206,5 +206,13 @@ static class OrganizeTests
             Assert.True(Organizer.LoadZones(Path.Combine(s.Vol, "nao-existe"), fallback).SequenceEqual(fallback));
             Assert.True(Organizer.LoadZones(null, fallback).SequenceEqual(fallback));
         });
+
+        test("4.4.0: KnownLocations.OrganizeRules permite pastas do usuario e mantem sistema protegido", s =>
+        {
+            var rules = KnownLocations.OrganizeRules();
+            Assert.Equal(0, rules.Zones.Count);
+            Assert.True(rules.Forbidden.Any(f => f.Contains("Windows", StringComparison.OrdinalIgnoreCase)));
+            Assert.True(rules.Forbidden.Any(f => f.Contains("AppData", StringComparison.OrdinalIgnoreCase)));
+        });
     }
 }

@@ -39,6 +39,7 @@ internal sealed partial class Shell
         body.IsEnabled = banner.IsEnabled = false;
         this.language.Visibility = Visibility.Hidden;
         this.theme.Visibility = Visibility.Hidden;
+        this.settingsBtn.Visibility = Visibility.Hidden;
     }
 
     Task<bool> Open(Func<UIElement> build, string focus)
@@ -63,6 +64,7 @@ internal sealed partial class Shell
         body.IsEnabled = banner.IsEnabled = true;
         language.Visibility = Visibility.Visible;
         theme.Visibility = Visibility.Visible;
+        settingsBtn.Visibility = Visibility.Visible;
         Dismiss();
         answer?.TrySetResult(value);
     }
@@ -93,11 +95,13 @@ internal sealed partial class Shell
         overlay.BeginAnimation(OpacityProperty, fade);
     }
 
-    static Border Frame(string title, UIElement content, params Button[] buttons) => Frame(title, content, danger: false, width: 520, buttons);
+    static Border Frame(string title, UIElement content, params Button[] buttons) => Frame(title, content, danger: false, width: 520, maxHeight: 560, buttons);
 
-    static Border Frame(string title, UIElement content, bool danger, params Button[] buttons) => Frame(title, content, danger, width: 520, buttons);
+    static Border Frame(string title, UIElement content, bool danger, params Button[] buttons) => Frame(title, content, danger, width: 520, maxHeight: 560, buttons);
 
-    static Border Frame(string title, UIElement content, bool danger, double width, params Button[] buttons)
+    static Border Frame(string title, UIElement content, bool danger, double width, params Button[] buttons) => Frame(title, content, danger, width, maxHeight: 560, buttons);
+
+    static Border Frame(string title, UIElement content, bool danger, double width, double maxHeight, params Button[] buttons)
     {
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 16, -8, -8) };
         foreach (var b in buttons) actions.Children.Add(b);
@@ -113,7 +117,7 @@ internal sealed partial class Shell
             CornerRadius = new(16),
             Padding = new(24),
             Width = width,
-            MaxHeight = 560,
+            MaxHeight = maxHeight,
             Margin = new(16),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -196,6 +200,7 @@ internal sealed partial class Shell
         var editingPath = false;
         var creatingFolder = false;
         string? statusMsg = null;
+        CancellationTokenSource? sizeCts = null;
 
         bool IsAllowed(string path)
         {
@@ -227,8 +232,9 @@ internal sealed partial class Shell
         {
             var w = ActualWidth > 0 ? ActualWidth : Width;
             var h = ActualHeight > 0 ? ActualHeight : Height;
-            var dlgWidth = Math.Min(820, Math.Max(680, w - 48));
-            var listHeight = Math.Clamp(h - 330, 190, 290);
+            var dlgWidth = Math.Min(1080, Math.Max(760, w - 48));
+            var dlgMaxHeight = Math.Min(700, Math.Max(460, h - 88));
+            var listHeight = Math.Clamp(h - 300, 195, 420);
 
             var backBtn = Ui.IconButton("pick.back", "Icon.back", Loc.T("nav.back"), () => { }, enabled: false);
             var fwdBtn = Ui.IconButton("pick.forward", "Icon.forward", Loc.T("nav.forward"), () => { }, enabled: false);
@@ -253,11 +259,13 @@ internal sealed partial class Shell
             topBar.Children.Add(navRight.Dock(Dock.Right));
             topBar.Children.Add(addressHost);
 
+            var pickCols = new Cols("col.name", extra: ("col.modified", 172), value: ("col.size", 118));
             var list = new ListBox
             {
                 Height = listHeight,
-                Tag = new Cols("col.name", extra: ("col.modified", 124), value: ("col.size", 116)),
+                Tag = pickCols,
             };
+            pickCols.Attach(list);
             AutomationProperties.SetAutomationId(list, "list");
             AutomationProperties.SetName(list, Loc.T("pick.title"));
 
@@ -290,6 +298,12 @@ internal sealed partial class Shell
             }, "Primario");
 
             var sidebarPanel = new StackPanel { Margin = new(4) };
+            sidebarPanel.SizeChanged += (_, _) =>
+            {
+                var wRow = Math.Max(110, sidebarPanel.ActualWidth - 24);
+                foreach (var b in sidebarPanel.Children.OfType<Button>())
+                    if (b.Content is DockPanel dp) dp.Width = wRow;
+            };
             var sidebarScroll = new ScrollViewer
             {
                 Content = sidebarPanel,
@@ -304,8 +318,7 @@ internal sealed partial class Shell
                 BorderBrush = Ui.Brush("Borda"),
                 BorderThickness = new(1),
                 CornerRadius = new(12),
-                Width = 196,
-                Margin = new(0, 0, 10, 0),
+                Margin = new(0),
                 Child = sidebarScroll,
             };
 
@@ -348,12 +361,12 @@ internal sealed partial class Shell
                     ico.Margin = new(0, 0, 8, 0);
                     var txt = Ui.Line(label, Ui.Small, null, active ? FontWeights.SemiBold : FontWeights.Normal);
                     txt.VerticalAlignment = VerticalAlignment.Center;
-                    var row = new DockPanel { Width = 166, LastChildFill = true };
+                    var row = new DockPanel { Width = Math.Max(110, (sidebarPanel.ActualWidth > 0 ? sidebarPanel.ActualWidth : 176) - 24), LastChildFill = true };
                     row.Children.Add(ico.Dock(Dock.Left));
                     row.Children.Add(txt);
                     btn.Content = row;
                     btn.HorizontalAlignment = HorizontalAlignment.Stretch;
-                    btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                    btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                     btn.Width = double.NaN;
                     btn.Height = 36;
                     btn.MinHeight = 36;
@@ -436,6 +449,8 @@ internal sealed partial class Shell
                     CornerRadius = new(10),
                     Padding = new(10, 2, 10, 2),
                     MinHeight = 36,
+                    ClipToBounds = true,
+                    ToolTip = at ?? Loc.T("pick.thispc"),
                     VerticalAlignment = VerticalAlignment.Center,
                 };
                 border.MouseLeftButtonDown += (_, e) =>
@@ -464,20 +479,28 @@ internal sealed partial class Shell
                     segments.Reverse();
 
                     var crumbs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                    if (roots.Count > 1)
+                    var start = Math.Max(0, segments.Count - 2);
+                    if (roots.Count > 1 && segments.Count <= 2)
                     {
                         var pcBtn = Ui.Button("pick.crumb.pc", Loc.T("pick.thispc"), () => Navigate(null), "Crumb");
                         pcBtn.Content = Ui.Line(Loc.T("pick.thispc"), Ui.Small, null, FontWeights.SemiBold);
                         crumbs.Children.Add(pcBtn);
                         crumbs.Children.Add(CrumbArrow());
                     }
-                    var start = Math.Max(0, segments.Count - 3);
-                    if (start > 0)
+                    else if (start > 0)
                     {
-                        var dots = Ui.Line("…", Ui.Small, "Texto2", FontWeights.SemiBold);
-                        dots.VerticalAlignment = VerticalAlignment.Center;
-                        crumbs.Children.Add(dots);
+                        var rootSeg = segments[0];
+                        var rootBtn = Ui.Button("pick.crumb.root", rootSeg.Label, () => Navigate(rootSeg.Path), "Crumb");
+                        rootBtn.Content = Ui.Line(rootSeg.Label, Ui.Small, null, FontWeights.SemiBold);
+                        crumbs.Children.Add(rootBtn);
                         crumbs.Children.Add(CrumbArrow());
+                        if (start > 1)
+                        {
+                            var dots = Ui.Line("…", Ui.Small, "Texto2", FontWeights.SemiBold);
+                            dots.VerticalAlignment = VerticalAlignment.Center;
+                            crumbs.Children.Add(dots);
+                            crumbs.Children.Add(CrumbArrow());
+                        }
                     }
                     for (var i = start; i < segments.Count; i++)
                     {
@@ -487,14 +510,14 @@ internal sealed partial class Shell
                             var last = Ui.Line(segLabel, Ui.Small, "Texto", FontWeights.SemiBold);
                             last.VerticalAlignment = VerticalAlignment.Center;
                             last.Margin = new(4, 0, 0, 0);
-                            last.MaxWidth = 170;
+                            last.MaxWidth = 240;
                             crumbs.Children.Add(last);
                         }
                         else
                         {
                             var btn = Ui.Button("pick.crumb." + i, segLabel, () => Navigate(segPath), "Crumb");
                             var txt = Ui.Line(segLabel, Ui.Small, null, FontWeights.SemiBold);
-                            txt.MaxWidth = 110;
+                            txt.MaxWidth = 140;
                             btn.Content = txt;
                             crumbs.Children.Add(btn);
                             crumbs.Children.Add(CrumbArrow());
@@ -526,6 +549,11 @@ internal sealed partial class Shell
 
             async void Show()
             {
+                sizeCts?.Cancel();
+                sizeCts?.Dispose();
+                sizeCts = new CancellationTokenSource();
+                var ct = sizeCts.Token;
+
                 var here = at;
                 backBtn.IsEnabled = back.Count > 0;
                 fwdBtn.IsEnabled = forward.Count > 0;
@@ -546,25 +574,28 @@ internal sealed partial class Shell
                             IconWidth = FileIcons.FolderWidth,
                             Extra = disk?.Format ?? "",
                             Value = disk is not null ? Loc.T("pick.free", Loc.Bytes(disk.Free)) : "",
+                            SortValue = disk?.Free ?? 0,
                             Tag = r,
                         };
                     }).ToList();
                 }
                 else
                 {
-                    var folders = await Task.Run(() => Subfolders(here));
-                    if (here != at) return;
+                    var folders = await Task.Run(() => Subfolders(here), ct);
+                    if (here != at || ct.IsCancellationRequested) return;
                     rows = folders.Select(f =>
                     {
-                        var mod = "";
-                        try { mod = Loc.Date(Directory.GetLastWriteTimeUtc(f)); }
+                        DateTime? dt = null;
+                        try { dt = Directory.GetLastWriteTimeUtc(f); }
                         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                         return new Row
                         {
                             Title = System.IO.Path.GetFileName(f),
                             Icon = FileIcons.Folder(),
                             IconWidth = FileIcons.FolderWidth,
-                            Extra = mod,
+                            Extra = dt is { } d ? Loc.Date(d) : "",
+                            SortExtra = dt?.Ticks ?? 0,
+                            Value = "…",
                             Tag = f,
                         };
                     }).ToList();
@@ -575,6 +606,23 @@ internal sealed partial class Shell
                     || (item is Row r && r.Title.Contains(filterText, StringComparison.CurrentCultureIgnoreCase));
                 none.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 UpdateSelectionState();
+
+                if (here is not null && rows.Count > 0)
+                {
+                    var batch = rows.ToList();
+                    _ = Task.Run(() =>
+                    {
+                        foreach (var row in batch)
+                        {
+                            if (ct.IsCancellationRequested) break;
+                            if (row.Tag is not string dirPath) continue;
+                            var (bytes, capped) = MeasureFolderQuick(dirPath, ct);
+                            if (ct.IsCancellationRequested) break;
+                            var text = capped ? ">" + Loc.Bytes(bytes) : Loc.Bytes(bytes);
+                            Dispatcher.BeginInvoke(() => { if (!ct.IsCancellationRequested) row.SetValue(text, bytes); });
+                        }
+                    }, ct);
+                }
             }
 
             showFn = Show;
@@ -686,16 +734,60 @@ internal sealed partial class Shell
                 Child = Ui.Fill(none.Dock(Dock.Bottom), list),
             };
             var split = new Grid();
-            split.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            split.ColumnDefinitions.Add(new() { Width = new GridLength(188), MinWidth = 148, MaxWidth = 320 });
+            split.ColumnDefinitions.Add(new() { Width = new GridLength(8) });
             split.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             split.Children.Add(sidebarBorder);
-            Grid.SetColumn(rightWell, 1);
+
+            var splitter = new GridSplitter
+            {
+                Width = 8,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+                ResizeDirection = GridResizeDirection.Columns,
+                Background = Brushes.Transparent,
+                Cursor = Cursors.SizeWE,
+                Focusable = false,
+                IsTabStop = false,
+            };
+            Grid.SetColumn(splitter, 1);
+            split.Children.Add(splitter);
+
+            Grid.SetColumn(rightWell, 2);
             split.Children.Add(rightWell);
 
             var content = Ui.Fill(topBar.Dock(Dock.Top), newFolderRow.Dock(Dock.Bottom), statusLine.Dock(Dock.Bottom), split);
-            return Frame(Loc.T("pick.title"), content, danger: false, width: dlgWidth, newFolderBtn, openBtn, Ui.Button("keep", Loc.T("cancel"), () => Answer(false)), use);
+            return Frame(Loc.T("pick.title"), content, danger: false, width: dlgWidth, maxHeight: dlgMaxHeight, newFolderBtn, openBtn, Ui.Button("keep", Loc.T("cancel"), () => Answer(false)), use);
         }, "list");
+        sizeCts?.Cancel();
+        sizeCts?.Dispose();
         return ok ? at : null;
+    }
+
+    static (long Bytes, bool Capped) MeasureFolderQuick(string folder, CancellationToken ct)
+    {
+        const int maxFiles = 20_000;
+        long total = 0;
+        int seen = 0;
+        try
+        {
+            var opts = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+            };
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", opts))
+            {
+                if (ct.IsCancellationRequested) break;
+                try { total += file.Length; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                if (++seen >= maxFiles) return (total, true);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return (total, false);
     }
 
     static UIElement CrumbArrow()
