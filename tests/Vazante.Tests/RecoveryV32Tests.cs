@@ -752,9 +752,101 @@ static class RecoveryV32Tests
             Assert.True(req is not null && req.Verb == "runas" && req.Arguments.Contains(Startup.FullAdminArg) && req.Arguments.Contains(Startup.ElevatedArg));
             Assert.True(Startup.FullAdminElevationRequest(@"C:\app\Vazante.exe", [Startup.ElevatedArg]) is null, "nunca relanca em laco");
         });
+
+        test("Reparador v5.1.0: evita falso NALU em PCM, pula cluster RTMD de FPS estranho, escolhe referencia multi-PPS e suporta forceRebuild", s =>
+        {
+            var dir = s.Dir("reparo-v510");
+
+            byte[] MakeRtmd(byte fpsByte)
+            {
+                var r = new byte[512];
+                r[0] = 0x00; r[1] = 0x1C; r[2] = 0x01; r[3] = 0x00;
+                r[19] = fpsByte;
+                new byte[] { 0x06, 0x0E, 0x2B, 0x34 }.CopyTo(r, 28);
+                return r;
+            }
+            byte[] MakeNalu(byte hdr, int payloadLen, byte firstByte = 0x80)
+            {
+                var b = new byte[4 + 1 + payloadLen];
+                BinaryPrimitives.WriteUInt32BigEndian(b, (uint)(1 + payloadLen));
+                b[4] = hdr;
+                if (payloadLen > 0) b[5] = firstByte;
+                return b;
+            }
+            byte[] MakeFrame(bool idr)
+            {
+                var aud = new byte[] { 0, 0, 0, 2, 0x09, (byte)(idr ? 0x10 : 0x30) };
+                var h = (byte)(idr ? 0x65 : 0x41);
+                return aud.Concat(MakeNalu(h, 120, 0x88)).Concat(MakeNalu(h, 110, 0x90)).ToArray();
+            }
+            // Audio PCM 16-bit big-endian suave cujo inicio imita propositalmente um cabecalho NALU H.264 valido (len=1024, hdr=0x41)!
+            var pcmWithFakeNalu = new byte[4096];
+            for (var i = 0; i < pcmWithFakeNalu.Length; i += 4)
+            {
+                short sample = (short)(Math.Sin(i * 0.02) * 800);
+                BinaryPrimitives.WriteInt16BigEndian(pcmWithFakeNalu.AsSpan(i, 2), sample);
+                BinaryPrimitives.WriteInt16BigEndian(pcmWithFakeNalu.AsSpan(i + 2, 2), sample);
+            }
+            BinaryPrimitives.WriteUInt32BigEndian(pcmWithFakeNalu.AsSpan(0, 4), 1024);
+            pcmWithFakeNalu[4] = 0x41; // parece Non-IDR slice se o motor nao checar IsExactAudioBoundaryAt antes!
+
+            // Cluster estranho de outro clipe (60 fps = 0x3C) + ruido de alta entropia simulando bitstream H.264
+            var noisePcm = new byte[4096];
+            var rng = new Random(42);
+            rng.NextBytes(noisePcm);
+
+            var payload = MakeRtmd(0x1E).Concat(MakeFrame(true)).Concat(MakeFrame(false)).Concat(pcmWithFakeNalu)
+                .Concat(MakeRtmd(0x3C)).Concat(MakeFrame(true)).Concat(MakeFrame(false)).Concat(noisePcm)
+                .Concat(MakeRtmd(0x1E)).Concat(MakeFrame(true)).Concat(MakeFrame(false)).Concat(pcmWithFakeNalu)
+                .ToArray();
+
+            var ftyp = new byte[24];
+            BinaryPrimitives.WriteUInt32BigEndian(ftyp, 24);
+            "ftypXAVC\0\0\0\0XAVCmp42"u8.CopyTo(ftyp.AsSpan(4));
+            var mdatHdr = new byte[16];
+            BinaryPrimitives.WriteUInt32BigEndian(mdatHdr, 1);
+            "mdat"u8.CopyTo(mdatHdr.AsSpan(4));
+            BinaryPrimitives.WriteUInt64BigEndian(mdatHdr.AsSpan(8), (ulong)(16 + payload.Length));
+
+            var brokenPath = Path.Combine(dir, "clip_frag.mp4");
+            File.WriteAllBytes(brokenPath, ftyp.Concat(mdatHdr).Concat(payload).ToArray());
+
+            // 3 referencias saudaveis na mesma pasta: 30 fps com 3 PPS, 30 fps com 6 PPS (melhor!), e 60 fps com 8 PPS (FPS diferente!)
+            var smallPayload = MakeRtmd(0x1E).Concat(MakeFrame(true)).Concat(pcmWithFakeNalu).ToArray();
+            var smallMdatHdr = new byte[16];
+            BinaryPrimitives.WriteUInt32BigEndian(smallMdatHdr, 1);
+            "mdat"u8.CopyTo(smallMdatHdr.AsSpan(4));
+            BinaryPrimitives.WriteUInt64BigEndian(smallMdatHdr.AsSpan(8), (ulong)(16 + smallPayload.Length));
+
+            var ref3Pps = Path.Combine(dir, "ref_3pps.mp4");
+            File.WriteAllBytes(ref3Pps, ftyp.Concat(smallMdatHdr).Concat(smallPayload).Concat(BuildTestReferenceMoov(512, 1024, vidTimescale: 30000, vidDelta: 1001, ppsCount: 3)).ToArray());
+            var ref6Pps = Path.Combine(dir, "ref_6pps.mp4");
+            File.WriteAllBytes(ref6Pps, ftyp.Concat(smallMdatHdr).Concat(smallPayload).Concat(BuildTestReferenceMoov(512, 1024, vidTimescale: 30000, vidDelta: 1001, ppsCount: 6)).ToArray());
+            var ref60Fps = Path.Combine(dir, "ref_60fps.mp4");
+            File.WriteAllBytes(ref60Fps, ftyp.Concat(smallMdatHdr).Concat(smallPayload).Concat(BuildTestReferenceMoov(512, 1024, vidTimescale: 60000, vidDelta: 1001, ppsCount: 8)).ToArray());
+
+            var bestRef = CorruptedMediaRepairer.FindBestReferenceVideo(brokenPath);
+            Assert.Equal(Path.GetFullPath(ref6Pps), Path.GetFullPath(bestRef!), "seleciona referencia com mesmo FPS (30) e maior numero de PPS (6)");
+
+            var rep = CorruptedMediaRepairer.RepairFileAsync(brokenPath).GetAwaiter().GetResult();
+            Assert.True(rep.Success, rep.Error ?? rep.Summary);
+            Assert.Equal(4, rep.VideoFrames, "resgatou os 4 quadros validos de 30 fps e pulou o cluster estranho de 60 fps");
+            Assert.Equal(2, rep.KeyFrames, "2 keyframes IDR limpos");
+            Assert.Equal(2, rep.AudioChunks, "2 blocos PCM reais sem engolir falso NALU nem ruido H.264");
+
+            // Re-reparo forcado (forceRebuild: true) em arquivo ja marcado como Healthy gera *_limpo.mp4
+            var skipHealthy = CorruptedMediaRepairer.RepairFileAsync(rep.OutputPath!, forceRebuild: false).GetAwaiter().GetResult();
+            Assert.True(!skipHealthy.Success, "sem forceRebuild nao reprocessa arquivo integro");
+
+            var forced = CorruptedMediaRepairer.RepairFileAsync(rep.OutputPath!, forceRebuild: true).GetAwaiter().GetResult();
+            Assert.True(forced.Success, forced.Error ?? forced.Summary);
+            Assert.True(forced.OutputPath is not null && forced.OutputPath.EndsWith("_limpo.mp4", StringComparison.OrdinalIgnoreCase), "re-reparo de *_reparado grava *_limpo.mp4");
+            Assert.Equal(4, forced.VideoFrames);
+            Assert.Equal(2, forced.AudioChunks);
+        });
     }
 
-    static byte[] BuildTestReferenceMoov(int rtmdSize, int pcmSpc)
+    static byte[] BuildTestReferenceMoov(int rtmdSize, int pcmSpc, uint vidTimescale = 30000, uint vidDelta = 1001, int ppsCount = 1)
     {
         static byte[] Box(string cc, params byte[][] parts)
         {
@@ -769,8 +861,24 @@ static class RecoveryV32Tests
         static byte[] U32(uint v) { var b = new byte[4]; BinaryPrimitives.WriteUInt32BigEndian(b, v); return b; }
 
         var mvhdBody = new byte[100];
-        BinaryPrimitives.WriteUInt32BigEndian(mvhdBody.AsSpan(12, 4), 30000);
+        BinaryPrimitives.WriteUInt32BigEndian(mvhdBody.AsSpan(12, 4), vidTimescale);
         var mvhd = Box("mvhd", mvhdBody);
+
+        byte[] BuildAvcC(int numPps)
+        {
+            var body = new List<byte>
+            {
+                1, 0x64, 0x00, 0x33, 0xFF, // version, profile, compat, level, 4-byte NAL length
+                0xE1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x33, // 1 SPS (4 bytes)
+                (byte)numPps,
+            };
+            for (var i = 0; i < numPps; i++)
+            {
+                body.Add(0x00); body.Add(0x03);
+                body.Add(0x68); body.Add((byte)(0xEE + i)); body.Add(0x3C);
+            }
+            return Box("avcC", body.ToArray());
+        }
 
         byte[] MakeTrak(string handler, string codec, uint ts, uint delta, int fixedSz, int spc)
         {
@@ -781,8 +889,18 @@ static class RecoveryV32Tests
             var hdlr = Box("hdlr", hdlrB);
             var mhdr = Box(handler == "vide" ? "vmhd" : handler == "soun" ? "smhd" : "nmhd", new byte[8]);
             var dinf = Box("dinf", Box("dref", new byte[8]));
-            var stsdB = new byte[24]; BinaryPrimitives.WriteUInt32BigEndian(stsdB.AsSpan(4, 4), 1); BinaryPrimitives.WriteUInt32BigEndian(stsdB.AsSpan(8, 4), 16); Encoding.ASCII.GetBytes(codec).CopyTo(stsdB, 12);
-            var stsd = Box("stsd", stsdB);
+            byte[] stsd;
+            if (handler == "vide")
+            {
+                var avcC = BuildAvcC(ppsCount);
+                var avc1 = Box(codec, new byte[78], avcC);
+                stsd = Box("stsd", U32(0), U32(1), avc1);
+            }
+            else
+            {
+                var stsdB = new byte[24]; BinaryPrimitives.WriteUInt32BigEndian(stsdB.AsSpan(4, 4), 1); BinaryPrimitives.WriteUInt32BigEndian(stsdB.AsSpan(8, 4), 16); Encoding.ASCII.GetBytes(codec).CopyTo(stsdB, 12);
+                stsd = Box("stsd", stsdB);
+            }
             var stts = Box("stts", U32(0), U32(1), U32(2), U32(delta));
             var stsc = Box("stsc", U32(0), U32(1), U32(1), U32((uint)spc), U32(1));
             var stsz = Box("stsz", U32(0), U32((uint)fixedSz), U32(2));
@@ -791,9 +909,9 @@ static class RecoveryV32Tests
         }
 
         return Box("moov", mvhd,
-            MakeTrak("vide", "avc1", 30000, 1001, 0, 15),
+            MakeTrak("vide", "avc1", vidTimescale, vidDelta, 0, 15),
             MakeTrak("soun", "twos", 48000, 1, 4, pcmSpc),
-            MakeTrak("meta", "rtmd", 30000, 1001, rtmdSize, 15));
+            MakeTrak("meta", "rtmd", vidTimescale, vidDelta, rtmdSize, 15));
     }
 
     static byte[] BuildNtfsWithAttrList()

@@ -104,6 +104,20 @@ internal sealed partial class RecoveryScreen
         RefreshRepairInspector(inspectedRepair);
     }
 
+    internal async Task OpenFolderInRepairAsync(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
+        found = null;
+        repairMode = true;
+        Notice = null;
+        inspectedRepair = null;
+        await Load(ct => Task.Run(() => CorruptedMediaRepairer.ScanFolder(folder, ct), ct), foundList =>
+        {
+            repairItems = foundList;
+            if (foundList.Count == 0) Notice = new(() => Loc.T("rc.rep.none"));
+        }, abandon: false);
+    }
+
     async Task PickRepairFolderAsync()
     {
         if (await Shell.PickFolder() is not { } folder) return;
@@ -178,12 +192,12 @@ internal sealed partial class RecoveryScreen
             var selected = cur.Selected<FileDiagnosis>().ToList();
             var single = selected.Count == 1 ? selected[0] : null;
             RefreshRepairInspector(single);
-            var repairableCount = selected.Count(d => d.Repairable);
+            var actionable = selected.Count(d => d.Repairable || (d.Kind == CorruptionKind.Healthy && d.Format == "MP4/MOV"));
             if (repairRunBtn is not null)
             {
-                repairRunBtn.Content = Loc.T("rc.rep.run", Loc.Number(repairableCount));
+                repairRunBtn.Content = Loc.T("rc.rep.run", Loc.Number(actionable));
                 AutomationProperties.SetName(repairRunBtn, (string)repairRunBtn.Content);
-                repairRunBtn.Offer(repairableCount > 0 && !Shell.Busy);
+                repairRunBtn.Offer(actionable > 0 && !Shell.Busy);
             }
         };
         cur.KeyDown += (_, e) =>
@@ -268,6 +282,11 @@ internal sealed partial class RecoveryScreen
             }
             else if (diag.Kind == CorruptionKind.Healthy && diag.Format == "MP4/MOV")
             {
+                var bForce = Ui.Button("rc.rep.force1", Loc.T("rc.rep.force"), () => { _ = RunRepairSelectedAsync(diag, forceRebuild: true); }, enabled: !Shell.Busy);
+                bForce.HorizontalAlignment = HorizontalAlignment.Stretch;
+                bForce.Margin = new(0, 0, 0, 8);
+                body.Children.Add(bForce);
+
                 var bRef = Ui.Button("rc.rep.useref", Loc.T("rc.rep.ref.use"), () =>
                 {
                     repairReferencePath = diag.Path;
@@ -303,12 +322,15 @@ internal sealed partial class RecoveryScreen
         if (repairable.Count > 0)
             menu.Items.Add(Ui.MenuAction(Loc.T("rc.rep.run", Loc.Number(repairable.Count)), () => { _ = RunRepairSelectedAsync(single); }, !Shell.Busy));
         if (single is { Kind: CorruptionKind.Healthy, Format: "MP4/MOV" })
+        {
+            menu.Items.Add(Ui.MenuAction(Loc.T("rc.rep.force"), () => { _ = RunRepairSelectedAsync(single, forceRebuild: true); }, !Shell.Busy));
             menu.Items.Add(Ui.MenuAction(Loc.T("rc.rep.ref.use"), () =>
             {
                 repairReferencePath = single.Path;
                 UpdateRepairRefButton();
                 RefreshRepairInspector(single);
             }));
+        }
         if (single is not null && Path.GetDirectoryName(single.Path) is { } dir && Directory.Exists(dir))
             menu.Items.Add(Ui.MenuAction(Loc.T("rc.rep.openfolder"), () => OpenFolderSafe(dir)));
         return menu;
@@ -372,10 +394,12 @@ internal sealed partial class RecoveryScreen
         return (line1 + "\n" + line2, ratio);
     }
 
-    async Task RunRepairSelectedAsync(FileDiagnosis? fallback = null)
+    async Task RunRepairSelectedAsync(FileDiagnosis? fallback = null, bool forceRebuild = false)
     {
-        var targets = repairList?.Selected<FileDiagnosis>().Where(d => d.Repairable).ToList() ?? [];
-        if (targets.Count == 0 && fallback is { Repairable: true }) targets.Add(fallback);
+        var selected = repairList?.Selected<FileDiagnosis>().ToList() ?? [];
+        var targets = selected.Where(d => d.Repairable || (d.Kind == CorruptionKind.Healthy && d.Format == "MP4/MOV")).ToList();
+        if (targets.Count == 0 && fallback is not null && (fallback.Repairable || (fallback.Kind == CorruptionKind.Healthy && fallback.Format == "MP4/MOV")))
+            targets.Add(fallback);
         if (targets.Count == 0) return;
 
         var refPath = repairReferencePath;
@@ -394,7 +418,8 @@ internal sealed partial class RecoveryScreen
                     var item = targets[i];
                     var idx = i + 1;
                     var subProg = new Progress<RepairProgress>(fp => detailProg.Report(new(idx, targets.Count, fp)));
-                    var res = await CorruptedMediaRepairer.RepairFileAsync(item.Path, refPath, outputDirectory: null, subProg, ct);
+                    var forceThis = forceRebuild || item.Kind == CorruptionKind.Healthy;
+                    var res = await CorruptedMediaRepairer.RepairFileAsync(item.Path, refPath, outputDirectory: null, subProg, ct, forceRebuild: forceThis);
                     results.Add(res);
                     countProg.Report(results.Count);
                 }

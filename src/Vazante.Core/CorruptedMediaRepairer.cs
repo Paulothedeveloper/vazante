@@ -121,7 +121,7 @@ public static class CorruptedMediaRepairer
             var ext = Path.GetExtension(file).ToLowerInvariant();
             if (ext is not (".mp4" or ".mov" or ".m4v" or ".3gp" or ".jpg" or ".jpeg" or ".png" or ".wav" or ".pdf"))
                 continue;
-            if (Path.GetFileNameWithoutExtension(file).EndsWith("_reparado", StringComparison.OrdinalIgnoreCase))
+            if (Path.GetFileNameWithoutExtension(file).EndsWith("_limpo", StringComparison.OrdinalIgnoreCase))
                 continue;
             list.Add(Diagnose(file));
         }
@@ -138,11 +138,13 @@ public static class CorruptedMediaRepairer
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
 
         byte[]? targetBrand = ReadFtypBrand(brokenPath);
+        int targetRtmdFps = ProbeFirstRtmdFps(brokenPath);
         var candidates = new List<(string Path, int Score, long Size)>();
         var searchRoots = new List<string> { dir };
         if (Directory.GetParent(dir)?.FullName is { } parent && Directory.Exists(parent))
             searchRoots.Add(parent);
 
+        // Exclui arquivos *_reparado e *_limpo como referencia para evitar copiar indice possivelmente corrompido
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(brokenPath) };
         foreach (var root in searchRoots)
         {
@@ -151,22 +153,90 @@ public static class CorruptedMediaRepairer
             foreach (var file in Directory.EnumerateFiles(root, "*", opts))
             {
                 if (!IsoVideoExts.Contains(Path.GetExtension(file))) continue;
+                var stem = Path.GetFileNameWithoutExtension(file);
+                if (stem.EndsWith("_reparado", StringComparison.OrdinalIgnoreCase) || stem.EndsWith("_limpo", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 var full = Path.GetFullPath(file);
                 if (!visited.Add(full)) continue;
                 var diag = Diagnose(full);
                 if (diag.Kind != CorruptionKind.Healthy) continue;
                 var brand = ReadFtypBrand(full);
-                var score = targetBrand is not null && brand is not null && targetBrand.AsSpan().SequenceEqual(brand) ? 10 : 1;
-                if (Path.GetDirectoryName(full)?.Equals(dir, StringComparison.OrdinalIgnoreCase) == true) score += 2;
+                int score = targetBrand is not null && brand is not null && targetBrand.AsSpan().SequenceEqual(brand) ? 100 : 10;
+                if (Path.GetDirectoryName(full)?.Equals(dir, StringComparison.OrdinalIgnoreCase) == true) score += 20;
+
+                // Prioriza referencia com o MESMO FPS (ex.: 30 vs 60 fps) e com MAIOR numero de PPS no avcC
+                // (cameras Sony XAVC alocam PPS 0..5 dinamicamente e so gravam no moov os PPS usados naquele clipe!).
+                var (candFps, ppsCount) = InspectReferenceCandidate(full);
+                if (targetRtmdFps > 0 && candFps > 0 && Math.Abs(candFps - targetRtmdFps) <= 1.5)
+                    score += 50;
+                score += Math.Min(ppsCount, 16) * 5;
                 candidates.Add((full, score, diag.FileSize));
             }
-            if (candidates.Any(c => c.Score >= 10)) break;
+            if (candidates.Any(c => c.Score >= 100)) break;
         }
         return candidates
             .OrderByDescending(c => c.Score)
-            .ThenBy(c => Math.Abs(c.Size - (50L << 20))) // prefere referencia moderada (ex.: 50-600 MB) facil de ler
+            .ThenBy(c => Math.Abs(c.Size - (150L << 20))) // prefere referencia completa (mais PPS/parametros) e rapida de ler
             .Select(c => c.Path)
             .FirstOrDefault();
+    }
+
+    static int ProbeFirstRtmdFps(string videoPath)
+    {
+        try
+        {
+            using var fs = new FileStream(videoPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var (_, mdatStart, mdatHeaderLen, mdatDataEnd) = LocateMdat(fs);
+            if (mdatStart < 0 || mdatDataEnd <= mdatStart + mdatHeaderLen) return 0;
+            var payloadStart = mdatStart + mdatHeaderLen;
+            var probeLen = (int)Math.Min(65536, mdatDataEnd - payloadStart);
+            if (probeLen < 32) return 0;
+            var buf = new byte[probeLen];
+            fs.Position = payloadStart;
+            var got = fs.ReadAtLeast(buf, probeLen, throwOnEndOfStream: false);
+            for (var i = 0; i + 32 <= got; i++)
+            {
+                if (buf[i] == 0x00 && buf[i + 1] == 0x1C && buf[i + 2] == 0x01 && buf[i + 3] == 0x00
+                    && buf[i + 28] == 0x06 && buf[i + 29] == 0x0E && buf[i + 30] == 0x2B && buf[i + 31] == 0x34)
+                {
+                    return buf[i + 19];
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return 0;
+    }
+
+    static (double Fps, int PpsCount) InspectReferenceCandidate(string videoPath)
+    {
+        try
+        {
+            var meta = ParseReferenceMovie(videoPath);
+            if (meta?.Video is not { } vid) return (0, 0);
+            double fps = vid.SampleDelta > 0 ? (double)vid.Timescale / vid.SampleDelta : 0;
+            int pps = CountAvccPps(vid.StsdBox);
+            return (fps, pps);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (0, 0); }
+    }
+
+    static int CountAvccPps(byte[] stsd)
+    {
+        var idx = stsd.AsSpan().IndexOf("avcC"u8);
+        if (idx < 4 || idx + 10 >= stsd.Length) return 0;
+        int p = idx + 4; // inicio do payload avcC (configurationVersion)
+        if (p + 6 >= stsd.Length) return 0;
+        int numSps = stsd[p + 5] & 0x1F;
+        p += 6;
+        for (var i = 0; i < numSps; i++)
+        {
+            if (p + 2 > stsd.Length) return 0;
+            int spsLen = BinaryPrimitives.ReadUInt16BigEndian(stsd.AsSpan(p, 2));
+            p += 2 + spsLen;
+            if (p > stsd.Length) return 0;
+        }
+        if (p >= stsd.Length) return 0;
+        return stsd[p]; // numOfPictureParameterSets
     }
 
     /// <summary>Executa o reparo nao-destrutivo de um arquivo corrompido gravando *_reparado.ext na pasta de saida.</summary>
@@ -175,12 +245,13 @@ public static class CorruptedMediaRepairer
         string? referencePath = null,
         string? outputDirectory = null,
         IProgress<RepairProgress>? progress = null,
-        CancellationToken ct = default) => Task.Run(() =>
+        CancellationToken ct = default,
+        bool forceRebuild = false) => Task.Run(() =>
     {
         var diag = Diagnose(brokenPath);
-        if (diag.Kind == CorruptionKind.Healthy)
+        if (!forceRebuild && diag.Kind == CorruptionKind.Healthy)
             return new RepairResult(brokenPath, null, false, diag.Format, 0, 0, 0, 0, "arquivo ja esta integro", "ja integro");
-        if (!diag.Repairable)
+        if (!diag.Repairable && !(forceRebuild && diag.Format == "MP4/MOV" && diag.Kind == CorruptionKind.Healthy))
             return new RepairResult(brokenPath, null, false, diag.Format, 0, 0, 0, 0, diag.Detail, diag.Detail);
 
         var outDir = string.IsNullOrWhiteSpace(outputDirectory)
@@ -189,7 +260,8 @@ public static class CorruptedMediaRepairer
         Directory.CreateDirectory(outDir);
         var stem = Path.GetFileNameWithoutExtension(brokenPath);
         var ext = Path.GetExtension(brokenPath);
-        var outPath = PathUtil.Unique(Path.Combine(outDir, stem + "_reparado" + ext));
+        var suffix = stem.EndsWith("_reparado", StringComparison.OrdinalIgnoreCase) ? "_limpo" : "_reparado";
+        var outPath = PathUtil.Unique(Path.Combine(outDir, stem + suffix + ext));
 
         try
         {
@@ -592,24 +664,42 @@ public static class CorruptedMediaRepairer
             return buf[(int)(offset - bufStart)];
         }
 
-        bool IsRtmdAt(long offset)
+        bool isPcmAudio = audRef is not null && audRef.Codec is "twos" or "sowt" or "lpcm" or "in24" or "in32" && audRef.FixedSampleSize > 0;
+        int pcmSampleBytes = audRef?.FixedSampleSize ?? 4;
+        long expectedAudioChunkBytes = isPcmAudio && audRef!.SamplesPerChunk > 0
+            ? (long)audRef.SamplesPerChunk * pcmSampleBytes
+            : 0;
+        // FPS nominal em RTMD Sony (offset +19: ex. 30=0x1E, 60=0x3C, 24=0x18, 25=0x19) para rejeitar clusters estranhos de outro clipe!
+        int expectedRtmdFps = vidRef.SampleDelta > 0 ? (int)Math.Round((double)vidRef.Timescale / vidRef.SampleDelta) : 0;
+
+        bool IsRtmdAt(long offset, out int fpsByte)
         {
+            fpsByte = 0;
             if (rtmdSize <= 0 || offset + rtmdSize > mdatEnd) return false;
             if (!EnsureWindow(offset, 48)) return false;
             var rel = (int)(offset - bufStart);
-            // Sony XAVC RTMD KLV: cabecalho 00 1C 01 00 + SMPTE UL 06 0E 2B 34 no offset +28
-            return buf[rel] == 0x00 && buf[rel + 1] == 0x1C && buf[rel + 2] == 0x01 && buf[rel + 3] == 0x00
-                && buf.AsSpan(rel + 28, 4).SequenceEqual(SmpteUl);
+            if (buf[rel] != 0x00 || buf[rel + 1] != 0x1C || buf[rel + 2] != 0x01 || buf[rel + 3] != 0x00
+                || !buf.AsSpan(rel + 28, 4).SequenceEqual(SmpteUl))
+                return false;
+            fpsByte = buf[rel + 19];
+            return true;
         }
 
-        bool IsValidNaluAt(long offset, out int nalLen, out int nalType)
+        bool IsRtmdAtSimple(long offset) => IsRtmdAt(offset, out _);
+
+        bool IsMatchingRtmdAt(long offset) =>
+            IsRtmdAt(offset, out var fps) && (expectedRtmdFps == 0 || fps == 0 || Math.Abs(fps - expectedRtmdFps) <= 1);
+
+        bool IsValidNaluAt(long offset, out int nalLen, out int nalType, out byte hdr0)
         {
             nalLen = 0;
             nalType = -1;
+            hdr0 = 0;
             if (offset + 5 > mdatEnd) return false;
             uint len = ReadU32BE(offset);
-            if (len < 1 || len > 24_000_000 || offset + 4L + len > mdatEnd) return false;
-            byte hdr0 = ReadByte(offset + 4);
+            // Nenhum slice NALU individual H.264/HEVC tem > 6 MB (evita confundir 4 bytes de audio PCM com NALU de 15 MB!).
+            if (len < 1 || len > 6_000_000 || offset + 4L + len > mdatEnd) return false;
+            hdr0 = ReadByte(offset + 4);
             if ((hdr0 & 0x80) != 0) return false; // forbidden_zero_bit deve ser 0 tanto em H.264 quanto em HEVC
             if (vidRef.IsHevc)
             {
@@ -632,16 +722,52 @@ public static class CorruptedMediaRepairer
 
         bool IsExplicitAudAt(long offset)
         {
-            if (!IsValidNaluAt(offset, out var len1, out var t1)) return false;
+            if (!IsValidNaluAt(offset, out var len1, out var t1, out _)) return false;
             if (!vidRef.IsHevc)
             {
                 // H.264 AUD: 00 00 00 02 09 <primary_pic_type(3b)|10000b> -> byte[5] sempre tem (b & 0x1F) == 0x10!
                 if (t1 != 9 || len1 != 2 || offset + 6 > mdatEnd) return false;
                 if ((ReadByte(offset + 5) & 0x1F) != 0x10) return false;
-                return IsValidNaluAt(offset + 6, out _, out _);
+                return IsValidNaluAt(offset + 6, out _, out _, out _);
             }
             if (t1 != 35 || len1 != 3 || offset + 7 > mdatEnd) return false;
-            return IsValidNaluAt(offset + 7, out _, out _);
+            return IsValidNaluAt(offset + 7, out _, out _, out _);
+        }
+
+        bool IsExactAudioBoundaryAt(long offset) =>
+            expectedAudioChunkBytes > 0
+            && offset + expectedAudioChunkBytes <= mdatEnd
+            && (offset + expectedAudioChunkBytes == mdatEnd
+                || IsRtmdAtSimple(offset + expectedAudioChunkBytes)
+                || IsExplicitAudAt(offset + expectedAudioChunkBytes));
+
+        // Valida forma de onda PCM 16-bit big-endian (twos) ou little-endian (sowt):
+        // Audio real tem correlacao entre amostras vizinhas (delta medio ~50..6.000); bitstream H.264 comprimido tem delta ~21.800 (ruido branco)!
+        bool LooksLikePcmAudio(long offset, int byteLen)
+        {
+            if (byteLen < pcmSampleBytes * 64) return false;
+            var probeLen = Math.Min(byteLen, 16384);
+            if (!EnsureWindow(offset, probeLen)) return false;
+            var rel = (int)(offset - bufStart);
+            bool bigEndian = audRef?.Codec is "twos";
+            int stride = pcmSampleBytes; // ex.: 4 bytes (L16 + R16)
+            int count = probeLen / stride;
+            if (count < 32) return false;
+
+            long sumDelta = 0;
+            short prev = bigEndian
+                ? BinaryPrimitives.ReadInt16BigEndian(buf.AsSpan(rel, 2))
+                : BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(rel, 2));
+            for (var i = 1; i < count; i++)
+            {
+                var cur = bigEndian
+                    ? BinaryPrimitives.ReadInt16BigEndian(buf.AsSpan(rel + i * stride, 2))
+                    : BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(rel + i * stride, 2));
+                sumDelta += Math.Abs(cur - prev);
+                prev = cur;
+            }
+            double avgDelta = (double)sumDelta / (count - 1);
+            return avgDelta < 11_000.0;
         }
 
         bool usesAud = false;
@@ -650,21 +776,20 @@ public static class CorruptedMediaRepairer
         {
             if (IsExplicitAudAt(offset)) return true;
             if (usesAud) return false; // Quando o fluxo usa AUD explicito (ex.: Sony XAVC), TODO quadro inicia em AUD.
-            if (!IsValidNaluAt(offset, out var len1, out var t1)) return false;
-            // Sem AUD (ex.: iPhone/Android/GoPro/Canon): SPS/PPS/SEI seguido de VCL, ou VCL valido seguido de outro NALU ou fim
+            if (!IsValidNaluAt(offset, out var len1, out var t1, out _)) return false;
             if (!vidRef.IsHevc && t1 is 6 or 7 or 8)
-                return IsValidNaluAt(offset + 4L + len1, out _, out _);
+                return IsValidNaluAt(offset + 4L + len1, out _, out _, out _);
             if (!vidRef.IsHevc && t1 is 1 or 5 && len1 >= 64)
             {
                 var next = offset + 4L + len1;
-                return next == mdatEnd || IsRtmdAt(next) || IsValidNaluAt(next, out _, out _);
+                return next == mdatEnd || IsRtmdAtSimple(next) || IsExactAudioBoundaryAt(next) || IsValidNaluAt(next, out _, out _, out _);
             }
             if (vidRef.IsHevc && t1 is 32 or 33 or 34 or 39)
-                return IsValidNaluAt(offset + 4L + len1, out _, out _);
+                return IsValidNaluAt(offset + 4L + len1, out _, out _, out _);
             if (vidRef.IsHevc && t1 is <= 21 && len1 >= 64)
             {
                 var next = offset + 4L + len1;
-                return next == mdatEnd || IsRtmdAt(next) || IsValidNaluAt(next, out _, out _);
+                return next == mdatEnd || IsRtmdAtSimple(next) || IsExactAudioBoundaryAt(next) || IsValidNaluAt(next, out _, out _, out _);
             }
             return false;
         }
@@ -676,42 +801,52 @@ public static class CorruptedMediaRepairer
             isKeyframe = false;
             long p = start;
             bool sawVcl = false;
+            byte firstVclHdr = 0;
             bool startedWithAud = IsExplicitAudAt(start);
             int nalCount = 0;
 
             while (p + 5 <= mdatEnd && nalCount < 64)
             {
-                if (p > start && (IsRtmdAt(p) || IsExplicitAudAt(p))) break;
-                if (!IsValidNaluAt(p, out var len, out var nt)) break;
+                if (p > start)
+                {
+                    // Parada garantida antes do proximo RTMD, proximo AUD ou inicio exato do chunk de audio PCM!
+                    if (IsRtmdAtSimple(p) || IsExplicitAudAt(p)) break;
+                    if (sawVcl && IsExactAudioBoundaryAt(p)) break;
+                }
+                if (!IsValidNaluAt(p, out var len, out var nt, out var hdr0)) break;
                 bool isAud = vidRef.IsHevc ? nt == 35 : nt == 9;
                 bool isParam = vidRef.IsHevc ? nt is 32 or 33 or 34 or 39 : nt is 6 or 7 or 8;
                 bool isIdr = vidRef.IsHevc ? nt is >= 19 and <= 21 : nt == 5;
                 bool isVcl = vidRef.IsHevc ? nt <= 21 : nt is 1 or 5;
 
-                // Se ja vimos o slice VCL deste quadro:
-                // - Em fluxos com AUD (usesAud), mantem todos os multi-slices 4K juntos ate o proximo AUD/RTMD!
-                // - Em fluxos sem AUD, quebra ao ver novo parametro ou novo VCL com first_mb_in_slice==0.
                 if (sawVcl)
                 {
-                    if (isAud) break;
+                    if (isAud || isParam) break;
+                    // Em H.264/HEVC, todos os multi-slices do mesmo quadro tem o mesmo tipo VCL (IDR vs Non-IDR).
+                    if (!isVcl || hdr0 != firstVclHdr) break;
                     if (!startedWithAud && !usesAud)
                     {
-                        if (isParam) break;
-                        if (isVcl)
-                        {
-                            byte sliceByte = ReadByte(p + (vidRef.IsHevc ? 6 : 5));
-                            if ((sliceByte & 0x80) != 0) break;
-                        }
+                        byte sliceByte = ReadByte(p + (vidRef.IsHevc ? 6 : 5));
+                        if ((sliceByte & 0x80) != 0) break;
                     }
-                    else if (isParam) break;
+                    // Lookahead de 1 passo: o fim deste slice DEVE cair em outro NALU valido, AUD, RTMD, audio PCM ou fim do mdat!
+                    var afterSlice = p + 4L + len;
+                    if (afterSlice < mdatEnd
+                        && !IsRtmdAtSimple(afterSlice)
+                        && !IsExplicitAudAt(afterSlice)
+                        && !IsExactAudioBoundaryAt(afterSlice)
+                        && !IsValidNaluAt(afterSlice, out _, out _, out _))
+                    {
+                        break;
+                    }
                 }
 
                 if (isIdr) isKeyframe = true;
-                if (isVcl) sawVcl = true;
+                if (isVcl && !sawVcl) { sawVcl = true; firstVclHdr = hdr0; }
 
                 p += 4L + len;
                 nalCount++;
-                if (p - start > 32_000_000) return false; // quadro absurdo > 32 MB
+                if (p - start > 16_000_000) return false; // quadro absurdo > 16 MB
             }
 
             if (!sawVcl || p <= start) return false;
@@ -720,11 +855,34 @@ public static class CorruptedMediaRepairer
             return true;
         }
 
-        bool isPcmAudio = audRef is not null && audRef.Codec is "twos" or "sowt" or "lpcm" or "in24" or "in32" && audRef.FixedSampleSize > 0;
-        int pcmSampleBytes = audRef?.FixedSampleSize ?? 4;
-        long expectedAudioChunkBytes = isPcmAudio && audRef!.SamplesPerChunk > 0
-            ? (long)audRef.SamplesPerChunk * pcmSampleBytes
-            : 0;
+        // Em fluxos com RTMD/GOP (Sony XAVC), acumula 1 GOP por vez para manter video e audio 100% travados em sincronia
+        // e descartar clusters estranhos (ex.: fragmentos de outro clipe 60 fps no meio de um 30 fps).
+        var gopFrames = new List<VideoFrame>(32);
+        bool inForeignRegion = false;
+        bool waitForKeyframe = false;
+
+        void FlushGop(AudioChunk? gopAudio, bool atEof = false)
+        {
+            if (gopFrames.Count == 0) return;
+            // Apos pular um cluster estranho/corrompido, so retoma em um Keyframe IDR limpo (evita macroblocos/POC corrompidos).
+            if (waitForKeyframe)
+            {
+                var kfIdx = gopFrames.FindIndex(f => f.IsKeyframe);
+                if (kfIdx < 0) { gopFrames.Clear(); return; }
+                if (kfIdx > 0) gopFrames.RemoveRange(0, kfIdx);
+                waitForKeyframe = false;
+            }
+            // Em fluxos PCM com chunks fixos, um GOP intermediario sem audio valido indica quebra/fragmento no meio -> descarta para manter lip-sync exato!
+            if (isPcmAudio && expectedAudioChunkBytes > 0 && gopAudio is null && !atEof && frames.Count > 0)
+            {
+                gopFrames.Clear();
+                waitForKeyframe = true;
+                return;
+            }
+            frames.AddRange(gopFrames);
+            if (gopAudio is { } ac) audio.Add(ac);
+            gopFrames.Clear();
+        }
 
         try
         {
@@ -743,68 +901,103 @@ public static class CorruptedMediaRepairer
                     var bps = elapsed.TotalSeconds > 0.05 ? done / elapsed.TotalSeconds : 0;
                     var eta = bps > 1024 ? TimeSpan.FromSeconds(Math.Min(86400, (span - done) / bps)) : (TimeSpan?)null;
                     progress.Report(new(fileName, "Analisando quadros de video e audio", done, totalFileBytes,
-                        frames.Count, audio.Count, bps, elapsed, eta));
+                        frames.Count + gopFrames.Count, audio.Count, bps, elapsed, eta));
                 }
 
                 // 1. Bloco de metadados Sony RTMD KLV
-                if (IsRtmdAt(pos))
+                if (IsRtmdAt(pos, out var rtmdFps))
                 {
+                    // Se detectou RTMD de outro clipe (ex.: 60 fps dentro de clipe 30 fps = cluster estranho/sobrescrito no SD!),
+                    // entra em modo de salto limpo ate voltar o RTMD compativel do clipe original.
+                    if (expectedRtmdFps > 0 && rtmdFps > 0 && Math.Abs(rtmdFps - expectedRtmdFps) > 1)
+                    {
+                        gopFrames.Clear();
+                        inForeignRegion = true;
+                        waitForKeyframe = true;
+                        pos += rtmdSize;
+                        continue;
+                    }
+                    if (inForeignRegion) inForeignRegion = false;
                     pos += rtmdSize;
                     continue;
                 }
 
-                // 2. Quadro de video H.264 / HEVC
+                if (inForeignRegion)
+                {
+                    // Avanca rapidamente pulando cluster estranho ate o proximo RTMD compativel!
+                    long foreignEnd = Math.Min(mdatEnd, pos + (8L << 20));
+                    long nextOk = -1;
+                    for (long q = pos + 1; q < foreignEnd; q++)
+                    {
+                        if ((q & 65535) == 0) ct.ThrowIfCancellationRequested();
+                        if (IsMatchingRtmdAt(q)) { nextOk = q; break; }
+                    }
+                    pos = nextOk > pos ? nextOk : foreignEnd;
+                    continue;
+                }
+
+                // 2. Audio PCM exato no fim do GOP (testado ANTES de video para nunca confundir audio com NALU!)
+                if (isPcmAudio && gopFrames.Count > 0 && IsExactAudioBoundaryAt(pos))
+                {
+                    var samples = (int)(expectedAudioChunkBytes / pcmSampleBytes);
+                    if (LooksLikePcmAudio(pos, (int)expectedAudioChunkBytes))
+                        FlushGop(new AudioChunk(pos, samples));
+                    else
+                        FlushGop(null);
+                    pos += expectedAudioChunkBytes;
+                    continue;
+                }
+
+                // 3. Quadro de video H.264 / HEVC
                 if (IsFrameStartAt(pos) && TryReadVideoFrame(pos, out var fSize, out var isKf))
                 {
-                    frames.Add(new(pos, fSize, isKf));
+                    // Se chegou um novo Keyframe IDR enquanto ja havia quadros acumulados (sem audio entre eles), fecha o GOP anterior
+                    if (isKf && gopFrames.Count >= vidRef.SamplesPerChunk)
+                        FlushGop(null);
+                    gopFrames.Add(new(pos, fSize, isKf));
                     pos += fSize;
                     continue;
                 }
 
-                // 3. Bloco de audio PCM (ex.: 96.096 B logo apos os 15 quadros do GOP Sony XAVC)
-                if (isPcmAudio && frames.Count > 0)
+                // 4. Bloco de audio PCM com tamanho nao-padrao (ex.: ultimo GOP mais curto do clipe)
+                if (isPcmAudio && gopFrames.Count > 0)
                 {
-                    // Fast-path exato: testa primeiro o tamanho padrao de chunk de audio da referencia!
-                    if (expectedAudioChunkBytes > 0 && pos + expectedAudioChunkBytes <= mdatEnd)
-                    {
-                        var afterExp = pos + expectedAudioChunkBytes;
-                        if (afterExp == mdatEnd || IsRtmdAt(afterExp) || IsFrameStartAt(afterExp))
-                        {
-                            audio.Add(new(pos, (int)(expectedAudioChunkBytes / pcmSampleBytes)));
-                            pos = afterExp;
-                            continue;
-                        }
-                    }
-
-                    // Procura a proxima fronteira RTMD ou quadro de video dentro de uma janela de ate 2 MB
-                    long searchEnd = Math.Min(mdatEnd, pos + (2L << 20));
+                    long maxGap = expectedAudioChunkBytes > 0 ? Math.Min(2L << 20, expectedAudioChunkBytes * 2) : (2L << 20);
+                    long searchEnd = Math.Min(mdatEnd, pos + maxGap);
                     long foundNext = -1;
                     for (long q = pos + pcmSampleBytes; q < searchEnd; q++)
                     {
-                        if (IsRtmdAt(q) || IsFrameStartAt(q))
+                        if (IsRtmdAtSimple(q) || IsFrameStartAt(q))
                         {
                             foundNext = q;
                             break;
                         }
                     }
+                    if (foundNext < 0 && mdatEnd - pos <= maxGap) foundNext = mdatEnd;
                     if (foundNext > pos)
                     {
                         var gap = foundNext - pos;
                         var samples = (int)(gap / pcmSampleBytes);
-                        if (samples >= 256 && gap <= (2L << 20))
-                            audio.Add(new(pos, samples));
+                        // Aceita somente se o tamanho for plausivel para o numero de quadros deste GOP E passar no detector de PCM real!
+                        long maxPlausible = expectedAudioChunkBytes > 0 ? (long)(expectedAudioChunkBytes * 1.15) : (1L << 20);
+                        if (samples >= 256 && gap <= maxPlausible && LooksLikePcmAudio(pos, (int)gap))
+                            FlushGop(new AudioChunk(pos, samples));
+                        else
+                            FlushGop(null);
                         pos = foundNext;
                         continue;
                     }
                 }
 
-                // 4. Resincronizacao segura: avanca ate proximo RTMD ou inicio de quadro H.264/HEVC valido
+                // 5. Resincronizacao segura: avanca ate proximo RTMD compativel ou inicio de quadro H.264/HEVC valido
+                gopFrames.Clear();
+                waitForKeyframe = true;
                 long syncLimit = Math.Min(mdatEnd, pos + (8L << 20));
                 long synced = -1;
                 for (long q = pos + 1; q < syncLimit; q++)
                 {
                     if ((q & 65535) == 0) ct.ThrowIfCancellationRequested();
-                    if (IsRtmdAt(q) || IsFrameStartAt(q))
+                    if (IsMatchingRtmdAt(q) || IsFrameStartAt(q))
                     {
                         synced = q;
                         break;
@@ -813,6 +1006,7 @@ public static class CorruptedMediaRepairer
                 if (synced > pos) { pos = synced; continue; }
                 pos = syncLimit;
             }
+            FlushGop(null, atEof: true);
         }
         finally { ArrayPool<byte>.Shared.Return(buf); }
 

@@ -792,5 +792,8 @@ internal static class Strings
         ["rc.rep.none"] = ["Nenhum arquivo de mídia ou PDF encontrado nessa pasta.", "No supported media or PDF files found in this folder.", "No se encontraron archivos multimedia o PDF en esa carpeta.", "Aucun fichier média ou PDF trouvé dans ce dossier.", "Keine unterstützten Medien- oder PDF-Dateien in diesem Ordner."],
         ["rc.rep.openfolder"] = ["Abrir pasta", "Open folder", "Abrir carpeta", "Ouvrir le dossier", "Ordner öffnen"],
         ["rc.rep.insp.ref"] = ["Referência: {0}", "Reference: {0}", "Referencia: {0}", "Référence : {0}", "Referenz: {0}"],
+        // Re-reparo profundo (audio/video falhando) e ponte 1-clique da recuperacao de SD (5.1.0)
+        ["rc.rep.force"] = ["Re-reparar (áudio/vídeo falhando)", "Deep re-repair (glitched A/V)", "Re-reparar (audio/vídeo con fallos)", "Ré-réparer (audio/vidéo altéré)", "Tief reparieren (Ton/Bild gestört)"],
+        ["rc.rep.openrecovered"] = ["Reparar corrompidos desta pasta", "Repair corrupted in this folder", "Reparar dañados de esta carpeta", "Réparer corrompus du dossier", "Defekte im Ordner reparieren"],
     };
 }
