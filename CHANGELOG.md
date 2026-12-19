@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.9.0 (2026-12-19)
+
+- **Seletor pré-varredura de tipos/formatos (`CarveFilter`, `RecoveryScreen.cs`):**
+  - Escolha antes de varrer entre **Geral (todos)**, **Fotos + Vídeos**, **Fotos e RAW**, **Vídeos**, **Documentos**, **Somente JPG**, **Somente RAW de câmera** e **Somente MP4 / MOV / MTS** — pula assinaturas indesejadas durante a varredura, acelerando a leitura e zerando falsos positivos fora do alvo.
+- **Motor Forense de alta velocidade (`FileCarver.cs`, `FatRecovery.cs`, `Ntfs.cs`, `Recovery.cs`):**
+  - **Pulo de clusters inteiros alocados no bitmap (`IVolumeParser.SkipAllocatedBytes`):** em `exFAT` (com aceleração por byte `0xFF` = 8 clusters/passo), `FAT32` e `NTFS`, pula blocos inteiros já alocados **antes mesmo de ler do disco** e avança clusters completos dentro de blocos mistos.
+  - **Leitura com double-buffering em blocos de 16 MB:** prefetch assíncrono do próximo bloco de `16 MB` em paralelo enquanto a CPU analisa o bloco atual (`ChunkWindowStream` sincronizado sem race conditions).
+  - **Extração de data real em fotos RAW e vídeos:** EXIF estendido para **todos** os formatos de foto e Camera RAW (`JPG`, `ARW`, `CR2`, `CR3`, `NEF`, `DNG`, `TIF`, `ORF`, `RW2`, `RAF`, `HEIC`, janela de 16 KB) + leitura do átomo **`mvhd`** (ISO/IEC 14496-12, v0/v1, época QuickTime 1904) dentro do `moov` em vídeos **`MP4` / `MOV` / `XAVC` / `M4V` / `3GP`**.
+  - **Benchmark forense SHA-256 ampliado (`Vazante.Tests`):** **Precision = 100,0%**, **Recall = 100,0%**, **Falsos Positivos = 0,0%**, **SHA-256 = 100,0% (8/8 idênticos)**, **46,1 MB/s**, validando ainda data `mvhd` em Sony XAVC, data EXIF em Sony ARW, `CarveFilter` e `SkipAllocatedBytes`.
+- **Telemetria contínua ao vivo e filtros instantâneos nos arquivos lidos (`RecoveryScreen.cs`, `Strings.cs`):**
+  - Barra de leitura ao vivo atualizada a cada `~100 ms` com **% em 2 casas decimais**, **KB / MB / GB lidos e total**, **velocidade ao vivo (`KB/s`, `MB/s`, `GB/s`)**, **setor atual / total**, **tempo decorrido** e **ETA (tempo restante estimado)**.
+  - Filtros instantâneos direto na área dos arquivos lidos: **Período de datas** (`Hoje`, `Últimos 7 dias`, `Últimos 30 dias`, `Este ano`, **Personalizado De / Até** + toggle **Incluir arquivos sem data**), **Extensão real** (somente extensões efetivamente encontradas com contagem) e **Tamanho mínimo** (`Qualquer`, `>= 100 KB`, `>= 1 MB`, `>= 10 MB`, `>= 50 MB`, `>= 100 MB`).
+
 ## 4.8.0 (2026-12-19)
 
 - **Motor Forense de Alta Precisão baseado em referências reais (`CGSecurity PhotoRec / TestDisk`, `The Sleuth Kit`, especificações Microsoft `exFAT` / `Win32 Storage`):**

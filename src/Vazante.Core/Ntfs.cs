@@ -105,6 +105,16 @@ public sealed class NtfsParser : IVolumeParser
     public long TotalClusters => totalClusters;
     public bool? IsByteAllocated(long byteOffset) => byteOffset < 0 ? null : IsAllocated(byteOffset / ClusterSize);
 
+    public long SkipAllocatedBytes(long byteOffset, long limit)
+    {
+        if (byteOffset < 0 || byteOffset >= limit) return Math.Min(limit, Math.Max(0, byteOffset));
+        var lcn = byteOffset / ClusterSize;
+        var maxLcn = Math.Min(totalClusters, (limit + ClusterSize - 1) / ClusterSize);
+        if (lcn >= maxLcn || IsAllocated(lcn) != true) return byteOffset;
+        while (lcn < maxLcn && IsAllocated(lcn) == true) lcn++;
+        return Math.Min(limit, lcn * ClusterSize);
+    }
+
     public static bool IsNtfsBoot(ReadOnlySpan<byte> boot) =>
         boot.Length >= 11 && boot[3] == (byte)'N' && boot[4] == (byte)'T' && boot[5] == (byte)'F' && boot[6] == (byte)'S'
         && boot[7] == (byte)' ' && boot[8] == (byte)' ' && boot[9] == (byte)' ' && boot[10] == (byte)' ';

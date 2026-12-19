@@ -53,6 +53,30 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     const int MaxThumbCache = 80;
     const long MaxThumbFileBytes = 25L << 20;
 
+    static readonly (CarveFilter Filter, string Key)[] PreScanFormats =
+    [
+        (CarveFilter.All, "rc.fmt.all"),
+        (CarveFilter.PhotosAndVideos, "rc.fmt.media"),
+        (CarveFilter.Photos, "rc.fmt.photos"),
+        (CarveFilter.Videos, "rc.fmt.videos"),
+        (CarveFilter.Documents, "rc.fmt.docs"),
+        (CarveFilter.JpgOnly, "rc.fmt.jpg"),
+        (CarveFilter.CameraRawOnly, "rc.fmt.raw"),
+        (CarveFilter.Mp4MovOnly, "rc.fmt.mp4"),
+    ];
+
+    static readonly (long MinBytes, string Key)[] MinSizeOptions =
+    [
+        (0, "rc.size.any"),
+        (100L << 10, "rc.size.100k"),
+        (1L << 20, "rc.size.1m"),
+        (10L << 20, "rc.size.10m"),
+        (50L << 20, "rc.size.50m"),
+        (100L << 20, "rc.size.100m"),
+    ];
+
+    enum DatePreset { Any, Today, Last7Days, Last30Days, ThisYear, Custom }
+
     internal RecoverySession? session;
     internal IReadOnlyList<DeletedFile>? found;
     IReadOnlyList<Disk> volumes = [];
@@ -60,10 +84,16 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     bool volumesRead;
     string? activeTarget;
     ScanPreset preset = ScanPreset.Auto;
+    CarveFilter scanFormat = CarveFilter.All;
     string filter = "";
     string categoryFilter = "";
     string sourceFilter = "";
     string folderFilter = "";
+    string extFilter = "";
+    long minSizeBytes;
+    DatePreset datePreset = DatePreset.Any;
+    DateTime? dateFromUtc, dateToUtc;
+    bool includeUndated = true;
     Recoverability? stateFilter;
     IconViewSize iconSize = Settings.LoadPrefs(shell.Data.Env).DefaultIconSize;
     readonly Dictionary<DeletedFile, FileIntegrity> verified = [];
@@ -115,7 +145,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 
     ListBox? list;
     TextBlock? summary;
-    Button? toggle, recover, preview, verifyBtn, typeBtn, sourceBtn, folderBtn;
+    Button? toggle, recover, preview, verifyBtn, typeBtn, sourceBtn, folderBtn, dateBtn, extBtn, sizeBtn;
 
     void BackToDrives()
     {
@@ -130,6 +160,11 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         filter = "";
         categoryFilter = "";
         sourceFilter = "";
+        extFilter = "";
+        minSizeBytes = 0;
+        datePreset = DatePreset.Any;
+        dateFromUtc = dateToUtc = null;
+        includeUndated = true;
         stateFilter = null;
         Render();
     }
@@ -137,24 +172,52 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     protected override IEnumerable<UIElement> Tabs()
     {
         if (Shell.Mode != StartMode.Recovery) yield break;
-        if (found is null)
+        if (found is null && !liveScanning)
         {
             if (volumes.Count == 0) yield break;
             yield return Ui.Tab("rc.mode.auto", Loc.T("rc.mode.auto"), "rcm", preset == ScanPreset.Auto, () => SetPreset(ScanPreset.Auto), "Modo");
             yield return Ui.Tab("rc.mode.complete", Loc.T("rc.mode.complete"), "rcm", preset == ScanPreset.Complete, () => SetPreset(ScanPreset.Complete), "Modo");
             yield return Ui.Tab("rc.mode.quick", Loc.T("rc.mode.quick"), "rcm", preset == ScanPreset.Quick, () => SetPreset(ScanPreset.Quick), "Modo");
             yield return Ui.Tab("rc.mode.raw", Loc.T("rc.mode.raw"), "rcm", preset == ScanPreset.Formatted, () => SetPreset(ScanPreset.Formatted), "Modo");
+            yield return BuildPreScanFormatMenu();
             var refBtn = Ui.Button("rc.refresh.drives", Loc.T("rc.refresh.drives"), () => { _ = ReadVolumes(); }, enabled: !Shell.Busy);
-            refBtn.Margin = new(12, 0, 8, 8);
+            refBtn.Margin = new(8, 0, 8, 8);
             yield return refBtn;
             yield break;
         }
-        if (found.Count == 0) yield break;
+        if (found is not { Count: > 0 }) yield break;
         yield return Ui.Tab("rc.f.all", Loc.T("filter.all"), "rcf", stateFilter is null, () => SetState(null), "Modo");
         yield return Ui.Tab("rc.f.good", Loc.T("rc.good"), "rcf", stateFilter == Recoverability.Good, () => SetState(Recoverability.Good), "Modo");
         yield return Ui.Tab("rc.f.partial", Loc.T("rc.partialstate"), "rcf", stateFilter == Recoverability.Partial, () => SetState(Recoverability.Partial), "Modo");
         yield return Ui.Tab("rc.f.lost", Loc.T("rc.lost"), "rcf", stateFilter == Recoverability.Lost, () => SetState(Recoverability.Lost), "Modo");
         yield return Ui.BuildViewSizeMenu("rc.view", iconSize, SetIconSize);
+    }
+
+    Button BuildPreScanFormatMenu()
+    {
+        var menu = new ContextMenu();
+        foreach (var (flt, key) in PreScanFormats)
+        {
+            var captured = flt;
+            var item = new MenuItem { Header = Loc.T(key) };
+            item.Click += (_, _) =>
+            {
+                if (scanFormat.Id == captured.Id) return;
+                scanFormat = captured;
+                Render();
+            };
+            menu.Items.Add(item);
+        }
+        var curKey = PreScanFormats.FirstOrDefault(x => x.Filter.Id == scanFormat.Id).Key ?? "rc.fmt.all";
+        Button? btn = null;
+        btn = Ui.Button("rc.fmtfilter", Loc.T("rc.fmt.btn", Loc.T(curKey)), () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        }, enabled: !Shell.Busy);
+        btn.Margin = new(12, 0, 0, 8);
+        btn.ContextMenu = menu;
+        return btn;
     }
 
     void SetPreset(ScanPreset next)
@@ -435,9 +498,191 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             return false;
         if (sourceFilter.Length > 0 && !MatchesSource(f, sourceFilter)) return false;
         if (folderFilter.Length > 0 && !TopFolderGroup(f.Folder).Equals(folderFilter, StringComparison.OrdinalIgnoreCase)) return false;
+        if (extFilter.Length > 0 && !Path.GetExtension(f.Name).Equals(extFilter, StringComparison.OrdinalIgnoreCase)) return false;
+        if (minSizeBytes > 0 && f.Size < minSizeBytes) return false;
+        if (!MatchesDateRange(f.ModifiedUtc)) return false;
         return string.IsNullOrWhiteSpace(filter)
             || row.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
             || row.Detail.Contains(filter, StringComparison.CurrentCultureIgnoreCase);
+    }
+
+    bool MatchesDateRange(DateTime? utc)
+    {
+        if (datePreset == DatePreset.Any && includeUndated) return true;
+        if (utc is null) return includeUndated;
+        var localDate = utc.Value.ToLocalTime().Date;
+        var today = DateTime.Today;
+        return datePreset switch
+        {
+            DatePreset.Today => localDate >= today,
+            DatePreset.Last7Days => localDate >= today.AddDays(-7),
+            DatePreset.Last30Days => localDate >= today.AddDays(-30),
+            DatePreset.ThisYear => localDate.Year == today.Year,
+            DatePreset.Custom => (dateFromUtc is null || localDate >= dateFromUtc.Value.Date)
+                && (dateToUtc is null || localDate <= dateToUtc.Value.Date),
+            _ => true,
+        };
+    }
+
+    string DateButtonLabel()
+    {
+        var label = datePreset switch
+        {
+            DatePreset.Today => Loc.T("rc.date.today"),
+            DatePreset.Last7Days => Loc.T("rc.date.7d"),
+            DatePreset.Last30Days => Loc.T("rc.date.30d"),
+            DatePreset.ThisYear => Loc.T("rc.date.year"),
+            DatePreset.Custom => $"{(dateFromUtc?.ToString("dd/MM/yy") ?? "...")}..{(dateToUtc?.ToString("dd/MM/yy") ?? "...")}",
+            _ => Loc.T("filter.all"),
+        };
+        return Loc.T("rc.date.btn", label);
+    }
+
+    Button BuildDateFilterMenu()
+    {
+        var menu = new ContextMenu();
+        void AddPreset(DatePreset dp, string key)
+        {
+            var item = new MenuItem { Header = Loc.T(key) };
+            item.Click += (_, _) =>
+            {
+                datePreset = dp;
+                if (dp != DatePreset.Custom) { dateFromUtc = dateToUtc = null; }
+                UpdateDateButton();
+                ApplyFilter();
+            };
+            menu.Items.Add(item);
+        }
+        AddPreset(DatePreset.Any, "filter.all");
+        AddPreset(DatePreset.Today, "rc.date.today");
+        AddPreset(DatePreset.Last7Days, "rc.date.7d");
+        AddPreset(DatePreset.Last30Days, "rc.date.30d");
+        AddPreset(DatePreset.ThisYear, "rc.date.year");
+        var customItem = new MenuItem { Header = Loc.T("rc.date.custom") };
+        customItem.Click += (_, _) => { _ = ShowCustomDateDialogAsync(); };
+        menu.Items.Add(customItem);
+        menu.Items.Add(new Separator());
+        var undatedItem = new MenuItem { Header = Loc.T("rc.date.undated"), IsCheckable = true, IsChecked = includeUndated };
+        undatedItem.Click += (_, _) =>
+        {
+            includeUndated = undatedItem.IsChecked;
+            UpdateDateButton();
+            ApplyFilter();
+        };
+        menu.Items.Add(undatedItem);
+
+        Button? btn = null;
+        btn = Ui.Button("rc.datefilter", DateButtonLabel(), () =>
+        {
+            undatedItem.IsChecked = includeUndated;
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        });
+        btn.ContextMenu = menu;
+        return btn;
+    }
+
+    void UpdateDateButton()
+    {
+        if (dateBtn is null) return;
+        var label = DateButtonLabel();
+        dateBtn.Content = label;
+        AutomationProperties.SetName(dateBtn, label);
+    }
+
+    async Task ShowCustomDateDialogAsync()
+    {
+        var fromBox = new TextBox { Text = dateFromUtc?.ToString("yyyy-MM-dd") ?? "", MinHeight = 40, Margin = new(0, 4, 0, 10) };
+        var toBox = new TextBox { Text = dateToUtc?.ToString("yyyy-MM-dd") ?? "", MinHeight = 40, Margin = new(0, 4, 0, 10) };
+        var chk = new CheckBox { Content = Loc.T("rc.date.undated"), IsChecked = includeUndated };
+        var ok = await Shell.Confirm(() => Loc.T("rc.date.custom.title"), () =>
+        {
+            var s = new StackPanel();
+            s.Children.Add(Ui.Wrap(Loc.T("rc.date.from"), Ui.Small, "Texto2"));
+            s.Children.Add(fromBox);
+            s.Children.Add(Ui.Wrap(Loc.T("rc.date.to"), Ui.Small, "Texto2"));
+            s.Children.Add(toBox);
+            s.Children.Add(chk);
+            return s;
+        }, "ok");
+        if (!ok) return;
+        dateFromUtc = DateTime.TryParse(fromBox.Text.Trim(), out var df) ? df.Date : null;
+        dateToUtc = DateTime.TryParse(toBox.Text.Trim(), out var dt) ? dt.Date : null;
+        includeUndated = chk.IsChecked == true;
+        datePreset = dateFromUtc is not null || dateToUtc is not null ? DatePreset.Custom : DatePreset.Any;
+        UpdateDateButton();
+        ApplyFilter();
+    }
+
+    Button BuildExtFilterMenu(IReadOnlyList<DeletedFile> items)
+    {
+        var menu = new ContextMenu();
+        var allItem = new MenuItem { Header = Loc.T("filter.all") };
+        allItem.Click += (_, _) => { extFilter = ""; UpdateExtButton(); ApplyFilter(); };
+        menu.Items.Add(allItem);
+
+        var exts = items
+            .Select(f => Path.GetExtension(f.Name).ToLowerInvariant())
+            .Where(e => e.Length > 1)
+            .GroupBy(e => e, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Count())
+            .Take(24)
+            .ToList();
+        if (exts.Count > 0) menu.Items.Add(new Separator());
+        foreach (var g in exts)
+        {
+            var e = g.Key;
+            var item = new MenuItem { Header = $"{e} ({Loc.Number(g.Count())})" };
+            item.Click += (_, _) => { extFilter = e; UpdateExtButton(); ApplyFilter(); };
+            menu.Items.Add(item);
+        }
+
+        Button? btn = null;
+        btn = Ui.Button("rc.extfilter", Loc.T("rc.ext.btn", extFilter.Length == 0 ? Loc.T("filter.all") : extFilter), () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        });
+        btn.ContextMenu = menu;
+        return btn;
+    }
+
+    void UpdateExtButton()
+    {
+        if (extBtn is null) return;
+        var label = Loc.T("rc.ext.btn", extFilter.Length == 0 ? Loc.T("filter.all") : extFilter);
+        extBtn.Content = label;
+        AutomationProperties.SetName(extBtn, label);
+    }
+
+    Button BuildSizeFilterMenu()
+    {
+        var menu = new ContextMenu();
+        foreach (var (minB, key) in MinSizeOptions)
+        {
+            var b = minB;
+            var item = new MenuItem { Header = Loc.T(key) };
+            item.Click += (_, _) => { minSizeBytes = b; UpdateSizeButton(); ApplyFilter(); };
+            menu.Items.Add(item);
+        }
+        var curKey = MinSizeOptions.FirstOrDefault(x => x.MinBytes == minSizeBytes).Key ?? "rc.size.any";
+        Button? btn = null;
+        btn = Ui.Button("rc.sizefilter", Loc.T("rc.size.btn", Loc.T(curKey)), () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        });
+        btn.ContextMenu = menu;
+        return btn;
+    }
+
+    void UpdateSizeButton()
+    {
+        if (sizeBtn is null) return;
+        var curKey = MinSizeOptions.FirstOrDefault(x => x.MinBytes == minSizeBytes).Key ?? "rc.size.any";
+        var label = Loc.T("rc.size.btn", Loc.T(curKey));
+        sizeBtn.Content = label;
+        AutomationProperties.SetName(sizeBtn, label);
     }
 
     ImageSource? TryThumbnail(DeletedFile f)
@@ -602,6 +847,30 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         catch (Exception) { return null; }
     }
 
+    static string FormatDuration(TimeSpan t) =>
+        t.TotalHours >= 1 ? $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes:00}:{t.Seconds:00}";
+
+    static string FormatLiveTitle(string target, ForensicScanProgress p)
+    {
+        var pct = p.TotalBytes > 0 ? Math.Clamp(p.BytesRead * 100.0 / p.TotalBytes, 0, 100) : 0;
+        var pctStr = pct.ToString("F2", System.Globalization.CultureInfo.CurrentCulture);
+        return Loc.T("rc.live.title", target, pctStr, Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes));
+    }
+
+    static string FormatLiveStats(ForensicScanProgress p, int curCount, int intactPct)
+    {
+        var speed = Loc.Bytes((long)Math.Max(0, p.BytesPerSecond)) + "/s";
+        var sector = $"{Loc.Number(p.CurrentSector)} / {Loc.Number(Math.Max(1, p.TotalSectorsExpected))}";
+        var timing = p.EstimatedRemaining is { } eta
+            ? Loc.T("rc.live.time.eta", FormatDuration(p.Elapsed), FormatDuration(eta))
+            : Loc.T("rc.live.time", FormatDuration(p.Elapsed));
+        return Loc.T("rc.live.stats.full",
+            Loc.Number(curCount),
+            intactPct.ToString(),
+            speed,
+            $"{sector} · {timing} · {((int)Math.Round(p.ZeroPercent))}%");
+    }
+
     UIElement? BuildLiveScanBar()
     {
         liveBar = null;
@@ -610,14 +879,13 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         if (!liveScanning) return null;
 
         var p = liveProg ?? new ForensicScanProgress(0, 1, found?.Count ?? 0, 0, 0);
-        var pct = p.TotalBytes > 0 ? Math.Clamp((int)Math.Round(p.BytesRead * 100.0 / p.TotalBytes), 0, 100) : 0;
         var tgt = activeTarget is { } t ? ShortTargetName(t) : "";
         var curCount = found?.Count ?? p.FilesFound;
         var goodCount = found?.Count(f => f.State == Recoverability.Good && !f.TrimZeroed) ?? curCount;
         var intactPct = curCount > 0 ? (int)Math.Round(goodCount * 100.0 / curCount) : 100;
 
-        liveTitleText = Ui.Line(Loc.T("rc.live.title", tgt, pct.ToString(), Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes)), Ui.Small, "Texto", FontWeights.SemiBold);
-        liveStatsText = Ui.MonoLine(Loc.T("rc.live.stats", Loc.Number(curCount), intactPct.ToString(), Loc.Bytes((long)p.BytesPerSecond), ((int)Math.Round(p.ZeroPercent)).ToString()), Ui.Small, "Texto2");
+        liveTitleText = Ui.Line(FormatLiveTitle(tgt, p), Ui.Small, "Texto", FontWeights.SemiBold);
+        liveStatsText = Ui.MonoLine(FormatLiveStats(p, curCount, intactPct), Ui.Small, "Texto2");
         liveStatsText.Margin = new(0, 2, 0, 8);
 
         liveBar = new ProgressBar
@@ -781,7 +1049,21 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 
         var topStack = new StackPanel();
         if (liveBanner is not null) topStack.Children.Add(liveBanner);
-        if (BuildActiveCategoryStrip(found) is { } strip) topStack.Children.Add(strip);
+        var filterRow = new WrapPanel { Margin = new(0, 0, 0, 4) };
+        if (BuildActiveCategoryStrip(found) is WrapPanel catWrap)
+            while (catWrap.Children.Count > 0)
+            {
+                var child = catWrap.Children[0];
+                catWrap.Children.RemoveAt(0);
+                filterRow.Children.Add(child);
+            }
+        dateBtn = BuildDateFilterMenu();
+        extBtn = BuildExtFilterMenu(found);
+        sizeBtn = BuildSizeFilterMenu();
+        filterRow.Children.Add(dateBtn);
+        filterRow.Children.Add(extBtn);
+        filterRow.Children.Add(sizeBtn);
+        topStack.Children.Add(filterRow);
         topStack.Children.Add(summary);
         return Ui.Fill(topStack.Dock(Dock.Top), current);
     }
@@ -1075,7 +1357,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             session ??= OpenSessionFor(target);
             var progress = new Progress<long>(n => SetProgress(() => Loc.T("rc.reading", Loc.Number(n))));
             return session.ScanAsync(progress, ct);
-        }, r => found = r, abandon: false);
+        }, r => found = scanFormat.AllowedExtensions is null ? r : r.Where(f => scanFormat.Matches(f.Name)).ToList(), abandon: false);
     }
 
     async Task RunLiveForensicAsync(Func<RecoverySession, IProgress<ForensicScanProgress>, CancellationToken, Task<ForensicScanResult>> runner, bool mergeExisting)
@@ -1169,13 +1451,12 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     void UpdateLiveBarInPlace(ForensicScanProgress p)
     {
         if (liveBar is null || liveTitleText is null || liveStatsText is null) return;
-        var pct = p.TotalBytes > 0 ? Math.Clamp((int)Math.Round(p.BytesRead * 100.0 / p.TotalBytes), 0, 100) : 0;
         var tgt = activeTarget is { } t ? ShortTargetName(t) : "";
         var curCount = Math.Max(liveItems.Count, p.FilesFound);
         var goodCount = liveItems.Count > 0 ? liveItems.Count(f => f.State == Recoverability.Good && !f.TrimZeroed) : curCount;
         var intactPct = curCount > 0 ? (int)Math.Round(goodCount * 100.0 / curCount) : 100;
-        liveTitleText.Text = Loc.T("rc.live.title", tgt, pct.ToString(), Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes));
-        liveStatsText.Text = Loc.T("rc.live.stats", Loc.Number(curCount), intactPct.ToString(), Loc.Bytes((long)p.BytesPerSecond), ((int)Math.Round(p.ZeroPercent)).ToString());
+        liveTitleText.Text = FormatLiveTitle(tgt, p);
+        liveStatsText.Text = FormatLiveStats(p, curCount, intactPct);
         if (p.TotalBytes > 0)
         {
             liveBar.IsIndeterminate = false;
@@ -1189,11 +1470,15 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         if (target is null) return Task.CompletedTask;
         var liveRoot = target.StartsWith(@"\\.\PhysicalDrive", StringComparison.OrdinalIgnoreCase) ? "" : target;
         var snaps = Data.ShadowSnapshots();
-        return RunLiveForensicAsync((s, p, ct) => s.ScanAllAsync(liveRoot, snaps, p, ct), mergeExisting: false);
+        var fmt = scanFormat;
+        return RunLiveForensicAsync((s, p, ct) => s.ScanAllAsync(liveRoot, snaps, p, ct, filter: fmt), mergeExisting: false);
     }
 
-    internal Task ScanFormatted() =>
-        RunLiveForensicAsync((s, p, ct) => s.ScanFormattedAsync(p, ct), mergeExisting: found is { Count: > 0 });
+    internal Task ScanFormatted()
+    {
+        var fmt = scanFormat;
+        return RunLiveForensicAsync((s, p, ct) => s.ScanFormattedAsync(p, ct, filter: fmt), mergeExisting: found is { Count: > 0 });
+    }
 
     internal async Task DeepCarve()
     {
@@ -1201,11 +1486,12 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         if (target is null || Shell.Busy || liveScanning) return;
         Notice = null;
         var existing = found?.ToList() ?? [];
+        var fmt = scanFormat;
         await Load(ct =>
         {
             session ??= OpenSessionFor(target);
             var progress = new Progress<long>(n => SetProgress(() => Loc.T("rc.carving", Loc.Number(n))));
-            return session.CarveAsync(progress, ct);
+            return session.CarveAsync(progress, ct, filter: fmt);
         }, carved =>
         {
             var seen = existing.Select(e => (e.ByteOffset ?? e.Runs.FirstOrDefault().Lcn, e.Size, e.Name)).ToHashSet();

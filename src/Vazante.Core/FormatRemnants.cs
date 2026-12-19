@@ -14,6 +14,7 @@ public sealed class RawVolumeParser(Stream volume, long totalBytes) : IVolumePar
     public long TotalClusters => totalBytes / 512;
     public bool? IsAllocated(long lcn) => lcn >= 0 && lcn < TotalClusters ? false : null;
     public bool? IsByteAllocated(long byteOffset) => byteOffset >= 0 && byteOffset < totalBytes ? false : null;
+    public long SkipAllocatedBytes(long byteOffset, long limit) => Math.Min(limit, Math.Max(0, byteOffset));
 
     public bool ReadCluster(long lcn, byte[] buffer)
     {
@@ -182,19 +183,22 @@ public static class FormatRemnants
         IProgress<ForensicScanProgress>? progress = null,
         CancellationToken ct = default,
         bool includeMftRemnants = true,
-        bool returnPartialOnCancel = false)
+        bool returnPartialOnCancel = false,
+        CarveFilter? filter = null)
     {
         IReadOnlyList<DeletedFile> remnants = [];
         if (includeMftRemnants)
         {
             // Em midias grandes, limita busca de registros NTFS sobreviventes quando cancelada e reporta progresso vivo.
             remnants = ScanMftRemnants(stream, totalBytes, clusterSizeHint, maxBytes, ct, progress, returnPartialOnCancel);
+            if (filter is { AllowedExtensions: not null })
+                remnants = remnants.Where(r => filter.Matches(r.Name)).ToList();
         }
         if (ct.IsCancellationRequested && returnPartialOnCancel)
             return new ForensicScanResult(remnants, 0, 0, 0, Cancelled: true);
 
         var carved = FileCarver.CarveStream(stream, totalBytes, skipByteOffset: null, startOffset: 0, maxBytes: maxBytes,
-            progress: progress, ct: ct, returnPartialOnCancel: returnPartialOnCancel);
+            progress: progress, ct: ct, returnPartialOnCancel: returnPartialOnCancel, filter: filter);
 
         // Deduplica: se um remnant com nome original ja aponta para o mesmo ByteOffset, mantem o nome original!
         var namedOffsets = new HashSet<long>();

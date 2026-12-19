@@ -71,8 +71,8 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         return found;
     }, ct);
 
-    /// <summary>Varredura profunda por assinatura (File Carving 512 B em blocos de 4 MB, sem teto de 2 GB).</summary>
-    public Task<IReadOnlyList<DeletedFile>> CarveAsync(IProgress<long>? progress = null, CancellationToken ct = default, long? maxClusters = null) => Task.Run(() =>
+    /// <summary>Varredura profunda por assinatura (File Carving 512 B em blocos de 16 MB com double-buffering e cluster-skip).</summary>
+    public Task<IReadOnlyList<DeletedFile>> CarveAsync(IProgress<long>? progress = null, CancellationToken ct = default, long? maxClusters = null, CarveFilter? filter = null) => Task.Run(() =>
     {
         opLock ??= OpLock.Acquire(env.LockName);
         if (source is null || parser is null)
@@ -89,7 +89,8 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         var prog = progress is null ? null : new Progress<ForensicScanProgress>(p => progress.Report(p.BytesRead / Math.Max(current.ClusterSize, 512)));
         var res = FileCarver.CarveStream(source, totalBytes,
             skipByteOffset: isRaw ? null : off => current.IsByteAllocated(off) == true,
-            startOffset: 0, maxBytes: maxBytes, progress: prog, ct: ct, returnPartialOnCancel: true);
+            startOffset: 0, maxBytes: maxBytes, progress: prog, ct: ct, returnPartialOnCancel: true, filter: filter,
+            skipAllocatedRange: isRaw ? null : (off, lim) => current.SkipAllocatedBytes(off, lim));
         return res.Files;
     });
 
@@ -97,7 +98,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
     /// Recuperacao forense completa de midia formatada ou RAW (cartao SD, pen drive, SSD externo):
     /// combina reconstrucao de nomes ($MFT Remnants em NTFS/RAW) + carving cirurgico por setor de 512 B + diagnostico TRIM.
     /// </summary>
-    public Task<ForensicScanResult> ScanFormattedAsync(IProgress<ForensicScanProgress>? progress = null, CancellationToken ct = default, long? maxBytes = null) => Task.Run(() =>
+    public Task<ForensicScanResult> ScanFormattedAsync(IProgress<ForensicScanProgress>? progress = null, CancellationToken ct = default, long? maxBytes = null, CarveFilter? filter = null) => Task.Run(() =>
     {
         opLock ??= OpLock.Acquire(env.LockName);
         if (source is null)
@@ -110,7 +111,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         // Em cartoes SD/USB formatados em exFAT/FAT32 nao ha $MFT NTFS: vai direto ao carving 512 B em passagem unica (2x mais rapido).
         var includeMft = parser is RawVolumeParser or NtfsParser;
         return FormatRemnants.ScanFormattedMedia(source, totalBytes, hint, maxBytes, progress, ct,
-            includeMftRemnants: includeMft, returnPartialOnCancel: true);
+            includeMftRemnants: includeMft, returnPartialOnCancel: true, filter: filter);
     });
 
     /// <summary>Varre Copias de Sombra (VSS) do Windows comparando contra o volume ativo.</summary>
@@ -127,7 +128,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
     /// Copias de Sombra (VSS) e File Carving em setores livres, deduplicando pela melhor fonte.
     /// </summary>
     public Task<ForensicScanResult> ScanAllAsync(string liveRoot, IReadOnlyList<ShadowSnapshot>? snapshots = null,
-        IProgress<ForensicScanProgress>? progress = null, CancellationToken ct = default, long? maxCarveBytes = null) => Task.Run(() =>
+        IProgress<ForensicScanProgress>? progress = null, CancellationToken ct = default, long? maxCarveBytes = null, CarveFilter? filter = null) => Task.Run(() =>
     {
         opLock ??= OpLock.Acquire(env.LockName);
         source?.Dispose();
@@ -144,6 +145,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         {
             foreach (var item in items)
             {
+                if (filter is not null && !filter.Matches(item.Name)) continue;
                 var pathKey = item.DirectPath ?? (item.Folder + "\\" + item.Name);
                 var offKey = item.ByteOffset ?? (item.Runs.Count > 0 ? item.Runs[0].Lcn * next.ClusterSize : -1L);
                 if (offKey >= 0 && !seenOffsets.Add((offKey, item.Size))) continue;
@@ -168,7 +170,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         if (next is RawVolumeParser)
         {
             var fmt = FormatRemnants.ScanFormattedMedia(source, totalBytes, 4096, maxCarveBytes, progress, ct,
-                includeMftRemnants: true, returnPartialOnCancel: true);
+                includeMftRemnants: true, returnPartialOnCancel: true, filter: filter);
             Merge(fmt.Files);
             return new ForensicScanResult(combined, fmt.BytesScanned, fmt.ZeroSectors, fmt.TotalSectors, fmt.Cancelled);
         }
@@ -181,14 +183,15 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         if (next is ExFatParser exfat && !ct.IsCancellationRequested)
             Merge(exfat.ScanOrphanedDirectories(maxCarveBytes, ct));
 
-        progress?.Report(new(0, totalBytes, combined.Count, 0, 0, combined.Count > 0 ? combined.ToArray() : null));
+        progress?.Report(new(0, totalBytes, combined.Count, 0, 0, combined.Count > 0 ? combined.ToArray() : null, 0, 0, Math.Max(1, totalBytes / 512)));
 
-        // 3. File Carving nos setores livres nao alocados (com offset real da area de dados em exFAT/FAT32)
+        // 3. File Carving nos setores livres nao alocados (pula clusters inteiros ocupados via SkipAllocatedBytes!)
         var carveProg = progress is null ? null : new Progress<ForensicScanProgress>(p =>
             progress.Report(p with { FilesFound = combined.Count + p.FilesFound }));
         var carved = FileCarver.CarveStream(source, totalBytes,
             skipByteOffset: off => next.IsByteAllocated(off) == true,
-            startOffset: 0, maxBytes: maxCarveBytes, progress: carveProg, ct: ct, returnPartialOnCancel: true);
+            startOffset: 0, maxBytes: maxCarveBytes, progress: carveProg, ct: ct, returnPartialOnCancel: true, filter: filter,
+            skipAllocatedRange: (off, lim) => next.SkipAllocatedBytes(off, lim));
         Merge(carved.Files);
         return new ForensicScanResult(combined, carved.BytesScanned, carved.ZeroSectors, carved.TotalSectors, carved.Cancelled);
     });

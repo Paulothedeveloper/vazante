@@ -220,9 +220,33 @@ static class RecoveryV32Tests
             }
             double precision = carved.Files.Count == 0 ? 0 : exactMatches * 100.0 / carved.Files.Count;
             double recall = exactMatches * 100.0 / truth.Count;
-            Console.WriteLine($"info  benchmark forense: {exactMatches}/{truth.Count} SHA-256 identicos | Precision={precision:F1}% | Recall={recall:F1}% | {carved.Files.Count} reportados em {sw.ElapsedMilliseconds} ms");
-            Assert.Equal(truth.Count, carved.Files.Count, "zero falsos positivos (Precision 100%)");
+            double fpRate = carved.Files.Count == 0 ? 0 : (carved.Files.Count - exactMatches) * 100.0 / carved.Files.Count;
+            double mbPerSec = sw.Elapsed.TotalSeconds > 0 ? (disk.Length / (1024.0 * 1024.0)) / sw.Elapsed.TotalSeconds : 0;
+            Console.WriteLine($"info  benchmark forense: {exactMatches}/{truth.Count} SHA-256 identicos | Precision={precision:F1}% | Recall={recall:F1}% | FP={fpRate:F1}% | {mbPerSec:F1} MB/s ({sw.ElapsedMilliseconds} ms)");
+            Assert.Equal(truth.Count, carved.Files.Count, "zero falsos positivos (Precision 100%, FP 0%)");
             Assert.Equal(truth.Count, exactMatches, "100% Recall e 100% fidelidade SHA-256 bit a bit");
+
+            // 1b. Valida extracao de data real em video (MP4/XAVC atomo mvhd) e em foto RAW (Sony ARW EXIF)
+            var carvedMp4 = carved.Files.Single(f => f.Name.EndsWith(".mp4"));
+            Assert.Equal(new DateTime(2026, 12, 15, 18, 40, 0, DateTimeKind.Utc), carvedMp4.ModifiedUtc, "data real extraida do atomo mvhd em MP4/XAVC");
+            var carvedArw = carved.Files.Single(f => f.Name.EndsWith(".arw"));
+            Assert.Equal(new DateTime(2026, 12, 15, 18, 45, 10, DateTimeKind.Utc), carvedArw.ModifiedUtc, "data EXIF real extraida em foto RAW Sony ARW");
+
+            // 1c. Valida seletor de formatos pre-varredura (CarveFilter.Videos e CarveFilter.CameraRawOnly)
+            var videosOnly = FileCarver.CarveStream(new MemoryStream(disk), disk.Length, filter: CarveFilter.Videos);
+            Assert.Equal(2, videosOnly.Files.Count, "filtro Videos retorna somente MP4 e MTS (corta fotos/docs/audio)");
+            Assert.True(videosOnly.Files.All(f => f.Name.EndsWith(".mp4") || f.Name.EndsWith(".mts")), "somente extensoes de video");
+            var rawOnly = FileCarver.CarveStream(new MemoryStream(disk), disk.Length, filter: CarveFilter.CameraRawOnly);
+            Assert.Equal(1, rawOnly.Files.Count, "filtro CameraRawOnly retorna somente o Sony ARW");
+            Assert.True(rawOnly.Files[0].Name.EndsWith(".arw"), "extensao .arw");
+
+            // 1d. Valida pulo de clusters inteiros alocados (skipAllocatedRange) + telemetria continua (setor/ETA/velocidade)
+            ForensicScanProgress? lastProg = null;
+            var skipped = FileCarver.CarveStream(new MemoryStream(disk), disk.Length,
+                progress: new SynchronousProgress<ForensicScanProgress>(p => lastProg = p),
+                skipAllocatedRange: (off, lim) => off < 16384 ? 16384 : off);
+            Assert.True(skipped.Files.Count < carved.Files.Count, "pulo de clusters alocados ignora arquivos nos primeiros 16 KB");
+            Assert.True(lastProg is { CurrentSector: > 0, TotalSectorsExpected: > 0 }, "telemetria informa setor atual e total esperado");
 
             // 2. exFAT com Setor 0 destruido (recupera via Backup Boot Sector 12) + Quick Format com diretorio orfao preservando NOME ORIGINAL!
             var backupImg = BuildExFatBackupBootAndOrphanImage("FESTA_RAW.JPG", truth[0].Data);
@@ -649,7 +673,18 @@ static class RecoveryV32Tests
         Box("ftyp", Encoding.ASCII.GetBytes("XAVC\0\0\0\0XAVCmp42iso2"));
         Box("uuid", new byte[32]);
         Box("mdat", Enumerable.Repeat((byte)0x5A, 128).ToArray());
-        Box("moov", Encoding.ASCII.GetBytes("mvhd-sony-xavc-metadata"));
+        // moov contendo atomo mvhd v0 com data real 2026-12-15 18:40:00 UTC (epoca QuickTime 1904-01-01)
+        var mvhdPayload = new byte[24];
+        var qtSecs = (uint)(new DateTime(2026, 12, 15, 18, 40, 0, DateTimeKind.Utc) - new DateTime(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+        BinaryPrimitives.WriteUInt32BigEndian(mvhdPayload.AsSpan(4), qtSecs);
+        BinaryPrimitives.WriteUInt32BigEndian(mvhdPayload.AsSpan(8), qtSecs);
+        using var moovMs = new MemoryStream();
+        var mvhdHdr = new byte[8];
+        BinaryPrimitives.WriteUInt32BigEndian(mvhdHdr, (uint)(8 + mvhdPayload.Length));
+        "mvhd"u8.CopyTo(mvhdHdr.AsSpan(4));
+        moovMs.Write(mvhdHdr);
+        moovMs.Write(mvhdPayload);
+        Box("moov", moovMs.ToArray());
         return ms.ToArray();
     }
 
@@ -728,6 +763,7 @@ static class RecoveryV32Tests
         BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(26), 1);
         BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(30), 200);
         Encoding.ASCII.GetBytes("SONY\0").CopyTo(buf, 100);
+        Encoding.ASCII.GetBytes("2026:12:15 18:45:10\0").CopyTo(buf, 120);
 
         // SubIFD at 200: 2 tags (StripOffsets cnt=2 at 300, StripByteCounts cnt=2 at 320)
         BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(200), 2);
@@ -798,5 +834,10 @@ static class RecoveryV32Tests
 
         fileData.CopyTo(img, heapOff + (10 - 2) * cs);
         return img;
+    }
+
+    sealed class SynchronousProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
     }
 }
