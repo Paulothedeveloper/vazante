@@ -1,14 +1,14 @@
 {
  "projeto": "ALVA",
- "commit": "c59f85fc7f92",
+ "commit": "7eed8d2cf91f",
  "portais": "features (sem portais no fluxo.json)",
  "unidades": 0,
  "matriz": {},
  "processos": [],
  "sem_processo": [],
  "raio": {
-  "desde": "c59f85f",
-  "ate": "c59f85fc7f92855dbf27ac76b8e3d07800b4e9de",
+  "desde": "7eed8d2",
+  "ate": "7eed8d2cf91f6d668105243cc2d20b657a4acc21",
   "arquivos_mudados": [],
   "unidades": [],
   "grava": [],

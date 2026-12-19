@@ -1823,7 +1823,21 @@ internal sealed partial class RecoveryScreen(Shell shell) : Screen(shell)
             () => FormatRecoverProgress(initial, TimeSpan.Zero).Text,
             (countProg, detailProg, ct) => open.RecoverAsync(chosen, destination, countProg, ct, preserveStructure, detailProg),
             FormatRecoverProgress,
-            Report);
+            r => ReportWithRepair(r));
+    }
+
+    Notice ReportWithRepair(RecoverResult r)
+    {
+        var baseNotice = Report(r);
+        if (r.Folder is not { Length: > 0 } folder || !Directory.Exists(folder)) return baseNotice;
+        var hasRepairCandidates = r.Files.Any(f => f.Path is not null && (f.Outcome == Recoverability.Partial || VideoExts.Contains(Path.GetExtension(f.Source.Name))));
+        if (!hasRepairCandidates) return baseNotice;
+        return baseNotice with
+        {
+            ActionLabel = () => Loc.T("rc.rep.openrecovered"),
+            Action = () => { _ = OpenFolderInRepairAsync(folder); },
+            ActionId = "rc.rep.openrecovered",
+        };
     }
 
     internal static Notice Report(RecoverResult r)
