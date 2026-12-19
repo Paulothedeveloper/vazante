@@ -16,13 +16,18 @@ public sealed class RawVolumeParser(Stream volume, long totalBytes) : IVolumePar
     public bool? IsByteAllocated(long byteOffset) => byteOffset >= 0 && byteOffset < totalBytes ? false : null;
     public long SkipAllocatedBytes(long byteOffset, long limit) => Math.Min(limit, Math.Max(0, byteOffset));
 
-    public bool ReadCluster(long lcn, byte[] buffer)
+    public bool ReadCluster(long lcn, byte[] buffer) => ReadClusters(lcn, 1, buffer);
+
+    public bool ReadClusters(long startLcn, int count, byte[] buffer)
     {
-        if (lcn < 0 || lcn >= TotalClusters) return false;
+        if (count <= 0) return true;
+        if (startLcn < 0 || startLcn + count > TotalClusters) return false;
+        var total = count * 512;
+        if (buffer.Length < total) return false;
         try
         {
-            volume.Position = lcn * 512L;
-            return volume.ReadAtLeast(buffer, 512, throwOnEndOfStream: false) == 512;
+            volume.Position = startLcn * 512L;
+            return volume.ReadAtLeast(buffer.AsSpan(0, total), total, throwOnEndOfStream: false) == total;
         }
         catch (Exception e) when (e is IOException or ArgumentException) { return false; }
     }

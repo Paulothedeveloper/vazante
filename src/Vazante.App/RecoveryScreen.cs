@@ -1759,6 +1759,29 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         return root;
     }
 
+    static (string Text, double? Ratio) FormatRecoverProgress(RecoverProgress p, TimeSpan liveElapsed)
+    {
+        var elapsed = liveElapsed > p.Elapsed ? liveElapsed : p.Elapsed;
+        double ratio = p.TotalBytesExpected > 0
+            ? Math.Clamp((double)p.TotalBytesWritten / p.TotalBytesExpected, 0, 1)
+            : p.TotalFiles > 0 ? Math.Clamp((double)p.FilesCompleted / p.TotalFiles, 0, 1) : 0;
+        var pctStr = (ratio * 100.0).ToString("F2", System.Globalization.CultureInfo.CurrentCulture);
+        var currentIndex = Math.Min(p.TotalFiles, p.FilesCompleted + (p.FilesCompleted < p.TotalFiles ? 1 : 0));
+        var name = p.CurrentFileName.Length > 44 ? p.CurrentFileName[..41] + "..." : p.CurrentFileName;
+        var line1 = Loc.T("rc.copy.title", Loc.Number(currentIndex), Loc.Number(p.TotalFiles), name, pctStr);
+
+        var speed = Loc.Bytes((long)Math.Max(0, p.BytesPerSecond)) + "/s";
+        var timing = p.EstimatedRemaining is { } eta
+            ? Loc.T("rc.live.time.eta", FormatDuration(elapsed), FormatDuration(eta))
+            : Loc.T("rc.live.time", FormatDuration(elapsed));
+        var line2 = Loc.T("rc.copy.stats",
+            Loc.Bytes(p.TotalBytesWritten),
+            Loc.Bytes(Math.Max(p.TotalBytesExpected, p.TotalBytesWritten)),
+            speed,
+            timing);
+        return (line1 + "\n" + line2, ratio);
+    }
+
     async Task Recover(bool preserveStructure, DeletedFile? fallback = null)
     {
         var chosen = list?.Selected<DeletedFile>().ToList() ?? [];
@@ -1771,7 +1794,15 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             Render();
             return;
         }
-        await Operate(chosen.Count, (p, ct) => open.RecoverAsync(chosen, destination, p, ct, preserveStructure), Report);
+        var totalExpected = chosen.Sum(f => f.State != Recoverability.Lost && f.Size > 0 ? f.Size : 0L);
+        var firstName = chosen[0].Name;
+        var initial = new RecoverProgress(0, chosen.Count, firstName, 0, chosen[0].Size, 0, totalExpected, 0, TimeSpan.Zero, null);
+        await OperateRich<RecoverResult, RecoverProgress>(
+            chosen.Count,
+            () => FormatRecoverProgress(initial, TimeSpan.Zero).Text,
+            (countProg, detailProg, ct) => open.RecoverAsync(chosen, destination, countProg, ct, preserveStructure, detailProg),
+            FormatRecoverProgress,
+            Report);
     }
 
     internal static Notice Report(RecoverResult r)

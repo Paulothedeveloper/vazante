@@ -1,8 +1,23 @@
+using System.Buffers;
+using System.Diagnostics;
 using Microsoft.Win32.SafeHandles;
 
 namespace Vazante.Core;
 
 public sealed record RecoveredFile(DeletedFile Source, Recoverability Outcome, string? Path, string? Reason = null);
+
+/// <summary>Telemetria ao vivo da copia/restauracao de arquivos recuperados (bytes, velocidade e ETA).</summary>
+public sealed record RecoverProgress(
+    int FilesCompleted,
+    int TotalFiles,
+    string CurrentFileName,
+    long CurrentFileBytes,
+    long CurrentFileTotalBytes,
+    long TotalBytesWritten,
+    long TotalBytesExpected,
+    double BytesPerSecond,
+    TimeSpan Elapsed,
+    TimeSpan? EstimatedRemaining);
 
 /// <param name="Folder">Pasta nova criada para esta recuperacao.</param>
 /// <param name="Error">Erro de destino: a sessao continua em "Listado".</param>
@@ -395,7 +410,13 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         return null;
     }
 
-    public Task<RecoverResult> RecoverAsync(IReadOnlyList<DeletedFile> files, string destination, IProgress<int>? progress = null, CancellationToken ct = default, bool preserveStructure = true) => Task.Run(() =>
+    public Task<RecoverResult> RecoverAsync(
+        IReadOnlyList<DeletedFile> files,
+        string destination,
+        IProgress<int>? progress = null,
+        CancellationToken ct = default,
+        bool preserveStructure = true,
+        IProgress<RecoverProgress>? detailProgress = null) => Task.Run(() =>
     {
         if (source is null && parser is null && files.Any(f => f.DirectPath is null && f.Resident is null))
             throw new InvalidOperationException("faca a varredura antes");
@@ -403,6 +424,40 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         if (!Directory.Exists(destination)) return new RecoverResult(null, results, Error: "nao encontrado");
         string? folder = null, error = null;
         var cancelled = false;
+        long totalExpected = 0;
+        foreach (var f in files)
+            if (f.State != Recoverability.Lost && f.Size > 0 && f.Size <= MaxSize)
+                totalExpected += f.Size;
+        var sw = Stopwatch.StartNew();
+        long progressBytes = 0;
+        long actualCopiedBytes = 0;
+        long lastDetailMs = -1000;
+
+        void EmitDetail(string currentName, long curFileBytes, long curFileTotal, bool force)
+        {
+            if (detailProgress is null) return;
+            var nowMs = sw.ElapsedMilliseconds;
+            if (!force && nowMs - lastDetailMs < 100) return;
+            lastDetailMs = nowMs;
+            var elapsed = sw.Elapsed;
+            var bps = elapsed.TotalSeconds > 0.05 ? actualCopiedBytes / elapsed.TotalSeconds : 0;
+            var remaining = Math.Max(0, totalExpected - progressBytes);
+            TimeSpan? eta = bps > 1024 && remaining > 0
+                ? TimeSpan.FromSeconds(Math.Min(86400 * 7, remaining / bps))
+                : null;
+            detailProgress.Report(new(
+                results.Count,
+                files.Count,
+                currentName,
+                curFileBytes,
+                curFileTotal,
+                Math.Min(progressBytes, totalExpected > 0 ? totalExpected : progressBytes),
+                totalExpected,
+                bps,
+                elapsed,
+                eta));
+        }
+
         try
         {
             // Quem escreve pode estar elevado e o destino e do usuario: cada pasta e presa aberta (nao pode ser
@@ -417,18 +472,36 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
             var target = PathUtil.Unique(Path.Combine(holder, DateTime.Now.ToString("yyyyMMdd-HHmmss")));
             using var pinnedTarget = CreatePinned(target);
             folder = target;
+            if (files.Count > 0)
+                EmitDetail(files[0].Name, 0, Math.Max(0, files[0].Size), force: true);
             foreach (var file in files)
             {
                 ct.ThrowIfCancellationRequested();
+                var expectedThis = file.State != Recoverability.Lost && file.Size > 0 && file.Size <= MaxSize ? file.Size : 0L;
+                var fileBase = progressBytes;
+                long fileCopied = 0;
+                EmitDetail(file.Name, 0, expectedThis, force: true);
                 // Erro de um arquivo nao derruba os outros; disco cheio e link plantado param tudo.
-                try { results.Add(Copy(file, target, preserveStructure, ct)); }
+                try
+                {
+                    results.Add(Copy(file, target, preserveStructure, ct, delta =>
+                    {
+                        if (delta <= 0) return;
+                        fileCopied += delta;
+                        actualCopiedBytes += delta;
+                        progressBytes = fileBase + Math.Min(fileCopied, expectedThis > 0 ? expectedThis : fileCopied);
+                        EmitDetail(file.Name, fileCopied, expectedThis, force: false);
+                    }));
+                }
                 catch (Exception e) when (e is IOException and not LinkException || e is UnauthorizedAccessException)
                 {
                     var reason = Native.Reason(e);
                     if (reason == "disco cheio") throw;
                     results.Add(new(file, Recoverability.Lost, null, reason));
                 }
+                progressBytes = Math.Max(progressBytes, fileBase + expectedThis);
                 progress?.Report(results.Count);
+                EmitDetail(file.Name, expectedThis, expectedThis, force: true);
             }
         }
         catch (OperationCanceledException) { cancelled = true; }
@@ -467,7 +540,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         return reserved ? "_" + clean : clean;
     }
 
-    RecoveredFile Copy(DeletedFile file, string folder, bool preserveStructure, CancellationToken ct)
+    RecoveredFile Copy(DeletedFile file, string folder, bool preserveStructure, CancellationToken ct, Action<long> onBytesCopied)
     {
         if (file.State == Recoverability.Lost || file.Size > MaxSize) return new(file, Recoverability.Lost, null);
         var pins = new List<SafeFileHandle>();
@@ -497,12 +570,14 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
                 dir = Path.Combine(dir, catFolder);
                 pins.Add(CreatePinned(dir));
             }
-            return Write(file, PathUtil.Unique(Path.Combine(dir, SafeName(file.Name))), ct);
+            return Write(file, PathUtil.Unique(Path.Combine(dir, SafeName(file.Name))), ct, onBytesCopied);
         }
         finally { pins.ForEach(p => p.Dispose()); }
     }
 
-    RecoveredFile Write(DeletedFile file, string path, CancellationToken ct)
+    const int CopyChunkBytes = 4 << 20; // 4 MB sequencial: reduz syscalls em 32x-1024x em videos 4K/SDXC
+
+    RecoveredFile Write(DeletedFile file, string path, CancellationToken ct, Action<long> onBytesCopied)
     {
         var outcome = file.State;
         var complete = false;
@@ -511,63 +586,140 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         {
             if (file.DirectPath is { } direct)
             {
-                using var input = new FileStream(direct, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                var buf = new byte[65536];
-                int n;
-                while ((n = input.Read(buf, 0, buf.Length)) > 0)
+                using var input = new FileStream(direct, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20, FileOptions.SequentialScan);
+                var buf = ArrayPool<byte>.Shared.Rent(CopyChunkBytes);
+                try
                 {
-                    ct.ThrowIfCancellationRequested();
-                    output.Write(buf, 0, n);
+                    int n;
+                    while ((n = input.Read(buf, 0, CopyChunkBytes)) > 0)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        output.Write(buf, 0, n);
+                        onBytesCopied(n);
+                    }
                 }
+                finally { ArrayPool<byte>.Shared.Return(buf); }
             }
-            else if (file.Resident is not null) output.Write(file.Resident);
-            else if (file.ByteOffset is { } rawOff && source is not null)
+            else if (file.Resident is not null)
+            {
+                output.Write(file.Resident);
+                onBytesCopied(file.Resident.Length);
+            }
+            else if (file.ByteOffset is { } rawOff && source is not null && (file.Runs.Count == 0 || parser is null))
             {
                 source.Position = rawOff;
-                var buf = new byte[65536];
-                long remaining = file.Size;
-                while (remaining > 0)
+                var buf = ArrayPool<byte>.Shared.Rent(CopyChunkBytes);
+                try
                 {
-                    ct.ThrowIfCancellationRequested();
-                    var want = (int)Math.Min(buf.Length, remaining);
-                    var got = source.ReadAtLeast(buf.AsSpan(0, want), want, throwOnEndOfStream: false);
-                    if (got <= 0) { outcome = Recoverability.Partial; break; }
-                    output.Write(buf, 0, got);
-                    remaining -= got;
+                    long remaining = file.Size;
+                    while (remaining > 0)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var want = (int)Math.Min(CopyChunkBytes, remaining);
+                        var got = source.ReadAtLeast(buf.AsSpan(0, want), want, throwOnEndOfStream: false);
+                        if (got <= 0) { outcome = Recoverability.Partial; break; }
+                        output.Write(buf, 0, got);
+                        remaining -= got;
+                        onBytesCopied(got);
+                    }
                 }
+                finally { ArrayPool<byte>.Shared.Return(buf); }
             }
             else
             {
                 var size = parser!.ClusterSize;
-                var buffer = new byte[size];
-                long written = 0;
-                foreach (var run in file.Runs)
-                    for (long i = 0; i < run.Clusters && written < file.Size; i++)
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        var count = (int)Math.Min(size, file.Size - written);
-                        Array.Clear(buffer);
-                        if (run.Lcn >= 0 && written < file.Initialized)
-                        {
-                            // Reaproveitado = conteudo de outro arquivo: fica zerado.
-                            // Sem saber se esta livre (null) tambem fica zerado.
-                            if (parser.IsAllocated(run.Lcn + i) != false || !parser.ReadCluster(run.Lcn + i, buffer))
-                            {
-                                Array.Clear(buffer);
-                                outcome = Recoverability.Partial;
-                            }
-                            var valid = file.Initialized - written;
-                            if (valid < size) Array.Clear(buffer, (int)valid, size - (int)valid);
-                        }
-                        output.Write(buffer, 0, count);
-                        written += count;
-                    }
-                if (written < file.Size)
+                var maxBatchClusters = Math.Max(1, CopyChunkBytes / size);
+                var batchBufSize = maxBatchClusters * size;
+                var buffer = ArrayPool<byte>.Shared.Rent(batchBufSize);
+                try
                 {
-                    // Trechos que o registro nao descreve: completa com zeros.
-                    output.SetLength(file.Size);
-                    outcome = Recoverability.Partial;
+                    long written = 0;
+                    foreach (var run in file.Runs)
+                    {
+                        long i = 0;
+                        while (i < run.Clusters && written < file.Size)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            if (run.Lcn < 0 || written >= file.Initialized)
+                            {
+                                var remClusters = Math.Min(maxBatchClusters, run.Clusters - i);
+                                var wantBytes = (int)Math.Min(remClusters * size, file.Size - written);
+                                Array.Clear(buffer, 0, wantBytes);
+                                output.Write(buffer, 0, wantBytes);
+                                written += wantBytes;
+                                i += (wantBytes + size - 1) / size;
+                                onBytesCopied(wantBytes);
+                                continue;
+                            }
+
+                            if (parser.IsAllocated(run.Lcn + i) == false)
+                            {
+                                var maxHere = (int)Math.Min(maxBatchClusters, run.Clusters - i);
+                                var remFileClusters = (int)Math.Min(maxHere, (file.Size - written + size - 1) / size);
+                                var contig = 1;
+                                while (contig < remFileClusters && parser.IsAllocated(run.Lcn + i + contig) == false)
+                                    contig++;
+
+                                if (parser.ReadClusters(run.Lcn + i, contig, buffer))
+                                {
+                                    var writeBytes = (int)Math.Min((long)contig * size, file.Size - written);
+                                    var validBytes = file.Initialized - written;
+                                    if (validBytes < writeBytes)
+                                        Array.Clear(buffer, (int)Math.Max(0, validBytes), writeBytes - (int)Math.Max(0, validBytes));
+                                    output.Write(buffer, 0, writeBytes);
+                                    written += writeBytes;
+                                    i += contig;
+                                    onBytesCopied(writeBytes);
+                                }
+                                else
+                                {
+                                    // Fallback seguro cluster a cluster em setor defeituoso sem perder o restante do bloco.
+                                    for (var k = 0; k < contig && written < file.Size; k++)
+                                    {
+                                        ct.ThrowIfCancellationRequested();
+                                        var count = (int)Math.Min(size, file.Size - written);
+                                        Array.Clear(buffer, 0, size);
+                                        if (!parser.ReadCluster(run.Lcn + i + k, buffer))
+                                        {
+                                            Array.Clear(buffer, 0, size);
+                                            outcome = Recoverability.Partial;
+                                        }
+                                        var valid = file.Initialized - written;
+                                        if (valid < size) Array.Clear(buffer, (int)Math.Max(0, valid), size - (int)Math.Max(0, valid));
+                                        output.Write(buffer, 0, count);
+                                        written += count;
+                                        onBytesCopied(count);
+                                    }
+                                    i += contig;
+                                }
+                            }
+                            else
+                            {
+                                // Reaproveitado = conteudo de outro arquivo: zera em lote mantendo alinhamento.
+                                var maxHere = (int)Math.Min(maxBatchClusters, run.Clusters - i);
+                                var remFileClusters = (int)Math.Min(maxHere, (file.Size - written + size - 1) / size);
+                                var bad = 1;
+                                while (bad < remFileClusters && parser.IsAllocated(run.Lcn + i + bad) != false)
+                                    bad++;
+                                var writeBytes = (int)Math.Min((long)bad * size, file.Size - written);
+                                Array.Clear(buffer, 0, writeBytes);
+                                output.Write(buffer, 0, writeBytes);
+                                outcome = Recoverability.Partial;
+                                written += writeBytes;
+                                i += bad;
+                                onBytesCopied(writeBytes);
+                            }
+                        }
+                    }
+                    if (written < file.Size)
+                    {
+                        // Trechos que o registro nao descreve: completa com zeros.
+                        output.SetLength(file.Size);
+                        onBytesCopied(file.Size - written);
+                        outcome = Recoverability.Partial;
+                    }
                 }
+                finally { ArrayPool<byte>.Shared.Return(buffer); }
             }
             output.Flush();
             if (output.Length != file.Size) outcome = Recoverability.Partial;
