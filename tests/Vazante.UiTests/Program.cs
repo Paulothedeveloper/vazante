@@ -309,6 +309,7 @@ static class Program
         await RecoveryV32UiChecks(temp);
         await PerformanceAndActivityV33Checks(temp);
         await VersionsAndStaleV46Checks(temp);
+        await RecoveryDrivesV47Checks(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
     }
@@ -2291,5 +2292,54 @@ static class Program
             !Directory.Exists(Path.Combine(ws, "VazanteApp-backup-antigo")) && File.Exists(keptFile));
 
         shell.Close();
+    }
+
+    /// <summary>Regressao 4.7.0: Cards modernos de unidades (SD Card primeiro), modos de varredura e retorno para Unidades.</summary>
+    static async Task RecoveryDrivesV47Checks(string temp)
+    {
+        Loc.Set("pt-BR");
+        AppTheme.Apply(false);
+        const long GB = 1L << 30;
+        var data = Fakes.Make(Path.Combine(temp, "rec-drives-v47"), "normal");
+        data.RecoveryDisks = () =>
+        [
+            new("C:\\", "Acer Nvme 1", "NTFS", DriveType.Fixed, 610 * GB, 110 * GB),
+            new("D:\\", "Acer Nvme 2", "NTFS", DriveType.Fixed, 341 * GB, 225 * GB),
+            new("K:\\", "", "exFAT", DriveType.Removable, 119 * GB, 113 * GB),
+        ];
+
+        var rec = await Open(data, StartMode.Recovery);
+        await Settle(rec);
+
+        Check("rec 4.7: barra de titulo elevada mostra tema e idioma",
+            Find(rec, "theme") is Button && Find(rec, "lang") is Button);
+        Check("rec 4.7: tela inicial mostra abas de modo e card do Cartao SD K:\\",
+            Find(rec, "rc.mode.auto") is RadioButton { IsChecked: true }
+            && Find(rec, "rc.mode.complete") is RadioButton
+            && Find(rec, "rc.refresh.drives") is Button
+            && Find(rec, "scan.K:\\") is Button);
+        Measured(rec, "4.7.0 recuperacao cards unidades pt-BR 1280x800");
+        Shot(rec, "v470-recuperacao-unidades");
+
+        await Language(rec, "de");
+        await Resize(rec, 1024, 640);
+        Measured(rec, "4.7.0 recuperacao cards unidades de 1024x640");
+        await Language(rec, "pt-BR");
+        await Resize(rec, 1280, 800);
+
+        // Quando resultados voltam vazios, oferece botao direto Varredura completa + Unidades
+        var screen = (RecoveryScreen)rec.Current;
+        screen.found = [];
+        screen.Render();
+        await Idle();
+        Check("rec 4.7: estado vazio oferece Varredura completa e voltar para Unidades",
+            Find(rec, "rc.try.deep") is Button && Find(rec, "rc.back") is Button);
+        Measured(rec, "4.7.0 recuperacao vazio com acao completa");
+
+        await Click(rec, "rc.back");
+        Check("rec 4.7: botao Unidades volta para os cards de unidades",
+            Find(rec, "scan.K:\\") is Button && Find(rec, "rc.mode.auto") is RadioButton);
+
+        rec.Close();
     }
 }

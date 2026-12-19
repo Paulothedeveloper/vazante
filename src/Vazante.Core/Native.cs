@@ -139,11 +139,11 @@ public static class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool DeviceIoControl(SafeFileHandle hDevice, uint ioControlCode, IntPtr inBuf, uint inSize, out long outLength, uint outSize, out uint returned, IntPtr overlapped);
 
-    /// <summary>Volume bruto, somente leitura (funciona inclusive em unidades RAW). Exige admin.</summary>
+    /// <summary>Volume bruto, somente leitura (funciona inclusive em unidades RAW e cartoes SD). Exige admin.</summary>
     public static (Stream Stream, long Length) OpenVolumeReadOnlyWithLength(char letter)
     {
         const uint ioctlDiskGetLengthInfo = 0x0007405C;
-        var h = CreateFileW($@"\\.\{letter}:", GenericRead, FileShare.ReadWrite, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+        var h = CreateFileW($@"\\.\{letter}:", GenericRead, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
         if (h.IsInvalid)
         {
             var error = Marshal.GetLastWin32Error();
@@ -151,6 +151,15 @@ public static class Native
             throw new IOException($"CreateFile {error}", unchecked((int)0x80070000) | error);
         }
         long length = DeviceIoControl(h, ioctlDiskGetLengthInfo, IntPtr.Zero, 0, out var len, 8, out _, IntPtr.Zero) && len > 0 ? len : 0;
+        if (length <= 0)
+        {
+            try
+            {
+                var di = new DriveInfo(letter + @":\");
+                if (di.IsReady && di.TotalSize > 0) length = di.TotalSize;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
         return (new FileStream(h, FileAccess.Read, 1), length);
     }
 

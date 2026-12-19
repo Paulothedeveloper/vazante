@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.7.0 (2026-12-19)
+
+- **Correção completa de leitura e recuperação de Cartões SD / USB (`exFAT`, `FAT32`, `FAT`, `RAW`) (`FatRecovery.cs`, `Recovery.cs`, `FileCarver.cs`, `FormatRemnants.cs`, `Native.cs`, `Ntfs.cs`):**
+  - **Bug crítico de offset de cluster no carving em `exFAT`/`FAT32` corrigido (`IVolumeParser.IsByteAllocated`):** antes o carving consultava `off / ClusterSize` (como se cluster 2 começasse no byte 0), deslocando a checagem de bitmap em ~16 MB nos cartões SDXC `exFAT` e pulando setores livres com fotos/vídeos apagados. Agora respeita `heapOffsetBytes` (`exFAT`) e `dataStartBytes` (`FAT32`).
+  - **Pastas apagadas e entradas de câmeras (`Sony`, `Canon`, `Android`) no `exFAT` e `FAT32`:** o parser agora entra em pastas apagadas (`0x05` / `0xE5`) recuperando fotos e vídeos internos (cujos arquivos ainda mantêm marcador `0x85`), aceita entradas deletadas de firmware de câmera (`0x05` + `0xC0`/`0xC1`), lê a data de modificação DOS real, percorre múltiplos clusters da raiz para o Allocation Bitmap (`0x81`) e trata entradas que cruzam fronteiras de cluster.
+  - **Carving acelerado para cartão SD (RAM window + passagem única + parar e ver achados):** nova `ChunkWindowStream` elimina milhares de micro-leituras USB de 4 KB durante análise de marcadores JPEG/MP4; adicionados brands Sony `XAVS`/`MSNV` ao lado de `XAVC`; em `exFAT`/`FAT32` dispensa varredura inútil de `$MFT` NTFS (2x mais rápido); e clicar em **Parar e ver achados** durante uma varredura longa em cartão de 128 GB+ preserva todos os arquivos já encontrados até aquele momento.
+  - **Abertura de volume mais resiliente (`Native.cs`, `AlignedStream`):** `FileShare.ReadWrite | FileShare.Delete`, fallback de tamanho via `DriveInfo.TotalSize` quando leitores USB retornam 0 no `IOCTL`, e proteção de leitura no último setor parcial de 512 B.
+- **Novo visual de navegação e seleção de unidades na janela de Recuperação (`RecoveryScreen.cs`, `Shell.Chrome.cs`, `Screen.cs`, `Theme.xaml`):**
+  - **Cards modernos de unidades** (Cartões SD / USB e unidades `RAW` aparecem primeiro com ícone de cartão SD `Icon.sdcard` e badge de sistema de arquivos `exFAT`/`FAT32`/`NTFS`/`RAW`, barra de capacidade, espaço livre e modo de varredura ativo).
+  - **Abas de modo antes de varrer:** `Automático` (faz **Varredura completa: Tabela + Assinaturas** automaticamente em cartões SD/USB e `RAW`, e rápida em discos internos), `Completa (SD / Assinaturas)`, `Rápida (Tabela)` e `Formatada / RAW`, mais botão **Atualizar unidades** na mesma linha.
+  - **Navegação consistente:** barra de título da janela elevada agora inclui tema e idioma; barra de resultados ganhou botão **Unidades** para voltar aos cards; estado vazio oferece ação direta **Varredura completa**; e a barra de progresso agora é **determinada (0%–100%)** com botão **Parar e ver achados**.
+
 ## 4.6.0 (2026-12-17)
 
 - **Nova aba `Versões e antigos` dentro de Limpeza (`VersionAndStaleScanner.cs`, `CleanupScreen.cs`):**

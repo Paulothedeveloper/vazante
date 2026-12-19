@@ -73,14 +73,14 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         var maxBytes = maxClusters is > 0 ? maxClusters.Value * current.ClusterSize : (long?)null;
         var prog = progress is null ? null : new Progress<ForensicScanProgress>(p => progress.Report(p.BytesRead / Math.Max(current.ClusterSize, 512)));
         var res = FileCarver.CarveStream(source, totalBytes,
-            skipByteOffset: isRaw ? null : off => current.IsAllocated(off / current.ClusterSize) == true,
-            startOffset: 0, maxBytes: maxBytes, progress: prog, ct: ct);
+            skipByteOffset: isRaw ? null : off => current.IsByteAllocated(off) == true,
+            startOffset: 0, maxBytes: maxBytes, progress: prog, ct: ct, returnPartialOnCancel: true);
         return res.Files;
-    }, ct);
+    });
 
     /// <summary>
     /// Recuperacao forense completa de midia formatada ou RAW (cartao SD, pen drive, SSD externo):
-    /// combina reconstrucao de nomes ($MFT Remnants) + carving cirurgico por setor de 512 B + diagnostico TRIM.
+    /// combina reconstrucao de nomes ($MFT Remnants em NTFS/RAW) + carving cirurgico por setor de 512 B + diagnostico TRIM.
     /// </summary>
     public Task<ForensicScanResult> ScanFormattedAsync(IProgress<ForensicScanProgress>? progress = null, CancellationToken ct = default, long? maxBytes = null) => Task.Run(() =>
     {
@@ -92,8 +92,11 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         }
         var totalBytes = source.Length > 0 ? source.Length : (parser?.TotalClusters ?? 0) * (parser?.ClusterSize ?? 512);
         var hint = parser is NtfsParser ntfs ? ntfs.ClusterSize : 4096;
-        return FormatRemnants.ScanFormattedMedia(source, totalBytes, hint, maxBytes, progress, ct);
-    }, ct);
+        // Em cartoes SD/USB formatados em exFAT/FAT32 nao ha $MFT NTFS: vai direto ao carving 512 B em passagem unica (2x mais rapido).
+        var includeMft = parser is RawVolumeParser or NtfsParser;
+        return FormatRemnants.ScanFormattedMedia(source, totalBytes, hint, maxBytes, progress, ct,
+            includeMftRemnants: includeMft, returnPartialOnCancel: true);
+    });
 
     /// <summary>Varre Copias de Sombra (VSS) do Windows comparando contra o volume ativo.</summary>
     public Task<IReadOnlyList<DeletedFile>> ScanShadowCopiesAsync(string liveRoot, IReadOnlyList<ShadowSnapshot>? snapshots = null,
@@ -134,8 +137,8 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
             }
         }
 
-        // 1. Copias de Sombra (VSS) primeiro: arquivos intactos com nome e pasta originais.
-        if (!string.IsNullOrWhiteSpace(liveRoot))
+        // 1. Copias de Sombra (VSS) apenas em volumes NTFS (cartoes SD/USB exFAT/FAT32 nao usam VSS).
+        if (next is NtfsParser && !string.IsNullOrWhiteSpace(liveRoot))
         {
             try
             {
@@ -149,21 +152,25 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         var totalBytes = source.Length > 0 ? source.Length : next.TotalClusters * next.ClusterSize;
         if (next is RawVolumeParser)
         {
-            var fmt = FormatRemnants.ScanFormattedMedia(source, totalBytes, 4096, maxCarveBytes, progress, ct);
+            var fmt = FormatRemnants.ScanFormattedMedia(source, totalBytes, 4096, maxCarveBytes, progress, ct,
+                includeMftRemnants: true, returnPartialOnCancel: true);
             Merge(fmt.Files);
-            return new ForensicScanResult(combined, fmt.BytesScanned, fmt.ZeroSectors, fmt.TotalSectors);
+            return new ForensicScanResult(combined, fmt.BytesScanned, fmt.ZeroSectors, fmt.TotalSectors, fmt.Cancelled);
         }
 
-        // 2. Sistema de arquivos (NTFS / exFAT / FAT32)
+        // 2. Sistema de arquivos (NTFS / exFAT / FAT32 - inclui pastas apagadas e entradas de camera)
         Merge(next.ScanDeleted(null, ct));
+        progress?.Report(new(0, totalBytes, combined.Count, 0, 0));
 
-        // 3. File Carving nos setores livres nao alocados
+        // 3. File Carving nos setores livres nao alocados (com offset real da area de dados em exFAT/FAT32)
+        var carveProg = progress is null ? null : new Progress<ForensicScanProgress>(p =>
+            progress.Report(p with { FilesFound = combined.Count + p.FilesFound }));
         var carved = FileCarver.CarveStream(source, totalBytes,
-            skipByteOffset: off => next.IsAllocated(off / next.ClusterSize) == true,
-            startOffset: 0, maxBytes: maxCarveBytes, progress: progress, ct: ct);
+            skipByteOffset: off => next.IsByteAllocated(off) == true,
+            startOffset: 0, maxBytes: maxCarveBytes, progress: carveProg, ct: ct, returnPartialOnCancel: true);
         Merge(carved.Files);
-        return new ForensicScanResult(combined, carved.BytesScanned, carved.ZeroSectors, carved.TotalSectors);
-    }, ct);
+        return new ForensicScanResult(combined, carved.BytesScanned, carved.ZeroSectors, carved.TotalSectors, carved.Cancelled);
+    });
 
     /// <summary>Le os ultimos bytes do arquivo em memoria para validar rodapes estruturais (EOI, IEND, %%EOF, EOCD).</summary>
     public byte[]? ReadTail(DeletedFile file, int maxBytes = 8192)

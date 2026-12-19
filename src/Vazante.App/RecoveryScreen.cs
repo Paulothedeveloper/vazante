@@ -16,7 +16,8 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 {
     public override string Id => "recovery";
 
-    static readonly string[] SupportedFormats = ["NTFS", "exFAT", "FAT32", "RAW"];
+    static readonly string[] SupportedFormats = ["NTFS", "exFAT", "FAT32", "FAT", "RAW"];
+    enum ScanPreset { Auto, Complete, Quick, Formatted }
     static readonly HashSet<string> CameraRawExts = new(StringComparer.OrdinalIgnoreCase) { ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf" };
     static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif", ".svg", ".psd", ".psb", ".tif", ".tiff", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf" };
     static readonly HashSet<string> PreviewImageExts = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp" };
@@ -57,6 +58,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     IReadOnlyList<Disk> volumes = [];
     bool volumesRead;
     char? activeDrive;
+    ScanPreset preset = ScanPreset.Auto;
     string filter = "";
     string categoryFilter = "";
     string sourceFilter = "";
@@ -89,24 +91,57 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     Task ReadVolumes() => Load(ct => Task.Run(Data.RecoveryDisks, ct), disks =>
     {
         volumesRead = true;
-        volumes = disks.Where(d => SupportedFormats.Any(f => d.Format.Equals(f, StringComparison.OrdinalIgnoreCase))).ToList();
+        volumes = disks
+            .Where(d => SupportedFormats.Any(f => d.Format.Equals(f, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(d => d.Type == DriveType.Removable || d.Format.Equals("RAW", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(d => d.Root, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     });
 
     ListBox? list;
     TextBlock? summary;
     Button? toggle, recover, preview, verifyBtn, typeBtn, sourceBtn, folderBtn;
 
-    Button[] Volumes(string? style = null) => volumes
-        .Select(disk => Ui.Button("scan." + disk.Root, Loc.T("rc.scan", disk.Root), () => { _ = Scan(disk.Root[0]); }, style, !Shell.Busy)).ToArray();
+    void BackToDrives()
+    {
+        found = null;
+        Notice = null;
+        folderFilter = "";
+        filter = "";
+        categoryFilter = "";
+        sourceFilter = "";
+        stateFilter = null;
+        Render();
+    }
 
     protected override IEnumerable<UIElement> Tabs()
     {
-        if (Shell.Mode != StartMode.Recovery || found is not { Count: > 0 }) yield break;
+        if (Shell.Mode != StartMode.Recovery) yield break;
+        if (found is null)
+        {
+            if (volumes.Count == 0) yield break;
+            yield return Ui.Tab("rc.mode.auto", Loc.T("rc.mode.auto"), "rcm", preset == ScanPreset.Auto, () => SetPreset(ScanPreset.Auto), "Modo");
+            yield return Ui.Tab("rc.mode.complete", Loc.T("rc.mode.complete"), "rcm", preset == ScanPreset.Complete, () => SetPreset(ScanPreset.Complete), "Modo");
+            yield return Ui.Tab("rc.mode.quick", Loc.T("rc.mode.quick"), "rcm", preset == ScanPreset.Quick, () => SetPreset(ScanPreset.Quick), "Modo");
+            yield return Ui.Tab("rc.mode.raw", Loc.T("rc.mode.raw"), "rcm", preset == ScanPreset.Formatted, () => SetPreset(ScanPreset.Formatted), "Modo");
+            var refBtn = Ui.Button("rc.refresh.drives", Loc.T("rc.refresh.drives"), () => { _ = ReadVolumes(); }, enabled: !Shell.Busy);
+            refBtn.Margin = new(12, 0, 8, 8);
+            yield return refBtn;
+            yield break;
+        }
+        if (found.Count == 0) yield break;
         yield return Ui.Tab("rc.f.all", Loc.T("filter.all"), "rcf", stateFilter is null, () => SetState(null), "Modo");
         yield return Ui.Tab("rc.f.good", Loc.T("rc.good"), "rcf", stateFilter == Recoverability.Good, () => SetState(Recoverability.Good), "Modo");
         yield return Ui.Tab("rc.f.partial", Loc.T("rc.partialstate"), "rcf", stateFilter == Recoverability.Partial, () => SetState(Recoverability.Partial), "Modo");
         yield return Ui.Tab("rc.f.lost", Loc.T("rc.lost"), "rcf", stateFilter == Recoverability.Lost, () => SetState(Recoverability.Lost), "Modo");
         yield return Ui.BuildViewSizeMenu("rc.view", iconSize, SetIconSize);
+    }
+
+    void SetPreset(ScanPreset next)
+    {
+        if (preset == next) return;
+        preset = next;
+        Render();
     }
 
     void SetState(Recoverability? next)
@@ -182,8 +217,9 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 
     protected override IEnumerable<UIElement> Toolbar()
     {
-        // Antes da primeira varredura os botoes ficam no proprio estado vazio.
-        if (Shell.Mode != StartMode.Recovery || found is null) yield break;
+        if (Shell.Mode != StartMode.Recovery) yield break;
+        if (found is null) yield break;
+        yield return Ui.Button("rc.back", Loc.T("rc.drives"), BackToDrives, enabled: !Shell.Busy);
         if (volumes.Count > 0) yield return BuildDriveMenu();
         if (activeDrive is not null || volumes.Count > 0) yield return BuildModesMenu();
         if (found.Count == 0) yield break;
@@ -428,8 +464,11 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         if (found is null)
             return volumesRead && volumes.Count == 0
                 ? Ui.Empty(Loc.T("rc.nontfs"), Ui.Button("refresh", Loc.T("refresh"), () => { _ = ReadVolumes(); }, "Primario"))
-                : Ui.Empty(Loc.T("rc.choose"), Volumes(volumes.Count == 1 ? "Primario" : null)); // entre unidades iguais, nenhuma e a principal
-        if (found.Count == 0) return Ui.Empty(Loc.T("rc.none"));
+                : BuildDriveGrid();
+        if (found.Count == 0)
+            return Ui.Empty(Loc.T("rc.none.hint"),
+                Ui.Button("rc.try.deep", Loc.T("rc.full"), () => { _ = ScanAll(); }, "Primario", !Shell.Busy),
+                Ui.Button("rc.back2", Loc.T("rc.drives"), BackToDrives, enabled: !Shell.Busy));
 
         var (badgeW, badgeH) = Ui.IconDimensions(iconSize, true);
         list = Ui.List(Loc.T("nav.recovery"), found.Select(f =>
@@ -601,6 +640,141 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         Render();
     }
 
+    UIElement BuildDriveGrid()
+    {
+        var root = new StackPanel();
+        var intro = Ui.Wrap(Loc.T("rc.choose.sub"), Ui.Small, "Texto2");
+        intro.Margin = new(0, 0, 0, 14);
+        root.Children.Add(intro);
+
+        var cards = new WrapPanel { Margin = new(0, 0, -12, 0) };
+        foreach (var disk in volumes)
+            cards.Children.Add(BuildDriveCard(disk, primary: volumes.Count == 1));
+        root.Children.Add(cards);
+
+        return new ScrollViewer
+        {
+            Content = root,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false,
+        };
+    }
+
+    Border BuildDriveCard(Disk disk, bool primary)
+    {
+        var isRemovable = disk.Type == DriveType.Removable;
+        var isRaw = disk.Format.Equals("RAW", StringComparison.OrdinalIgnoreCase);
+        var label = !string.IsNullOrWhiteSpace(disk.Label)
+            ? disk.Label
+            : isRaw ? "RAW" : isRemovable ? Loc.T("rc.media.sd") : Loc.T("rc.media.fixed");
+
+        var header = new DockPanel { Margin = new(0, 0, 0, 10) };
+        var fsBadge = new Border
+        {
+            Background = Ui.Brush(isRemovable || isRaw ? "Musgo" : "Realce"),
+            BorderBrush = Ui.Brush("Borda"),
+            BorderThickness = new(1),
+            CornerRadius = new(8),
+            Padding = new(8, 2, 8, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = Ui.MonoLine(disk.Format, Ui.Small, isRemovable || isRaw ? "Texto" : "Texto2", FontWeights.SemiBold),
+        };
+        header.Children.Add(fsBadge.Dock(Dock.Right));
+
+        var leftHead = new DockPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) };
+        var ico = Ui.Icon(isRemovable ? "Icon.sdcard" : "Icon.storage", 20, 1.7);
+        ico.Stroke = Ui.Brush(isRemovable || isRaw ? "Ambar" : "Texto2");
+        ico.Margin = new(0, 0, 10, 0);
+        ico.VerticalAlignment = VerticalAlignment.Center;
+        leftHead.Children.Add(ico.Dock(Dock.Left));
+
+        var titleBlock = Ui.Line($"{disk.Root}  {label}", Ui.Lead, weight: FontWeights.SemiBold);
+        titleBlock.VerticalAlignment = VerticalAlignment.Center;
+        leftHead.Children.Add(titleBlock);
+        header.Children.Add(leftHead);
+
+        // Barra de capacidade
+        var used = Math.Max(0, disk.Total - disk.Free);
+        var ratio = disk.Total > 0 ? Math.Clamp((double)used / disk.Total, 0, 1) : 0;
+        var track = new Grid { Height = 6, Margin = new(0, 0, 0, 8), ClipToBounds = true };
+        track.Children.Add(new Border { Background = Ui.Brush("CapacidadeTrilho"), CornerRadius = new(3) });
+        if (!isRaw && ratio > 0.01)
+        {
+            var fillGrid = new Grid();
+            fillGrid.ColumnDefinitions.Add(new() { Width = new GridLength(ratio, GridUnitType.Star) });
+            fillGrid.ColumnDefinitions.Add(new() { Width = new GridLength(Math.Max(0.001, 1 - ratio), GridUnitType.Star) });
+            var fill = new Border { Background = Ui.Brush("CapacidadeUso"), CornerRadius = new(3) };
+            fillGrid.Children.Add(fill);
+            track.Children.Add(fillGrid);
+        }
+
+        var capText = isRaw
+            ? $"{Loc.Bytes(disk.Total)} · {Loc.T("rc.media.raw")}"
+            : $"{Loc.Bytes(used)} / {Loc.Bytes(disk.Total)} · {Loc.T("pick.free", Loc.Bytes(disk.Free))}";
+        var capLine = Ui.MonoLine(capText, Ui.Small, "Texto2");
+        capLine.Margin = new(0, 0, 0, 4);
+
+        var modeDesc = EffectiveModeDescription(disk);
+        var modeLine = Ui.Line(modeDesc, Ui.Small, "Texto2");
+        modeLine.Margin = new(0, 0, 0, 12);
+
+        var scanBtn = Ui.Button("scan." + disk.Root, Loc.T("rc.scan", disk.Root), () => { _ = Scan(disk.Root[0]); }, primary ? "Primario" : null, !Shell.Busy);
+        scanBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        scanBtn.Margin = new(0);
+        if (!primary)
+        {
+            scanBtn.Background = Ui.Brush("Realce");
+            scanBtn.BorderBrush = Ui.Brush("Borda");
+            scanBtn.BorderThickness = new(1);
+        }
+
+        var body = new StackPanel();
+        body.Children.Add(header);
+        body.Children.Add(track);
+        body.Children.Add(capLine);
+        body.Children.Add(modeLine);
+        body.Children.Add(scanBtn);
+
+        return new Border
+        {
+            Width = 368,
+            Background = Ui.Brush("Painel"),
+            BorderBrush = Ui.Brush(isRemovable || isRaw ? "Cobre" : "Borda"),
+            BorderThickness = new(1),
+            CornerRadius = new(14),
+            Padding = new(16),
+            Margin = new(0, 0, 12, 12),
+            SnapsToDevicePixels = true,
+            Child = body,
+        };
+    }
+
+    string EffectiveModeDescription(Disk disk)
+    {
+        var media = disk.Type == DriveType.Removable ? Loc.T("rc.media.sd") : Loc.T("rc.media.fixed");
+        var effective = EffectivePresetFor(disk);
+        var mode = effective switch
+        {
+            ScanPreset.Complete => Loc.T("rc.full"),
+            ScanPreset.Formatted => Loc.T("rc.formatted"),
+            _ => Loc.T("rc.mode.quick"),
+        };
+        return $"{media} · {mode}";
+    }
+
+    ScanPreset EffectivePresetFor(Disk? disk)
+    {
+        if (preset != ScanPreset.Auto) return preset;
+        if (disk is null) return ScanPreset.Quick;
+        if (disk.Format.Equals("RAW", StringComparison.OrdinalIgnoreCase) || disk.Format.Equals("FAT", StringComparison.OrdinalIgnoreCase))
+            return ScanPreset.Formatted;
+        // Em cartoes SD / USB removiveis, Auto ja faz Varredura completa (Tabela + Assinaturas) para recuperar apagados e formatados.
+        if (disk.Type == DriveType.Removable)
+            return ScanPreset.Complete;
+        return ScanPreset.Quick;
+    }
+
     async Task Scan(char letter)
     {
         if (!await Shell.Confirm(() => Loc.T("rc.trim.title", letter + ":"), () => Ui.Wrap(Loc.T("rc.trim.body")), "rc.trim.go")) return;
@@ -613,9 +787,15 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         session?.Dispose();
         session = null;
         var disk = volumes.FirstOrDefault(v => char.ToUpperInvariant(v.Root[0]) == char.ToUpperInvariant(letter));
-        if (disk is { Format: "RAW" })
+        var effective = EffectivePresetFor(disk);
+        if (effective == ScanPreset.Formatted)
         {
             await ScanFormatted();
+            return;
+        }
+        if (effective == ScanPreset.Complete)
+        {
+            await ScanAll();
             return;
         }
         await Load(ct =>
@@ -639,14 +819,17 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         {
             session ??= Data.OpenRecovery(letter.Value);
             var progress = new Progress<ForensicScanProgress>(p => SetProgress(() =>
-                Loc.T("rc.formatted.reading", Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes), Loc.Number(p.FilesFound), ((int)Math.Round(p.ZeroPercent)).ToString())));
+                Loc.T("rc.formatted.reading", Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes), Loc.Number(p.FilesFound), ((int)Math.Round(p.ZeroPercent)).ToString()),
+                p.TotalBytes > 0 ? (double)p.BytesRead / p.TotalBytes : null));
             return session.ScanAllAsync(liveRoot, snaps, progress, ct);
         }, res =>
         {
             found = res.Files;
-            if (res.TrimSuspected)
+            if (res.Cancelled)
+                Notice = new(() => Loc.T("rc.partial.stopped", Loc.Number(res.Files.Count)));
+            else if (res.TrimSuspected)
                 Notice = new(() => Loc.T("rc.trim.allzero", ((int)Math.Round(res.ZeroPercent)).ToString()), Failed: true);
-        }, abandon: false);
+        }, abandon: false, stopButtonKey: "rc.stop");
     }
 
     internal async Task ScanFormatted()
@@ -659,7 +842,8 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         {
             session ??= Data.OpenRecovery(letter.Value);
             var progress = new Progress<ForensicScanProgress>(p => SetProgress(() =>
-                Loc.T("rc.formatted.reading", Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes), Loc.Number(p.FilesFound), ((int)Math.Round(p.ZeroPercent)).ToString())));
+                Loc.T("rc.formatted.reading", Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes), Loc.Number(p.FilesFound), ((int)Math.Round(p.ZeroPercent)).ToString()),
+                p.TotalBytes > 0 ? (double)p.BytesRead / p.TotalBytes : null));
             return session.ScanFormattedAsync(progress, ct);
         }, res =>
         {
@@ -667,9 +851,11 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             foreach (var item in res.Files)
                 if (seen.Add((item.ByteOffset ?? -1L, item.Size, item.Name))) existing.Add(item);
             found = existing;
-            if (res.TrimSuspected)
+            if (res.Cancelled)
+                Notice = new(() => Loc.T("rc.partial.stopped", Loc.Number(existing.Count)));
+            else if (res.TrimSuspected)
                 Notice = new(() => Loc.T("rc.trim.allzero", ((int)Math.Round(res.ZeroPercent)).ToString()), Failed: true);
-        }, abandon: false);
+        }, abandon: false, stopButtonKey: "rc.stop");
     }
 
     internal async Task DeepCarve()
