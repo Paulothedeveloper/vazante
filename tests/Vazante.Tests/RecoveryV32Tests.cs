@@ -248,14 +248,30 @@ static class RecoveryV32Tests
             Assert.True(skipped.Files.Count < carved.Files.Count, "pulo de clusters alocados ignora arquivos nos primeiros 16 KB");
             Assert.True(lastProg is { CurrentSector: > 0, TotalSectorsExpected: > 0 }, "telemetria informa setor atual e total esperado");
 
-            // 2. exFAT com Setor 0 destruido (recupera via Backup Boot Sector 12) + Quick Format com diretorio orfao preservando NOME ORIGINAL!
+            // 2. exFAT com Setor 0 destruido (recupera via Backup Boot Sector 12) + Quick Format com diretorio orfao preservando NOME ORIGINAL
+            //    + verifica telemetria imediata ao vivo (TotalBytes real desde t=0, ordem FIFO monotonica e streaming em passagem unica)!
             var backupImg = BuildExFatBackupBootAndOrphanImage("FESTA_RAW.JPG", truth[0].Data);
+            var progEvents = new List<ForensicScanProgress>();
             using var sess = new RecoverySession(s.Env, () => new MemoryStream(backupImg), 0xB007, []);
-            var full = sess.ScanAllAsync("", snapshots: []).GetAwaiter().GetResult();
+            var full = sess.ScanAllAsync("", snapshots: [], progress: new SynchronousProgress<ForensicScanProgress>(p => progEvents.Add(p))).GetAwaiter().GetResult();
             var named = full.Files.FirstOrDefault(f => f.Name == "FESTA_RAW.JPG" && f.SourceKind == RecoverySource.Formatted);
             Assert.True(named is not null, "recupera nome original FESTA_RAW.JPG via Setor 12 Backup Boot + diretorio orfao exFAT");
+            Assert.True(full.Files.Count(f => f.ByteOffset == named!.ByteOffset) == 1, "deduplicacao preserva nome original Formatted em vez de duplicar com Carved");
             var recoveredBytes = sess.ReadPreview(named!, 65536);
             Assert.True(recoveredBytes is not null && recoveredBytes.SequenceEqual(truth[0].Data), "bytes identicos apos Quick Format + boot destruido");
+            Assert.True(progEvents.Count >= 2, "telemetria ao vivo disparou multiplos eventos durante ScanAllAsync");
+            Assert.Equal((long)backupImg.Length, progEvents[0].TotalBytes, "primeiro evento ja informa TotalBytes real do volume (nunca 1 B)");
+            Assert.True(progEvents.Zip(progEvents.Skip(1)).All(pair => pair.Second.BytesRead >= pair.First.BytesRead), "BytesRead e estritamente monotonico (ordem FIFO)");
+            Assert.True(progEvents.Any(e => e.NewFiles is { Count: > 0 } && e.NewFiles.Any(f => f.Name == "FESTA_RAW.JPG")), "diretorio orfao exFAT e transmitido em tempo real via NewFiles");
+
+            // 3. AlignedStream caminho rapido zero-copy (alinhado 4096 B) retorna bytes identicos ao desalinhado
+            var alignedData = new byte[16384];
+            for (var i = 0; i < alignedData.Length; i++) alignedData[i] = (byte)((i * 31 + 7) & 0xFF);
+            using var as1 = new AlignedStream(new MemoryStream(alignedData), 4096, alignedData.Length);
+            var bufAligned = new byte[8192];
+            as1.Position = 4096;
+            Assert.Equal(8192, as1.Read(bufAligned, 0, 8192), "leitura alinhada zero-copy le exatamente 8192 bytes");
+            Assert.True(bufAligned.SequenceEqual(alignedData.AsSpan(4096, 8192).ToArray()), "bytes identicos no caminho rapido zero-copy");
         });
 
         test("ShadowCopies (VSS): lista apenas arquivos ausentes no volume ativo, faz previa e recupera", s =>

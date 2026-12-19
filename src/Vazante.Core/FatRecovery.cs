@@ -587,37 +587,116 @@ public sealed class ExFatParser : IVolumeParser
 
     /// <summary>
     /// Recuperacao pos-Formatacao Rapida (Quick Format) em exFAT (tecnica The Sleuth Kit / TestDisk / R-Studio):
-    /// varre clusters livres da Cluster Heap em busca de conjuntos de diretorio orfaos (0x85+0xC0+0xC1 ou 0x05+0x40+0x41)
-    /// sobreviventes de pastas antigas (ex.: DCIM/100MSDCF), restaurando NOMES ORIGINAIS, datas e tamanhos exatos!
+    /// varre clusters livres da Cluster Heap em blocos sequenciais de 4 MB buscando conjuntos de diretorio orfaos
+    /// (0x85+0xC0+0xC1 ou 0x05+0x40+0x41) sobreviventes de pastas antigas (ex.: DCIM/100MSDCF),
+    /// restaurando NOMES ORIGINAIS, datas e tamanhos exatos com telemetria continua ao vivo.
     /// </summary>
-    public IReadOnlyList<DeletedFile> ScanOrphanedDirectories(long? maxBytes = null, CancellationToken ct = default)
+    public IReadOnlyList<DeletedFile> ScanOrphanedDirectories(
+        long? maxBytes = null,
+        CancellationToken ct = default,
+        IProgress<ForensicScanProgress>? progress = null,
+        CarveFilter? filter = null)
     {
         var results = new List<DeletedFile>();
         var seen = new HashSet<(uint Cluster, long Size, string Name)>();
-        var buf = new byte[ClusterSize];
-        var probe = new byte[Math.Min(ClusterSize, 512)];
+        var probe = new byte[512];
         var maxClusters = maxBytes is > 0
             ? Math.Min(totalClusters, Math.Max(1, (maxBytes.Value - heapOffsetBytes) / ClusterSize))
-            : Math.Min(totalClusters, 4096L * 16); // ate 65.536 clusters livres
+            : Math.Min(totalClusters, 4096L * 16);
+        var limit = heapOffsetBytes + maxClusters * ClusterSize;
+        var chunkSize = Math.Max(ClusterSize, (4 << 20) / ClusterSize * ClusterSize);
+        var chunk = System.Buffers.ArrayPool<byte>.Shared.Rent(chunkSize);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        long lastReportMs = -1000;
+        var expectedSectors = Math.Max(1, limit / 512);
 
-        for (long lcn = 2; lcn < 2 + maxClusters && results.Count < 25_000; lcn++)
+        try
         {
-            if (ct.IsCancellationRequested) break;
-            if (IsAllocated(lcn) == true) continue;
-            if (!ReadCluster(lcn, buf)) break;
-
-            // Filtro rapido: um cluster de diretorio exFAT contem entradas 0x85/0x05 + 0xC0/0x40 + 0xC1/0x41 nos primeiros 4 KB.
-            var checkLimit = Math.Min(ClusterSize, 16384);
-            for (var off = 0; off + 96 <= checkLimit; off += 32)
+            long pos = heapOffsetBytes;
+            progress?.Report(new(0, limit, 0, 0, 0, null, 0, 0, expectedSectors, TimeSpan.Zero, null));
+            while (pos < limit && results.Count < 25_000)
             {
-                var type = buf[off];
+                if (ct.IsCancellationRequested) break;
+                var skipped = SkipAllocatedBytes(pos, limit);
+                if (skipped > pos)
+                {
+                    pos = heapOffsetBytes + ((skipped - heapOffsetBytes) / ClusterSize) * ClusterSize;
+                    if (pos >= limit) break;
+                }
+                var toRead = (int)Math.Min(chunkSize, limit - pos);
+                volume.Position = pos;
+                var got = volume.ReadAtLeast(chunk.AsSpan(0, toRead), toRead, throwOnEndOfStream: false);
+                if (got < ClusterSize) break;
+
+                var batch = new List<DeletedFile>();
+                ExtractOrphanedDirectoriesFromChunk(pos, chunk, got, seen, batch, filter, probe, beforeStreamProbe: null, maxTotal: 25_000 - results.Count);
+                if (batch.Count > 0) results.AddRange(batch);
+                pos += got;
+
+                var nowMs = sw.ElapsedMilliseconds;
+                if (progress is not null && (batch.Count > 0 || nowMs - lastReportMs >= 100))
+                {
+                    lastReportMs = nowMs;
+                    var elapsed = sw.Elapsed;
+                    var bps = elapsed.TotalSeconds > 0.05 ? pos / elapsed.TotalSeconds : 0;
+                    TimeSpan? eta = bps > 1024 && pos < limit ? TimeSpan.FromSeconds(Math.Min(86400 * 7, (limit - pos) / bps)) : null;
+                    progress.Report(new(Math.Min(pos, limit), limit, results.Count, 0, Math.Max(1, pos / 512),
+                        batch.Count > 0 ? batch.ToArray() : null, bps, pos / 512, expectedSectors, elapsed, eta));
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or ArgumentException) { }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(chunk); }
+        return results;
+    }
+
+    /// <summary>
+    /// Inspeciona fronteiras de cluster livres dentro de um bloco ja carregado em RAM (ex.: buffer de 8 MB do FileCarver),
+    /// extraindo entradas de diretorio orfaos exFAT sem nenhuma leitura extra de disco.
+    /// </summary>
+    internal void ExtractOrphanedDirectoriesFromChunk(
+        long chunkStartOffset,
+        byte[] buf,
+        int length,
+        HashSet<(uint Cluster, long Size, string Name)> seen,
+        List<DeletedFile> outFiles,
+        CarveFilter? filter = null,
+        byte[]? probe512 = null,
+        Action? beforeStreamProbe = null,
+        int maxTotal = 25_000)
+    {
+        if (length < 96 || maxTotal <= 0) return;
+        var chunkEnd = chunkStartOffset + length;
+        if (chunkEnd <= heapOffsetBytes) return;
+
+        // Primeiro offset alinhado a cluster >= max(heapOffsetBytes, chunkStartOffset)
+        var firstPos = chunkStartOffset <= heapOffsetBytes
+            ? heapOffsetBytes
+            : heapOffsetBytes + ((chunkStartOffset - heapOffsetBytes + ClusterSize - 1) / ClusterSize) * ClusterSize;
+
+        var probe = probe512 ?? new byte[512];
+        var checkLimit = Math.Min(ClusterSize, 16384);
+
+        for (long clusterPos = firstPos; clusterPos + 96 <= chunkEnd && outFiles.Count < maxTotal; clusterPos += ClusterSize)
+        {
+            var lcn = 2 + (clusterPos - heapOffsetBytes) / ClusterSize;
+            if (lcn < 2 || lcn >= totalClusters + 2) break;
+            if (IsAllocated(lcn) == true) continue;
+
+            var baseOff = (int)(clusterPos - chunkStartOffset);
+            var availInCluster = Math.Min(checkLimit, length - baseOff);
+
+            for (var off = 0; off + 96 <= availInCluster && outFiles.Count < maxTotal; off += 32)
+            {
+                var abs = baseOff + off;
+                var type = buf[abs];
                 if (type is not (0x85 or 0x05)) continue;
-                int secondary = buf[off + 1];
-                if (secondary is < 2 or > 18 || off + (1 + secondary) * 32 > ClusterSize) continue;
-                ushort fileAttrs = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off + 4));
+                int secondary = buf[abs + 1];
+                if (secondary is < 2 or > 18 || abs + (1 + secondary) * 32 > length) continue;
+                ushort fileAttrs = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(abs + 4));
                 if ((fileAttrs & 0x10) != 0) continue; // pula subpastas; queremos os arquivos com nome/cluster
 
-                var streamOff = off + 32;
+                var streamOff = abs + 32;
                 if ((buf[streamOff] & 0x7F) != 0x40) continue;
                 int nameLen = buf[streamOff + 3];
                 if (nameLen is < 3 or > 255) continue;
@@ -631,23 +710,26 @@ public sealed class ExFatParser : IVolumeParser
                 var validNameEntries = true;
                 for (var s = 2; s <= secondary; s++)
                 {
-                    var nOff = off + s * 32;
+                    var nOff = abs + s * 32;
                     if ((buf[nOff] & 0x7F) != 0x41) { validNameEntries = false; break; }
                     sb.Append(Encoding.Unicode.GetString(buf, nOff + 2, 30));
                 }
                 if (!validNameEntries) continue;
                 var name = sb.Length > nameLen ? sb.ToString(0, nameLen) : sb.ToString().TrimEnd('\0');
                 if (!IsPlausibleOrphanFileName(name)) continue;
+                if (filter is not null && !filter.Matches(name)) { off += secondary * 32; continue; }
 
                 if (!seen.Add((firstCluster, dataLen, name))) { off += secondary * 32; continue; }
 
-                var modTime = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off + 12));
-                var modDate = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off + 14));
+                var modTime = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(abs + 12));
+                var modDate = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(abs + 14));
                 var modified = ExFatDosDateTime(modDate, modTime);
                 var needed = (dataLen + ClusterSize - 1) / ClusterSize;
-                var (state, trimZero) = AssessExFat(firstCluster, dataLen, needed, probe);
                 var byteOffset = heapOffsetBytes + (firstCluster - 2L) * ClusterSize;
-                results.Add(new DeletedFile(
+
+                // Aproveita o proprio buffer em RAM quando o primeiro cluster do arquivo estiver nele; senao sincroniza prefetch antes de sondar 512 B.
+                var (state, trimZero) = AssessExFatFast(firstCluster, dataLen, needed, byteOffset, chunkStartOffset, buf, length, probe, beforeStreamProbe);
+                outFiles.Add(new DeletedFile(
                     Record: ((long)lcn << 16) | (uint)off,
                     Name: name,
                     Folder: "_formatado-exfat",
@@ -664,7 +746,6 @@ public sealed class ExFatParser : IVolumeParser
                 off += secondary * 32;
             }
         }
-        return results;
     }
 
     static bool IsPlausibleOrphanFileName(string name)
@@ -679,6 +760,35 @@ public sealed class ExFatParser : IVolumeParser
         return true;
     }
 
+    (Recoverability State, bool TrimZeroed) AssessExFatFast(
+        uint firstCluster, long size, long needed, long byteOffset,
+        long chunkStartOffset, byte[] chunkBuf, int chunkLen, byte[] probe512, Action? beforeStreamProbe)
+    {
+        if (size == 0) return (Recoverability.Good, false);
+        if (firstCluster < 2 || firstCluster + needed > totalClusters + 2 || allocBitmap is null) return (Recoverability.Lost, false);
+        long reused = 0;
+        for (long i = 0; i < needed; i++)
+            if (IsAllocated(firstCluster + i) != false) reused++;
+        if (reused == needed) return (Recoverability.Lost, false);
+        var state = reused > 0 ? Recoverability.Partial : Recoverability.Good;
+
+        var want = (int)Math.Min(size, probe512.Length);
+        if (byteOffset >= chunkStartOffset && byteOffset + want <= chunkStartOffset + chunkLen)
+        {
+            var rel = (int)(byteOffset - chunkStartOffset);
+            var zero = IsZeroPrefix(chunkBuf.AsSpan(rel, want));
+            return (state, zero);
+        }
+        try
+        {
+            beforeStreamProbe?.Invoke();
+            volume.Position = byteOffset;
+            var got = volume.ReadAtLeast(probe512.AsSpan(0, want), want, throwOnEndOfStream: false);
+            return (state, got == want && IsZeroPrefix(probe512.AsSpan(0, want)));
+        }
+        catch (Exception e) when (e is IOException or ArgumentException) { return (state, false); }
+    }
+
     (Recoverability State, bool TrimZeroed) AssessExFat(uint firstCluster, long size, long needed, byte[] probe)
     {
         if (size == 0) return (Recoverability.Good, false);
@@ -688,13 +798,13 @@ public sealed class ExFatParser : IVolumeParser
             if (IsAllocated(firstCluster + i) != false) reused++;
         if (reused == needed) return (Recoverability.Lost, false);
         var state = reused > 0 ? Recoverability.Partial : Recoverability.Good;
-        var zero = ReadCluster(firstCluster, probe) && IsZeroPrefix(probe, (int)Math.Min(size, probe.Length));
+        var zero = ReadCluster(firstCluster, probe) && IsZeroPrefix(probe.AsSpan(0, (int)Math.Min(size, probe.Length)));
         return (state, zero);
     }
 
-    static bool IsZeroPrefix(byte[] b, int len)
+    static bool IsZeroPrefix(ReadOnlySpan<byte> b)
     {
-        for (var i = 0; i < len; i++) if (b[i] != 0) return false;
-        return len > 0;
+        for (var i = 0; i < b.Length; i++) if (b[i] != 0) return false;
+        return b.Length > 0;
     }
 }

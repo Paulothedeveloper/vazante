@@ -79,9 +79,13 @@ public static class FormatRemnants
         var dirs = new Dictionary<long, RemnantRec>();
         var files = new List<RemnantRec>();
         long totalClusters = limit / assumedClusterSize;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        long lastReportMs = -1000;
+        var expectedSectors = Math.Max(1, limit / 512);
 
         try
         {
+            progress?.Report(new(0, limit, 0, 0, 0, null, 0, 0, expectedSectors, TimeSpan.Zero, null));
             for (long pos = 0; pos + RecordSize <= limit && files.Count < MaxRemnants;)
             {
                 if (ct.IsCancellationRequested)
@@ -114,7 +118,16 @@ public static class FormatRemnants
                     }
                 }
                 pos += got;
-                progress?.Report(new(Math.Min(pos, limit), limit, files.Count, 0, Math.Max(1, pos / 512)));
+                var nowMs = sw.ElapsedMilliseconds;
+                if (progress is not null && (nowMs - lastReportMs >= 100 || pos >= limit))
+                {
+                    lastReportMs = nowMs;
+                    var clamped = Math.Min(pos, limit);
+                    var elapsed = sw.Elapsed;
+                    var bps = elapsed.TotalSeconds > 0.05 ? clamped / elapsed.TotalSeconds : 0;
+                    TimeSpan? eta = bps > 1024 && clamped < limit ? TimeSpan.FromSeconds(Math.Min(86400 * 7, (limit - clamped) / bps)) : null;
+                    progress.Report(new(clamped, limit, files.Count, 0, Math.Max(1, clamped / 512), null, bps, clamped / 512, expectedSectors, elapsed, eta));
+                }
             }
         }
         finally { ArrayPool<byte>.Shared.Return(chunk); }
