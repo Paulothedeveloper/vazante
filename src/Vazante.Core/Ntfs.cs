@@ -209,13 +209,18 @@ public sealed class NtfsParser : IVolumeParser
         return (page[offset - start] & (1 << (int)(lcn % 8))) != 0;
     }
 
-    public bool ReadCluster(long lcn, byte[] buffer)
+    public bool ReadCluster(long lcn, byte[] buffer) => ReadClusters(lcn, 1, buffer);
+
+    public bool ReadClusters(long startLcn, int count, byte[] buffer)
     {
-        if (lcn < 0 || lcn >= totalClusters) return false;
+        if (count <= 0) return true;
+        if (startLcn < 0 || startLcn + count > totalClusters) return false;
+        var total = count * ClusterSize;
+        if (buffer.Length < total) return false;
         try
         {
-            volume.Position = lcn * ClusterSize;
-            return volume.ReadAtLeast(buffer, ClusterSize, throwOnEndOfStream: false) == ClusterSize;
+            volume.Position = startLcn * ClusterSize;
+            return volume.ReadAtLeast(buffer.AsSpan(0, total), total, throwOnEndOfStream: false) == total;
         }
         catch (Exception e) when (e is IOException or ArgumentException) { return false; }
     }

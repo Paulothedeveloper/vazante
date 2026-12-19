@@ -14,6 +14,8 @@ public interface IVolumeParser
     /// <summary>Avanca por clusters inteiros alocados no bitmap/FAT a partir de byteOffset (evita ler setores ocupados).</summary>
     long SkipAllocatedBytes(long byteOffset, long limit);
     bool ReadCluster(long lcn, byte[] buffer);
+    /// <summary>Le multiplos clusters contiguos em uma unica chamada sequencial ao volume (ate 4 MB).</summary>
+    bool ReadClusters(long startLcn, int count, byte[] buffer);
     IReadOnlyList<DeletedFile> ScanDeleted(IProgress<long>? progress = null, CancellationToken ct = default);
 }
 
@@ -28,6 +30,8 @@ public sealed class Fat32Parser : IVolumeParser
     readonly int bytesPerSector, sectorsPerCluster;
     readonly long fatStartBytes, dataStartBytes, totalClusters, fatEntries;
     readonly uint rootCluster;
+    const int FatPageBytes = 65536;
+    readonly Dictionary<long, byte[]> fatPages = [];
 
     public int ClusterSize { get; }
     public long TotalClusters => totalClusters;
@@ -70,12 +74,26 @@ public sealed class Fat32Parser : IVolumeParser
     uint ReadFatEntry(long cluster)
     {
         if (cluster < 2 || cluster >= fatEntries) return 0x0FFFFFFF;
-        var buf = new byte[4];
+        var bytePos = cluster * 4;
+        var pageKey = bytePos / FatPageBytes;
         try
         {
-            volume.Position = fatStartBytes + cluster * 4;
-            if (volume.ReadAtLeast(buf, 4, throwOnEndOfStream: false) < 4) return 0x0FFFFFFF;
-            return BinaryPrimitives.ReadUInt32LittleEndian(buf) & 0x0FFFFFFF;
+            if (!fatPages.TryGetValue(pageKey, out var page))
+            {
+                var pageStart = pageKey * FatPageBytes;
+                var want = (int)Math.Min(FatPageBytes, fatEntries * 4 - pageStart);
+                if (want < 4) return 0x0FFFFFFF;
+                page = new byte[want];
+                volume.Position = fatStartBytes + pageStart;
+                var got = volume.ReadAtLeast(page.AsSpan(0, want), want, throwOnEndOfStream: false);
+                if (got < 4) return 0x0FFFFFFF;
+                if (got < want) page = page[..got];
+                if (fatPages.Count >= 128) fatPages.Clear();
+                fatPages[pageKey] = page;
+            }
+            var off = (int)(bytePos - pageKey * FatPageBytes);
+            if (off + 4 > page.Length) return 0x0FFFFFFF;
+            return BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(off, 4)) & 0x0FFFFFFF;
         }
         catch (Exception e) when (e is IOException or ArgumentException) { return 0x0FFFFFFF; }
     }
@@ -104,13 +122,18 @@ public sealed class Fat32Parser : IVolumeParser
         return Math.Min(limit, next);
     }
 
-    public bool ReadCluster(long lcn, byte[] buffer)
+    public bool ReadCluster(long lcn, byte[] buffer) => ReadClusters(lcn, 1, buffer);
+
+    public bool ReadClusters(long startLcn, int count, byte[] buffer)
     {
-        if (lcn < 2 || lcn >= totalClusters + 2) return false;
+        if (count <= 0) return true;
+        if (startLcn < 2 || startLcn + count > totalClusters + 2) return false;
+        var total = count * ClusterSize;
+        if (buffer.Length < total) return false;
         try
         {
-            volume.Position = dataStartBytes + (lcn - 2) * ClusterSize;
-            return volume.ReadAtLeast(buffer, ClusterSize, throwOnEndOfStream: false) == ClusterSize;
+            volume.Position = dataStartBytes + (startLcn - 2) * ClusterSize;
+            return volume.ReadAtLeast(buffer.AsSpan(0, total), total, throwOnEndOfStream: false) == total;
         }
         catch (Exception e) when (e is IOException or ArgumentException) { return false; }
     }
@@ -390,13 +413,18 @@ public sealed class ExFatParser : IVolumeParser
         return Math.Min(limit, next);
     }
 
-    public bool ReadCluster(long lcn, byte[] buffer)
+    public bool ReadCluster(long lcn, byte[] buffer) => ReadClusters(lcn, 1, buffer);
+
+    public bool ReadClusters(long startLcn, int count, byte[] buffer)
     {
-        if (lcn < 2 || lcn >= totalClusters + 2) return false;
+        if (count <= 0) return true;
+        if (startLcn < 2 || startLcn + count > totalClusters + 2) return false;
+        var total = count * ClusterSize;
+        if (buffer.Length < total) return false;
         try
         {
-            volume.Position = heapOffsetBytes + (lcn - 2) * ClusterSize;
-            return volume.ReadAtLeast(buffer, ClusterSize, throwOnEndOfStream: false) == ClusterSize;
+            volume.Position = heapOffsetBytes + (startLcn - 2) * ClusterSize;
+            return volume.ReadAtLeast(buffer.AsSpan(0, total), total, throwOnEndOfStream: false) == total;
         }
         catch (Exception e) when (e is IOException or ArgumentException) { return false; }
     }

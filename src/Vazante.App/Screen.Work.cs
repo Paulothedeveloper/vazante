@@ -95,6 +95,7 @@ internal abstract partial class Screen
         LastStep = 0;
         Notice = null;
         Error = null;
+        progressRatio = total > 0 ? 0 : null;
         progress = () => Loc.T("working", Loc.Number(0), Loc.Number(total));
         Redraw();
         try
@@ -102,7 +103,9 @@ internal abstract partial class Screen
             var report = new Progress<int>(n =>
             {
                 if (current == mine) LastStep = n;
-                if (current == mine && Loading) SetProgress(() => Loc.T("working", Loc.Number(n), Loc.Number(total)));
+                if (current == mine && Loading)
+                    SetProgress(() => Loc.T("working", Loc.Number(n), Loc.Number(total)),
+                        total > 0 ? Math.Clamp((double)n / total, 0, 1) : null);
             });
             Notice = summary(await operation(new Paced<int>(report, n => n >= total), mine.Token));
         }
@@ -113,6 +116,76 @@ internal abstract partial class Screen
             Notice = new(() => Loc.T("error", Loc.Reason(Describe(e))), Failed: true);
         }
         Loading = false;
+        progressRatio = null;
+        Shell.EndOperation();
+        Redraw();
+    }
+
+    /// <summary>Operacao longa (ex.: restauracao multi-GB) com telemetria continua por bytes, velocidade, ETA e barra determinada.</summary>
+    protected async Task OperateRich<T, TProg>(
+        int total,
+        Func<string> initialText,
+        Func<IProgress<int>, IProgress<TProg>, CancellationToken, Task<T>> operation,
+        Func<TProg, TimeSpan, (string Text, double? Ratio)> format,
+        Func<T, Notice> summary)
+    {
+        if (Shell.BeginOperation() is not { } mine)
+        {
+            Notice = new(() => Loc.T("busy"), Failed: true);
+            Redraw();
+            return;
+        }
+        current = mine;
+        reading = false;
+        Loading = true;
+        LastStep = 0;
+        Notice = null;
+        Error = null;
+        progressRatio = 0;
+        progress = initialText;
+        Redraw();
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var hasLast = false;
+        TProg last = default!;
+        var clock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        clock.Tick += (_, _) =>
+        {
+            if (current != mine || !Loading || !hasLast) return;
+            var (txt, ratio) = format(last, sw.Elapsed);
+            SetProgress(() => txt, ratio);
+        };
+        clock.Start();
+
+        try
+        {
+            var countReport = new Progress<int>(n =>
+            {
+                if (current == mine) LastStep = n;
+            });
+            var detailReport = new Progress<TProg>(p =>
+            {
+                if (current != mine || !Loading) return;
+                last = p;
+                hasLast = true;
+                var (txt, ratio) = format(p, sw.Elapsed);
+                SetProgress(() => txt, ratio);
+            });
+            Notice = summary(await operation(new Paced<int>(countReport, n => n >= total), detailReport, mine.Token));
+        }
+        catch (BusyException) { Notice = new(() => Loc.T("busy"), Failed: true); }
+        catch (Exception e)
+        {
+            CrashLog.Write(Data.Env, e);
+            Notice = new(() => Loc.T("error", Loc.Reason(Describe(e))), Failed: true);
+        }
+        finally
+        {
+            clock.Stop();
+            sw.Stop();
+        }
+        Loading = false;
+        progressRatio = null;
         Shell.EndOperation();
         Redraw();
     }

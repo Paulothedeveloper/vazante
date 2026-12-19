@@ -762,5 +762,8 @@ internal static class Strings
         ["rc.size.10m"] = [">= 10 MB", ">= 10 MB", ">= 10 MB", ">= 10 Mo", ">= 10 MB"],
         ["rc.size.50m"] = [">= 50 MB", ">= 50 MB", ">= 50 MB", ">= 50 Mo", ">= 50 MB"],
         ["rc.size.100m"] = [">= 100 MB", ">= 100 MB", ">= 100 MB", ">= 100 Mo", ">= 100 MB"],
+        // Telemetria continua da restauracao de arquivos (4.9.2)
+        ["rc.copy.title"] = ["Recuperando {0} de {1} · {2} ({3}%)", "Recovering {0} of {1} · {2} ({3}%)", "Recuperando {0} de {1} · {2} ({3}%)", "Récupération {0} sur {1} · {2} ({3} %)", "Wiederherstellung {0} von {1} · {2} ({3} %)"],
+        ["rc.copy.stats"] = ["{0} de {1} · {2} · {3}", "{0} of {1} · {2} · {3}", "{0} de {1} · {2} · {3}", "{0} sur {1} · {2} · {3}", "{0} von {1} · {2} · {3}"],
     };
 }

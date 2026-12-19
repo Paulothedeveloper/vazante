@@ -497,6 +497,63 @@ static class RecoveryV32Tests
             Assert.Equal(1, rec.Files.Count(f => f.Path is not null));
             Assert.True(rec.Files[0].Path!.Contains(@"\Documentos\"), "Recuperacao plana agrupa em Documentos: " + rec.Files[0].Path);
         });
+
+        test("RecoverAsync v4.9.2: emite RecoverProgress por bytes (t=0 -> 100%) e recupera clusters em lote bit-a-bit", s =>
+        {
+            var payload = new byte[11_777];
+            new Random(4920).NextBytes(payload);
+            var img = BuildExFatBackupBootAndOrphanImage("C1022.MP4", payload);
+
+            using var session = new RecoverySession(s.Env, () => new MemoryStream(img), 99, []);
+            var scan = session.ScanAllAsync("", snapshots: []).GetAwaiter().GetResult();
+            var video = scan.Files.Single(f => f.Name == "C1022.MP4");
+
+            var events = new List<RecoverProgress>();
+            var dest = s.Dir("destino-492");
+            var res = session.RecoverAsync([video], dest,
+                detailProgress: new SynchronousProgress<RecoverProgress>(e => events.Add(e))).GetAwaiter().GetResult();
+
+            Assert.True(res.Error is null, "sem erro de destino");
+            Assert.Equal(1, res.Files.Count);
+            var rec = res.Files[0];
+            Assert.Equal(Recoverability.Good, rec.Outcome);
+            Assert.True(rec.Path is not null, "caminho gravado");
+            Assert.True(File.ReadAllBytes(rec.Path!).SequenceEqual(payload), "bytes recuperados identicos ao original");
+
+            Assert.True(events.Count >= 2, $"Esperava telemetria inicial e final; recebeu {events.Count}");
+            Assert.Equal("C1022.MP4", events[0].CurrentFileName);
+            Assert.Equal(payload.Length, events[0].TotalBytesExpected);
+            Assert.Equal(1, events[^1].FilesCompleted);
+            Assert.Equal(1, events[^1].TotalFiles);
+            Assert.Equal(payload.Length, events[^1].TotalBytesWritten);
+        });
+
+        test("RecoverAsync v4.9.2: leitura em lote zera apenas cluster reaproveitado no meio e marca Partial", s =>
+        {
+            var payload = new byte[5 * 1024];
+            for (var i = 0; i < payload.Length; i++) payload[i] = (byte)(0x11 + (i / 1024));
+            var img = BuildExFatBackupBootAndOrphanImage("PARTIAL_VID.MP4", payload);
+            // Marca o cluster 12 (terceiro cluster do arquivo nos clusters 10..14) como alocado no bitmap (cluster 3, bit idx = 10 -> byte 1, bit 2)
+            const int sec = 512, cs = 1024, heapOff = 48 * sec;
+            img[heapOff + (3 - 2) * cs + 1] |= (byte)(1 << 2);
+
+            using var session = new RecoverySession(s.Env, () => new MemoryStream(img), 99, []);
+            var scan = session.ScanAllAsync("", snapshots: []).GetAwaiter().GetResult();
+            var video = scan.Files.Single(f => f.Name == "PARTIAL_VID.MP4");
+            Assert.Equal(Recoverability.Partial, video.State);
+
+            var dest = s.Dir("destino-partial");
+            var res = session.RecoverAsync([video], dest).GetAwaiter().GetResult();
+            var rec = res.Files[0];
+            Assert.Equal(Recoverability.Partial, rec.Outcome);
+            var bytes = File.ReadAllBytes(rec.Path!);
+            Assert.Equal(payload.Length, bytes.Length);
+            Assert.Equal((byte)0x11, bytes[0]);
+            Assert.Equal((byte)0x12, bytes[1024]);
+            Assert.True(bytes.Skip(2048).Take(1024).All(b => b == 0), "cluster reaproveitado zerado");
+            Assert.Equal((byte)0x14, bytes[3072]);
+            Assert.Equal((byte)0x15, bytes[4096]);
+        });
     }
 
     static byte[] BuildNtfsWithAttrList()
