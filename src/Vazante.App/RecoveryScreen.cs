@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Vazante.Core;
 
 namespace Vazante.App;
@@ -102,9 +103,12 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     // Leitura ao vivo: exibe os arquivos recem-lidos em tempo real sem esconder a lista atras de esqueleto vazio.
     CancellationTokenSource? liveCts;
     bool liveScanning;
+    bool liveDirty;
     ForensicScanProgress? liveProg;
     readonly List<DeletedFile> liveItems = [];
-    long lastLiveUiTick;
+    long lastLiveUiTick, lastBarUiTick, liveExpectedBytes;
+    readonly Stopwatch liveSw = new();
+    DispatcherTimer? liveClock;
     ProgressBar? liveBar;
     TextBlock? liveTitleText, liveStatsText;
     ContentControl? asideHost;
@@ -878,7 +882,8 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         liveStatsText = null;
         if (!liveScanning) return null;
 
-        var p = liveProg ?? new ForensicScanProgress(0, 1, found?.Count ?? 0, 0, 0);
+        var fallbackTotal = liveExpectedBytes > 0 ? liveExpectedBytes : 1L;
+        var p = liveProg ?? new ForensicScanProgress(0, fallbackTotal, found?.Count ?? 0, 0, 0, null, 0, 0, Math.Max(1, fallbackTotal / 512), liveSw.Elapsed, null);
         var tgt = activeTarget is { } t ? ShortTargetName(t) : "";
         var curCount = found?.Count ?? p.FilesFound;
         var goodCount = found?.Count(f => f.State == Recoverability.Good && !f.TrimZeroed) ?? curCount;
@@ -1379,13 +1384,50 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         }
 
         var seenLive = liveItems.Select(e => (e.ByteOffset ?? -1L, e.Size, e.Name)).ToHashSet();
+        var liveIndexByOffset = new Dictionary<long, int>();
+        for (var i = 0; i < liveItems.Count; i++)
+            if (liveItems[i].ByteOffset is { } off) liveIndexByOffset[off] = i;
+
+        static int SourceRank(RecoverySource src) => src switch
+        {
+            RecoverySource.ShadowCopy => 4,
+            RecoverySource.Ntfs or RecoverySource.ExFat or RecoverySource.Fat32 => 3,
+            RecoverySource.Formatted => 2,
+            _ => 1,
+        };
+
         found = liveItems.ToList();
         liveCts?.Dispose();
         liveCts = new CancellationTokenSource();
         var ct = liveCts.Token;
         liveScanning = true;
+        liveDirty = false;
         liveProg = null;
+        liveExpectedBytes = volumes.FirstOrDefault(v => v.Root.Equals(target, StringComparison.OrdinalIgnoreCase))?.Total ?? 0;
         lastLiveUiTick = 0;
+        lastBarUiTick = 0;
+        liveSw.Restart();
+        StopLiveClock();
+        liveClock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        liveClock.Tick += (_, _) =>
+        {
+            if (!liveScanning) { StopLiveClock(); return; }
+            var now = Environment.TickCount64;
+            if (liveDirty && now - lastLiveUiTick >= 450)
+            {
+                liveDirty = false;
+                lastLiveUiTick = now;
+                found = liveItems.ToList();
+                Render();
+                return;
+            }
+            var fallbackTotal = liveExpectedBytes > 0 ? liveExpectedBytes : 1L;
+            var cur = liveProg is { } lp
+                ? lp with { Elapsed = liveSw.Elapsed }
+                : new ForensicScanProgress(0, fallbackTotal, liveItems.Count, 0, 0, null, 0, 0, Math.Max(1, fallbackTotal / 512), liveSw.Elapsed, null);
+            UpdateLiveBarInPlace(cur);
+        };
+        liveClock.Start();
         Render();
 
         try
@@ -1394,35 +1436,69 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             var progress = new Progress<ForensicScanProgress>(p =>
             {
                 if (!liveScanning) return;
-                liveProg = p;
+                // Mantem o progresso sempre monotonico (nunca volta para tras se chegar evento antigo).
+                if (liveProg is { } prev && p.TotalBytes == prev.TotalBytes && p.BytesRead < prev.BytesRead && p.NewFiles is null)
+                    return;
+                liveProg = p with { Elapsed = liveSw.Elapsed };
                 var added = false;
                 if (p.NewFiles is { Count: > 0 })
                 {
                     foreach (var nf in p.NewFiles)
+                    {
+                        if (nf.ByteOffset is { } off && liveIndexByOffset.TryGetValue(off, out var idx))
+                        {
+                            if (SourceRank(nf.SourceKind) > SourceRank(liveItems[idx].SourceKind))
+                            {
+                                liveItems[idx] = nf;
+                                added = true;
+                            }
+                            continue;
+                        }
                         if (seenLive.Add((nf.ByteOffset ?? -1L, nf.Size, nf.Name)))
                         {
+                            if (nf.ByteOffset is { } offNew) liveIndexByOffset[offNew] = liveItems.Count;
                             liveItems.Add(nf);
                             added = true;
                         }
+                    }
                 }
+                if (added) liveDirty = true;
                 var now = Environment.TickCount64;
-                if (added && now - lastLiveUiTick >= 450)
+                if (liveDirty && now - lastLiveUiTick >= 450)
                 {
+                    liveDirty = false;
                     lastLiveUiTick = now;
+                    lastBarUiTick = now;
                     found = liveItems.ToList();
                     Render();
                 }
-                else if (now - lastLiveUiTick >= 150)
+                else if (now - lastBarUiTick >= 100)
                 {
-                    UpdateLiveBarInPlace(p);
+                    lastBarUiTick = now;
+                    UpdateLiveBarInPlace(liveProg);
                 }
             });
 
             var res = await runner(session, progress, ct);
             var finalList = mergeExisting ? liveItems.ToList() : new List<DeletedFile>(res.Files.Count);
+            var finalByOff = new Dictionary<long, int>();
+            for (var i = 0; i < finalList.Count; i++)
+                if (finalList[i].ByteOffset is { } off) finalByOff[off] = i;
             var seenFinal = finalList.Select(e => (e.ByteOffset ?? -1L, e.Size, e.Name)).ToHashSet();
             foreach (var item in res.Files)
-                if (seenFinal.Add((item.ByteOffset ?? -1L, item.Size, item.Name))) finalList.Add(item);
+            {
+                if (item.ByteOffset is { } off && finalByOff.TryGetValue(off, out var idx))
+                {
+                    if (SourceRank(item.SourceKind) > SourceRank(finalList[idx].SourceKind))
+                        finalList[idx] = item;
+                    continue;
+                }
+                if (seenFinal.Add((item.ByteOffset ?? -1L, item.Size, item.Name)))
+                {
+                    if (item.ByteOffset is { } offNew) finalByOff[offNew] = finalList.Count;
+                    finalList.Add(item);
+                }
+            }
 
             found = finalList;
             if (res.Cancelled)
@@ -1442,10 +1518,20 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         }
         finally
         {
+            StopLiveClock();
+            liveSw.Stop();
             liveScanning = false;
+            liveDirty = false;
             liveProg = null;
             Render();
         }
+    }
+
+    void StopLiveClock()
+    {
+        if (liveClock is null) return;
+        liveClock.Stop();
+        liveClock = null;
     }
 
     void UpdateLiveBarInPlace(ForensicScanProgress p)
@@ -1480,25 +1566,10 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         return RunLiveForensicAsync((s, p, ct) => s.ScanFormattedAsync(p, ct, filter: fmt), mergeExisting: found is { Count: > 0 });
     }
 
-    internal async Task DeepCarve()
+    internal Task DeepCarve()
     {
-        var target = activeTarget ?? (volumes.Count > 0 ? volumes[0].Root : null);
-        if (target is null || Shell.Busy || liveScanning) return;
-        Notice = null;
-        var existing = found?.ToList() ?? [];
         var fmt = scanFormat;
-        await Load(ct =>
-        {
-            session ??= OpenSessionFor(target);
-            var progress = new Progress<long>(n => SetProgress(() => Loc.T("rc.carving", Loc.Number(n))));
-            return session.CarveAsync(progress, ct, filter: fmt);
-        }, carved =>
-        {
-            var seen = existing.Select(e => (e.ByteOffset ?? e.Runs.FirstOrDefault().Lcn, e.Size, e.Name)).ToHashSet();
-            foreach (var item in carved)
-                if (seen.Add((item.ByteOffset ?? item.Runs.FirstOrDefault().Lcn, item.Size, item.Name))) existing.Add(item);
-            found = existing;
-        }, abandon: false, stopButtonKey: "rc.stop");
+        return RunLiveForensicAsync((s, p, ct) => s.CarveLiveAsync(p, ct, filter: fmt), mergeExisting: found is { Count: > 0 });
     }
 
     internal async Task ScanShadowCopies()
@@ -1719,6 +1790,8 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 
     public override void Dispose()
     {
+        StopLiveClock();
+        liveSw.Stop();
         liveCts?.Cancel();
         liveCts?.Dispose();
         liveCts = null;

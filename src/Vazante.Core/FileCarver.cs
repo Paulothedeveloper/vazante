@@ -64,7 +64,7 @@ public sealed record ForensicScanResult(IReadOnlyList<DeletedFile> Files, long B
 public static class FileCarver
 {
     const int Sector = 512;
-    const int ChunkBytes = 16 << 20;     // 16 MB com double-buffering assincrono para alta taxa em SD/SSD externo
+    const int ChunkBytes = 8 << 20;      // 8 MB com double-buffering assincrono: satura USB/SDXC com 2x menos latencia e RAM
     const int MaxFiles = 50_000;
     static readonly DateTime QuickTimeEpochUtc = new(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     static readonly HashSet<string> ExifPhotoExts = new(StringComparer.OrdinalIgnoreCase)
@@ -107,7 +107,8 @@ public static class FileCarver
         CancellationToken ct = default,
         bool returnPartialOnCancel = false,
         CarveFilter? filter = null,
-        Func<long, long, long>? skipAllocatedRange = null)
+        Func<long, long, long>? skipAllocatedRange = null,
+        Action<long, byte[], int, Action, List<DeletedFile>>? onChunk = null)
     {
         var limit = maxBytes is > 0 ? Math.Min(totalBytes, startOffset + maxBytes.Value) : totalBytes;
         if (limit <= startOffset) return new([], 0, 0, 0);
@@ -152,6 +153,7 @@ public static class FileCarver
 
         try
         {
+            ReportProgress(pos, force: true);
             while (pos < limit && results.Count < MaxFiles)
             {
                 if (ct.IsCancellationRequested)
@@ -197,7 +199,24 @@ public static class FileCarver
 
                 if (got < Sector) break;
 
-                // Inicia prefetch assincrono do proximo bloco de 16 MB em bufNext (double-buffering) se houver mais dados.
+                // Extrator auxiliar em passagem unica (ex.: diretorios orfaos exFAT) aproveitando o mesmo bloco ja em RAM.
+                if (onChunk is not null && results.Count < MaxFiles)
+                {
+                    var extra = new List<DeletedFile>();
+                    onChunk(pos, bufCur, got, CancelOrWaitPrefetch, extra);
+                    if (extra.Count > 0)
+                    {
+                        foreach (var ef in extra)
+                        {
+                            if (results.Count >= MaxFiles) break;
+                            results.Add(ef);
+                            batch.Add(ef);
+                        }
+                        ReportProgress(pos, force: true);
+                    }
+                }
+
+                // Inicia prefetch assincrono do proximo bloco de 8 MB em bufNext (double-buffering) se houver mais dados.
                 var nextChunkPos = pos + got;
                 if (skipAllocatedRange is not null && nextChunkPos < limit)
                 {

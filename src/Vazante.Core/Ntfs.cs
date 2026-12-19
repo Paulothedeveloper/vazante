@@ -35,6 +35,19 @@ public sealed class AlignedStream(Stream inner, int sector = 4096, long? knownLe
         }
         var length = (int)(end - start);
         if (length <= 0) return 0;
+        // Caminho rapido zero-copy: quando posicao e tamanho ja estao alinhados ao setor (ex.: blocos de 8 MB do FileCarver).
+        if (start == position && length == effCount)
+        {
+            inner.Position = start;
+            var directGot = 0;
+            while (directGot < length && inner.Read(buffer, offset + directGot, length - directGot) is var n and > 0)
+            {
+                directGot += n;
+                if (n % 512 != 0) break;
+            }
+            position += directGot;
+            return directGot;
+        }
         var block = ArrayPool<byte>.Shared.Rent(length);
         try
         {
