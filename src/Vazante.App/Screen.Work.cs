@@ -9,10 +9,23 @@ namespace Vazante.App;
 /// <summary>Leitura, operacao com progresso e o resumo do resultado.</summary>
 internal abstract partial class Screen
 {
-    protected void SetProgress(Func<string> text)
+    protected void SetProgress(Func<string> text, double? ratio = null)
     {
         progress = text;
+        progressRatio = ratio;
         if (progressText is not null) progressText.Text = text();
+        if (progressBar is not null)
+        {
+            if (ratio is { } r)
+            {
+                progressBar.IsIndeterminate = false;
+                progressBar.Value = Math.Clamp(r, 0, 1);
+            }
+            else
+            {
+                progressBar.IsIndeterminate = Shell.Animate;
+            }
+        }
     }
 
     protected void Redraw()
@@ -20,16 +33,23 @@ internal abstract partial class Screen
         if (Shell.Current == this) Render();
     }
 
-    /// <summary>Leitura com estado carregando. Com <paramref name="abandon"/>, cancelar larga o resultado na hora.</summary>
-    protected async Task Load<T>(Func<CancellationToken, Task<T>> fetch, Action<T> apply, bool abandon = true)
+    protected Task Load<T>(Func<CancellationToken, Task<T>> fetch, Action<T> apply, bool abandon = true, string stopButtonKey = "cancel")
+    {
+        cancelKey = stopButtonKey;
+        return LoadCore(fetch, apply, abandon);
+    }
+
+    async Task LoadCore<T>(Func<CancellationToken, Task<T>> fetch, Action<T> apply, bool abandon)
     {
         current?.Cancel();
         var mine = current = new CancellationTokenSource();
-        retry = () => Load(fetch, apply, abandon);
+        var stopKey = cancelKey;
+        retry = () => Load(fetch, apply, abandon, stopKey);
         // Analise pedida pelo usuario (abandon false) sempre mostra o progresso.
         reading = abandon;
         Loading = true;
         Error = null;
+        progressRatio = null;
         progress = () => Loc.T("loading");
         Redraw();
         try
@@ -52,6 +72,8 @@ internal abstract partial class Screen
             Error = e;
         }
         Loading = false;
+        progressRatio = null;
+        cancelKey = "cancel";
         Redraw();
     }
 

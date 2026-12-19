@@ -11,7 +11,7 @@ public sealed record ForensicScanProgress(long BytesRead, long TotalBytes, int F
     public double ZeroPercent => TotalSectors <= 0 ? 0 : ZeroSectors * 100.0 / TotalSectors;
 }
 
-public sealed record ForensicScanResult(IReadOnlyList<DeletedFile> Files, long BytesScanned, long ZeroSectors, long TotalSectors)
+public sealed record ForensicScanResult(IReadOnlyList<DeletedFile> Files, long BytesScanned, long ZeroSectors, long TotalSectors, bool Cancelled = false)
 {
     public double ZeroPercent => TotalSectors <= 0 ? 0 : ZeroSectors * 100.0 / TotalSectors;
     public bool TrimSuspected => TotalSectors >= 64 && ZeroPercent >= 98.0;
@@ -63,7 +63,8 @@ public static class FileCarver
         long startOffset = 0,
         long? maxBytes = null,
         IProgress<ForensicScanProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool returnPartialOnCancel = false)
     {
         var limit = maxBytes is > 0 ? Math.Min(totalBytes, startOffset + maxBytes.Value) : totalBytes;
         if (limit <= startOffset) return new([], 0, 0, 0);
@@ -72,20 +73,31 @@ public static class FileCarver
         var chunk = ArrayPool<byte>.Shared.Rent(ChunkBytes);
         long zeroSectors = 0, totalSectors = 0;
         long pos = startOffset / Sector * Sector;
+        var cancelled = false;
 
         try
         {
             while (pos < limit && results.Count < MaxFiles)
             {
-                ct.ThrowIfCancellationRequested();
+                if (ct.IsCancellationRequested)
+                {
+                    if (returnPartialOnCancel) { cancelled = true; break; }
+                    ct.ThrowIfCancellationRequested();
+                }
                 var toRead = (int)Math.Min(ChunkBytes, limit - pos);
                 var got = ReadExact(stream, pos, chunk, toRead);
                 if (got < Sector) break;
 
+                // Usa janela em RAM sobre o bloco de 4 MB ja lido: evita milhares de leituras USB 4 KB em marcadores JPEG/MP4.
+                var window = new ChunkWindowStream(stream, pos, chunk, got);
                 long jumpedTo = -1;
                 for (var off = 0; off + Sector <= got && results.Count < MaxFiles; off += Sector)
                 {
-                    ct.ThrowIfCancellationRequested();
+                    if (ct.IsCancellationRequested)
+                    {
+                        if (returnPartialOnCancel) { cancelled = true; break; }
+                        ct.ThrowIfCancellationRequested();
+                    }
                     var absPos = pos + off;
                     totalSectors++;
 
@@ -96,7 +108,10 @@ public static class FileCarver
                     var avail = got - off;
                     if (Detect(chunk.AsSpan(off, Math.Min(avail, 4096))) is not { } hit) continue;
 
-                    var (size, complete) = MeasureFromStream(hit, stream, absPos, limit, chunk, off, got, ct);
+                    (long size, bool complete) measured;
+                    try { measured = MeasureFromStream(hit, window, absPos, limit, chunk, off, got, ct); }
+                    catch (OperationCanceledException) when (returnPartialOnCancel) { cancelled = true; break; }
+                    var (size, complete) = measured;
                     if (size <= 0) continue;
 
                     var id = results.Count + 1;
@@ -132,6 +147,7 @@ public static class FileCarver
                     }
                 }
 
+                if (cancelled) break;
                 pos = jumpedTo > pos ? jumpedTo : pos + got;
                 progress?.Report(new(Math.Min(pos, limit), limit, results.Count, zeroSectors, totalSectors));
             }
@@ -141,7 +157,7 @@ public static class FileCarver
             ArrayPool<byte>.Shared.Return(chunk);
         }
 
-        return new(results, Math.Min(pos, limit) - startOffset, zeroSectors, totalSectors);
+        return new(results, Math.Min(pos, limit) - startOffset, zeroSectors, totalSectors, cancelled);
     }
 
     /// <summary>Compatibilidade com chamadas por cluster (usa os mesmos parsers cirurgicos de alta precisao).</summary>
@@ -519,6 +535,8 @@ public static class FileCarver
         ["avc1"] = ("mp4", "Videos"),
         ["av01"] = ("mp4", "Videos"),
         ["XAVC"] = ("mp4", "Videos"),
+        ["XAVS"] = ("mp4", "Videos"),
+        ["MSNV"] = ("mp4", "Videos"),
         ["nvr1"] = ("mp4", "Videos"),
         ["mp71"] = ("mp4", "Videos"),
         ["f4v "] = ("mp4", "Videos"),
@@ -916,6 +934,37 @@ public static class FileCarver
         for (var i = 1; i < sector.Length; i++)
             if (sector[i] != first) return false;
         return true;
+    }
+
+    /// <summary>Janela somente leitura sobre o bloco de 4 MB ja em RAM, recorrendo ao volume so fora da janela.</summary>
+    sealed class ChunkWindowStream(Stream inner, long winStart, byte[] winBuf, int winLen) : Stream
+    {
+        long pos;
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => inner.Length;
+        public override long Position { get => pos; set => pos = value; }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => pos = origin switch { SeekOrigin.Begin => offset, SeekOrigin.Current => pos + offset, _ => Length + offset };
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (count <= 0 || pos < 0) return 0;
+            if (pos >= winStart && pos < winStart + winLen)
+            {
+                var rel = (int)(pos - winStart);
+                var avail = Math.Min(count, winLen - rel);
+                Array.Copy(winBuf, rel, buffer, offset, avail);
+                pos += avail;
+                return avail;
+            }
+            inner.Position = pos;
+            var got = inner.Read(buffer, offset, count);
+            pos += got;
+            return got;
+        }
     }
 
     sealed class ClusterStreamAdapter(int clusterSize, long totalClusters, Func<long, bool?> isAllocated, Func<long, byte[], bool> readCluster) : Stream

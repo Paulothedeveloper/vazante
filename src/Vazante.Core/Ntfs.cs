@@ -23,8 +23,17 @@ public sealed class AlignedStream(Stream inner, int sector = 4096, long? knownLe
     public override int Read(byte[] buffer, int offset, int count)
     {
         if (count <= 0 || position < 0) return 0;
+        if (knownLength is > 0 && position >= knownLength.Value) return 0;
+        var effCount = knownLength is > 0 ? (int)Math.Min(count, knownLength.Value - position) : count;
         var start = position / sector * sector;
-        var length = (int)((position + count + sector - 1) / sector * sector - start);
+        var end = (position + effCount + sector - 1) / sector * sector;
+        if (knownLength is > 0 && end > knownLength.Value)
+        {
+            // Alinha ao setor fisico de 512 B quando o fim da particao nao e multiplo de 4096 B.
+            var end512 = (knownLength.Value / 512) * 512;
+            if (end512 > start) end = end512;
+        }
+        var length = (int)(end - start);
         if (length <= 0) return 0;
         var block = ArrayPool<byte>.Shared.Rent(length);
         try
@@ -35,10 +44,10 @@ public sealed class AlignedStream(Stream inner, int sector = 4096, long? knownLe
             while (got < length && inner.Read(block, got, length - got) is var n and > 0)
             {
                 got += n;
-                if (n % sector != 0) break;
+                if (n % 512 != 0) break;
             }
             var skip = (int)(position - start);
-            var usable = Math.Clamp(got - skip, 0, count);
+            var usable = Math.Clamp(got - skip, 0, effCount);
             Array.Copy(block, skip, buffer, offset, usable);
             position += usable;
             return usable;
@@ -50,7 +59,15 @@ public sealed class AlignedStream(Stream inner, int sector = 4096, long? knownLe
     public override bool CanRead => true;
     public override bool CanSeek => true;
     public override bool CanWrite => false;
-    public override long Length => knownLength is > 0 ? knownLength.Value : inner.Length;
+    public override long Length
+    {
+        get
+        {
+            if (knownLength is > 0) return knownLength.Value;
+            try { return inner.Length; }
+            catch (Exception e) when (e is IOException or NotSupportedException) { return 0; }
+        }
+    }
     public override long Seek(long offset, SeekOrigin origin) => origin switch
     {
         SeekOrigin.Begin => position = offset,
@@ -86,6 +103,7 @@ public sealed class NtfsParser : IVolumeParser
 
     public int ClusterSize { get; }
     public long TotalClusters => totalClusters;
+    public bool? IsByteAllocated(long byteOffset) => byteOffset < 0 ? null : IsAllocated(byteOffset / ClusterSize);
 
     public static bool IsNtfsBoot(ReadOnlySpan<byte> boot) =>
         boot.Length >= 11 && boot[3] == (byte)'N' && boot[4] == (byte)'T' && boot[5] == (byte)'F' && boot[6] == (byte)'S'

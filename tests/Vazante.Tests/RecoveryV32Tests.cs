@@ -121,6 +121,36 @@ static class RecoveryV32Tests
             Assert.True(res.Files[0].Path is not null && File.ReadAllBytes(res.Files[0].Path!).SequenceEqual(content));
         });
 
+        test("exFAT SD Camera 4.7: pasta apagada, entrada 0x05+0xC0/0xC1 de camera e carving respeitando heapOffsetBytes", s =>
+        {
+            var jpgPhoto = new byte[]
+            {
+                0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0,
+                0xFF, 0xDA, 0x00, 0x04, 0x01, 0x02, 0xAA, 0xBB, 0xCC, 0xFF, 0xD9
+            };
+            var xavcVideo = BuildSonyXavcClip();
+            var image = BuildCameraExFatImage(jpgPhoto, xavcVideo);
+
+            using var session = new RecoverySession(s.Env, () => new MemoryStream(image), 0x5D47, []);
+            // 1. ScanAsync recupera foto dentro de pasta apagada (DCIM) E arquivo com 0x05+0xC0/0xC1 de camera
+            var tableFiles = session.ScanAsync().GetAwaiter().GetResult();
+            Assert.True(tableFiles.Any(f => f.Name == "DSC001.JPG" && f.Folder == "DCIM" && f.State == Recoverability.Good),
+                "recupera foto dentro de pasta apagada DCIM");
+            Assert.True(tableFiles.Any(f => f.Name == "CAM_DEL.JPG" && f.State == Recoverability.Good),
+                "recupera arquivo apagado estilo camera (0x05 + 0xC0/0xC1)");
+
+            // 2. ScanAllAsync tambem esculpe video Sony XAVC em cluster livre (sem confundir offset com heapOffsetBytes!)
+            var full = session.ScanAllAsync("", snapshots: []).GetAwaiter().GetResult();
+            Assert.True(full.Files.Any(f => f.Name.EndsWith(".mp4") && f.SourceKind == RecoverySource.Carved && f.State == Recoverability.Good),
+                "ScanAllAsync esculpe Sony XAVC MP4 em cluster livre do exFAT respeitando heapOffsetBytes");
+
+            var dest = s.Dir("destino-sd-cam");
+            var mp4 = full.Files.First(f => f.Name.EndsWith(".mp4"));
+            var rec = session.RecoverAsync([mp4], dest).GetAwaiter().GetResult();
+            Assert.Equal(1, rec.Files.Count(f => f.Path is not null && f.Outcome == Recoverability.Good));
+            Assert.True(File.ReadAllBytes(rec.Files[0].Path!).SequenceEqual(xavcVideo), "video Sony XAVC recuperado bit a bit");
+        });
+
         test("ShadowCopies (VSS): lista apenas arquivos ausentes no volume ativo, faz previa e recupera", s =>
         {
             var live = s.Dir("vss-live");
@@ -519,6 +549,81 @@ static class RecoveryV32Tests
         Encoding.Unicode.GetBytes(fileName).CopyTo(img, e3 + 2);
 
         content.CopyTo(img, heapOff + (6 - 2) * cs);
+        return img;
+    }
+
+    static byte[] BuildSonyXavcClip()
+    {
+        using var ms = new MemoryStream();
+        void Box(string cc, byte[] payload)
+        {
+            var hdr = new byte[8];
+            BinaryPrimitives.WriteUInt32BigEndian(hdr, (uint)(8 + payload.Length));
+            Encoding.ASCII.GetBytes(cc).CopyTo(hdr, 4);
+            ms.Write(hdr);
+            ms.Write(payload);
+        }
+        Box("ftyp", Encoding.ASCII.GetBytes("XAVC\0\0\0\0XAVCmp42iso2"));
+        Box("uuid", new byte[32]);
+        Box("mdat", Enumerable.Repeat((byte)0x5A, 128).ToArray());
+        Box("moov", Encoding.ASCII.GetBytes("mvhd-sony-xavc-metadata"));
+        return ms.ToArray();
+    }
+
+    static byte[] BuildCameraExFatImage(byte[] jpgPhoto, byte[] xavcVideo)
+    {
+        const int sec = 512, spc = 2, cs = sec * spc, fatOffSec = 8, heapOffSec = 32, clusterCount = 40;
+        var img = new byte[(heapOffSec + clusterCount * spc) * sec];
+        "EXFAT   "u8.CopyTo(img.AsSpan(3));
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(80), fatOffSec);
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(84), 8);
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(88), heapOffSec);
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(92), clusterCount);
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(96), 2);
+        img[108] = 9;
+        img[109] = 1; // 1024 B/cluster
+        img[510] = 0x55; img[511] = 0xAA;
+
+        var heapOff = heapOffSec * sec;
+        var rootOff = heapOff; // cluster 2
+        // Bitmap no cluster 3: clusters 2 e 3 ocupados (bits 0 e 1), clusters 4..39 livres
+        img[rootOff] = 0x81;
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(rootOff + 20), 3);
+        BinaryPrimitives.WriteUInt64LittleEndian(img.AsSpan(rootOff + 24), 8);
+        img[heapOff + (3 - 2) * cs] = 0b0000_0011;
+
+        // 1. Pasta apagada DCIM (0x05 + attr 0x10) no cluster 4 (filhos la dentro ainda com 0x85!)
+        var d1 = rootOff + 32;
+        img[d1] = 0x05; img[d1 + 1] = 2; BinaryPrimitives.WriteUInt16LittleEndian(img.AsSpan(d1 + 4), 0x10);
+        img[d1 + 32] = 0x40; img[d1 + 33] = 0x02; img[d1 + 35] = 4;
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(d1 + 32 + 20), 4);
+        BinaryPrimitives.WriteUInt64LittleEndian(img.AsSpan(d1 + 32 + 24), (ulong)cs);
+        img[d1 + 64] = 0x41;
+        Encoding.Unicode.GetBytes("DCIM").CopyTo(img, d1 + 66);
+
+        // Dentro da pasta apagada DCIM (cluster 4): foto DSC001.JPG ainda marcada com 0x85/0xC0/0xC1 no cluster 6!
+        var dcimOff = heapOff + (4 - 2) * cs;
+        img[dcimOff] = 0x85; img[dcimOff + 1] = 2;
+        img[dcimOff + 32] = 0xC0; img[dcimOff + 33] = 0x02; img[dcimOff + 35] = 10;
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(dcimOff + 32 + 20), 6);
+        BinaryPrimitives.WriteUInt64LittleEndian(img.AsSpan(dcimOff + 32 + 24), (ulong)jpgPhoto.Length);
+        img[dcimOff + 64] = 0xC1;
+        Encoding.Unicode.GetBytes("DSC001.JPG").CopyTo(img, dcimOff + 66);
+        jpgPhoto.CopyTo(img, heapOff + (6 - 2) * cs);
+
+        // 2. Arquivo apagado estilo camera na raiz: 0x05 com 0xC0/0xC1 (bit 7 mantido nos secundarios) no cluster 8
+        var c1 = rootOff + 128;
+        img[c1] = 0x05; img[c1 + 1] = 2;
+        img[c1 + 32] = 0xC0; img[c1 + 33] = 0x02; img[c1 + 35] = 11;
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(c1 + 32 + 20), 8);
+        BinaryPrimitives.WriteUInt64LittleEndian(img.AsSpan(c1 + 32 + 24), (ulong)jpgPhoto.Length);
+        img[c1 + 64] = 0xC1;
+        Encoding.Unicode.GetBytes("CAM_DEL.JPG").CopyTo(img, c1 + 66);
+        jpgPhoto.CopyTo(img, heapOff + (8 - 2) * cs);
+
+        // 3. Video Sony XAVC orfao (sem entrada de diretorio, como apos Quick Format!) no cluster livre 12
+        xavcVideo.CopyTo(img, heapOff + (12 - 2) * cs);
+
         return img;
     }
 }

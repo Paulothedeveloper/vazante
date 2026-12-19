@@ -25,6 +25,9 @@ internal abstract partial class Screen(Shell shell) : IDisposable
     CancellationTokenSource? current;
     Func<Task>? retry;
     TextBlock? progressText;
+    ProgressBar? progressBar;
+    double? progressRatio;
+    string cancelKey = "cancel";
     Func<string> progress = () => Loc.T("loading");
 
     /// <summary>A tela foi aberta.</summary>
@@ -116,6 +119,7 @@ internal abstract partial class Screen(Shell shell) : IDisposable
         shownNotice = Notice;
 
         progressText = null;
+        progressBar = null;
         content = busy ? LoadingView() : Error is not null ? ErrorView() : Body();
         content.IsEnabled = !silent;
         panel.Children.Add(content);
@@ -146,10 +150,18 @@ internal abstract partial class Screen(Shell shell) : IDisposable
         progressText = Ui.Wrap(progress(), color: "Texto2");
         progressText.Margin = new(0, 12, 0, 0);
         stack.Children.Add(progressText);
-        var bar = new ProgressBar { IsIndeterminate = Shell.Animate, Margin = new(0, 8, 0, 16) };
+        var bar = new ProgressBar
+        {
+            IsIndeterminate = progressRatio is null && Shell.Animate,
+            Minimum = 0,
+            Maximum = 1,
+            Value = progressRatio ?? 0,
+            Margin = new(0, 8, 0, 16),
+        };
+        progressBar = bar;
         AutomationProperties.SetName(bar, Loc.T("loading"));
         stack.Children.Add(bar);
-        var cancel = Ui.Button("cancel", Loc.T("cancel"), () => current?.Cancel());
+        var cancel = Ui.Button("cancel", Loc.T(cancelKey), () => current?.Cancel());
         cancel.HorizontalAlignment = HorizontalAlignment.Left;
         stack.Children.Add(cancel);
         return stack;

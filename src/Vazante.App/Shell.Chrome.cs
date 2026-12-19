@@ -72,10 +72,13 @@ internal sealed partial class Shell
         WindowChrome.SetIsHitTestVisibleInChrome(language, true);
         WindowChrome.SetIsHitTestVisibleInChrome(theme, true);
         WindowChrome.SetIsHitTestVisibleInChrome(settingsBtn, true);
-        if (Mode == StartMode.Normal)
+        if (Mode is StartMode.Normal or StartMode.Recovery)
         {
             bar.Children.Add(language.Dock(Dock.Right));
             bar.Children.Add(theme.Dock(Dock.Right));
+        }
+        if (Mode == StartMode.Normal)
+        {
             bar.Children.Add(settingsBtn.Dock(Dock.Right));
         }
         // Nas janelas sem menu (elevadas) a marca e versao ficam na barra de titulo.

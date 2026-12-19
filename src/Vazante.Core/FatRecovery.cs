@@ -9,6 +9,8 @@ public interface IVolumeParser
     int ClusterSize { get; }
     long TotalClusters { get; }
     bool? IsAllocated(long lcn);
+    /// <summary>Indica se um offset em bytes dentro do volume pertence a um cluster atualmente alocado.</summary>
+    bool? IsByteAllocated(long byteOffset);
     bool ReadCluster(long lcn, byte[] buffer);
     IReadOnlyList<DeletedFile> ScanDeleted(IProgress<long>? progress = null, CancellationToken ct = default);
 }
@@ -82,6 +84,12 @@ public sealed class Fat32Parser : IVolumeParser
         return ReadFatEntry(lcn) != 0;
     }
 
+    public bool? IsByteAllocated(long byteOffset)
+    {
+        if (byteOffset < dataStartBytes) return true;
+        return IsAllocated(2 + (byteOffset - dataStartBytes) / ClusterSize);
+    }
+
     public bool ReadCluster(long lcn, byte[] buffer)
     {
         if (lcn < 2 || lcn >= totalClusters + 2) return false;
@@ -96,9 +104,9 @@ public sealed class Fat32Parser : IVolumeParser
     public IReadOnlyList<DeletedFile> ScanDeleted(IProgress<long>? progress = null, CancellationToken ct = default)
     {
         var results = new List<DeletedFile>();
-        var queue = new Queue<(uint Cluster, string Path)>();
+        var queue = new Queue<(uint Cluster, string Path, bool ParentDeleted)>();
         var visited = new HashSet<uint>();
-        queue.Enqueue((rootCluster, ""));
+        queue.Enqueue((rootCluster, "", false));
         var clusterBuf = new byte[ClusterSize];
         var probe = new byte[ClusterSize];
         long dirsRead = 0;
@@ -106,7 +114,7 @@ public sealed class Fat32Parser : IVolumeParser
         while (queue.Count > 0 && visited.Count < MaxDirs)
         {
             ct.ThrowIfCancellationRequested();
-            var (start, folder) = queue.Dequeue();
+            var (start, folder, parentDeleted) = queue.Dequeue();
             if (!visited.Add(start)) continue;
             dirsRead++;
             progress?.Report(dirsRead);
@@ -114,7 +122,9 @@ public sealed class Fat32Parser : IVolumeParser
             var lfnParts = new List<string>();
             uint cur = start;
             var chainGuard = 0;
-            while (cur >= 2 && cur < 0x0FFFFFF8 && chainGuard++ < 4096)
+            // Pastas apagadas perdem a cadeia na FAT: lemos o primeiro cluster (e seguintes contiguos livres se houver entradas).
+            var maxSteps = parentDeleted ? 8 : 4096;
+            while (cur >= 2 && cur < 0x0FFFFFF8 && chainGuard++ < maxSteps)
             {
                 ct.ThrowIfCancellationRequested();
                 if (!ReadCluster(cur, clusterBuf)) break;
@@ -138,6 +148,7 @@ public sealed class Fat32Parser : IVolumeParser
                     uint firstCluster = (hi << 16) | lo;
                     long fileSize = BinaryPrimitives.ReadUInt32LittleEndian(clusterBuf.AsSpan(off + 28));
                     var isDir = (attr & 0x10) != 0;
+                    var entryDeleted = first == 0xE5;
 
                     string name;
                     if (lfnParts.Count > 0)
@@ -146,19 +157,21 @@ public sealed class Fat32Parser : IVolumeParser
                         name = string.Concat(lfnParts).TrimEnd('\0', '\uFFFF', ' ');
                         lfnParts.Clear();
                     }
-                    else name = ExtractShortName(clusterBuf.AsSpan(off, 11), deleted: first == 0xE5);
+                    else name = ExtractShortName(clusterBuf.AsSpan(off, 11), deleted: entryDeleted);
 
                     if (string.IsNullOrWhiteSpace(name) || name is "." or "..") continue;
 
-                    if (first != 0xE5)
+                    var isDeleted = entryDeleted || parentDeleted;
+                    if (isDir)
                     {
-                        if (isDir && firstCluster >= 2 && !visited.Contains(firstCluster))
-                            queue.Enqueue((firstCluster, folder.Length == 0 ? name : folder + "\\" + name));
+                        if (firstCluster >= 2 && firstCluster < totalClusters + 2 && !visited.Contains(firstCluster))
+                            queue.Enqueue((firstCluster, folder.Length == 0 ? name : folder + "\\" + name, isDeleted));
                         continue;
                     }
 
-                    // Arquivo apagado (0xE5)
-                    if (isDir) continue;
+                    if (!isDeleted) continue;
+
+                    // Arquivo apagado diretamente (0xE5) ou herdado de pasta apagada
                     var modified = DosDateTime(
                         BinaryPrimitives.ReadUInt16LittleEndian(clusterBuf.AsSpan(off + 24)),
                         BinaryPrimitives.ReadUInt16LittleEndian(clusterBuf.AsSpan(off + 22)));
@@ -180,7 +193,9 @@ public sealed class Fat32Parser : IVolumeParser
                 }
 
                 if (cur >= 0x0FFFFFF8) break;
-                cur = ReadFatEntry(cur);
+                var next = ReadFatEntry(cur);
+                if (next is >= 2 and < 0x0FFFFFF8) cur = next;
+                else break;
             }
         }
         return results;
@@ -310,6 +325,12 @@ public sealed class ExFatParser : IVolumeParser
         return (allocBitmap[byteIdx] & (1 << (int)(idx % 8))) != 0;
     }
 
+    public bool? IsByteAllocated(long byteOffset)
+    {
+        if (byteOffset < heapOffsetBytes) return true;
+        return IsAllocated(2 + (byteOffset - heapOffsetBytes) / ClusterSize);
+    }
+
     public bool ReadCluster(long lcn, byte[] buffer)
     {
         if (lcn < 2 || lcn >= totalClusters + 2) return false;
@@ -344,18 +365,22 @@ public sealed class ExFatParser : IVolumeParser
     public IReadOnlyList<DeletedFile> ScanDeleted(IProgress<long>? progress = null, CancellationToken ct = default)
     {
         var results = new List<DeletedFile>();
-        var queue = new Queue<(uint Cluster, bool NoFat, long Length, string Path)>();
+        var queue = new Queue<(uint Cluster, bool NoFat, long Length, string Path, bool ParentDeleted)>();
         var visited = new HashSet<uint>();
-        queue.Enqueue((rootCluster, false, 0, ""));
+        queue.Enqueue((rootCluster, false, 0, "", false));
         var buf = new byte[ClusterSize];
         var probe = new byte[ClusterSize];
         long dirsRead = 0;
 
-        // 1a passagem rapida na raiz para localizar o Allocation Bitmap (0x81) antes de avaliar arquivos.
-        if (ReadCluster(rootCluster, buf))
+        // 1a passagem rapida na cadeia da raiz para localizar o Allocation Bitmap (0x81) antes de avaliar arquivos.
+        var rootCur = rootCluster;
+        var rootGuard = 0;
+        while (allocBitmap is null && rootCur >= 2 && rootCur < totalClusters + 2 && rootGuard++ < 64)
         {
+            if (!ReadCluster(rootCur, buf)) break;
             for (var off = 0; off + 32 <= ClusterSize; off += 32)
             {
+                if (buf[off] == 0x00) { rootGuard = 64; break; }
                 if (buf[off] == 0x81)
                 {
                     var bmpCluster = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off + 20));
@@ -364,85 +389,28 @@ public sealed class ExFatParser : IVolumeParser
                     break;
                 }
             }
+            var nextRoot = ReadFatEntry(rootCur);
+            if (nextRoot is < 2 or >= 0xFFFFFFF8) break;
+            rootCur = nextRoot;
         }
 
         while (queue.Count > 0 && visited.Count < MaxDirs)
         {
             ct.ThrowIfCancellationRequested();
-            var (start, noFat, dirLen, folder) = queue.Dequeue();
+            var (start, noFat, dirLen, folder, parentDeleted) = queue.Dequeue();
             if (!visited.Add(start)) continue;
             dirsRead++;
             progress?.Report(dirsRead);
 
+            // Le ate 32 clusters da pasta em um buffer contiguo (evita perder conjuntos 0x05+0x40+0x41 na fronteira entre clusters).
+            var maxClusters = dirLen > 0
+                ? (int)Math.Min(64, Math.Max(1, (dirLen + ClusterSize - 1) / ClusterSize))
+                : parentDeleted ? 4 : 64;
+            var dirClusters = new List<uint>(Math.Min(maxClusters, 8));
             var cur = start;
-            var maxClusters = dirLen > 0 ? Math.Min(4096, (dirLen + ClusterSize - 1) / ClusterSize) : 4096;
-            for (long c = 0; c < maxClusters && cur >= 2 && cur < totalClusters + 2; c++)
+            for (var c = 0; c < maxClusters && cur >= 2 && cur < totalClusters + 2; c++)
             {
-                ct.ThrowIfCancellationRequested();
-                if (!ReadCluster(cur, buf)) break;
-                for (var off = 0; off + 32 <= ClusterSize; off += 32)
-                {
-                    var type = buf[off];
-                    if (type == 0x00) { c = maxClusters; break; }
-                    var isLiveFile = type == 0x85;
-                    var isDelFile = type == 0x05;
-                    if (!isLiveFile && !isDelFile) continue;
-
-                    int secondary = buf[off + 1];
-                    ushort fileAttrs = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off + 4));
-                    var isDir = (fileAttrs & 0x10) != 0;
-                    if (secondary < 2 || off + (1 + secondary) * 32 > ClusterSize) continue;
-
-                    var streamOff = off + 32;
-                    var expectStream = isLiveFile ? (byte)0xC0 : (byte)0x40;
-                    var expectName = isLiveFile ? (byte)0xC1 : (byte)0x41;
-                    if (buf[streamOff] != expectStream) continue;
-
-                    var genFlags = buf[streamOff + 1];
-                    var childNoFat = (genFlags & 0x02) != 0;
-                    int nameLen = buf[streamOff + 3];
-                    var dataLen = (long)BinaryPrimitives.ReadUInt64LittleEndian(buf.AsSpan(streamOff + 24));
-                    var firstCluster = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(streamOff + 20));
-
-                    var sb = new StringBuilder(nameLen);
-                    for (var s = 2; s <= secondary; s++)
-                    {
-                        var nOff = off + s * 32;
-                        if (buf[nOff] != expectName) break;
-                        sb.Append(Encoding.Unicode.GetString(buf, nOff + 2, 30));
-                    }
-                    var name = sb.Length > nameLen ? sb.ToString(0, nameLen) : sb.ToString().TrimEnd('\0');
-                    if (string.IsNullOrWhiteSpace(name)) continue;
-
-                    if (isLiveFile)
-                    {
-                        if (isDir && firstCluster >= 2 && !visited.Contains(firstCluster))
-                            queue.Enqueue((firstCluster, childNoFat, dataLen, folder.Length == 0 ? name : folder + "\\" + name));
-                        off += secondary * 32;
-                        continue;
-                    }
-
-                    if (!isDir)
-                    {
-                        var needed = dataLen == 0 ? 0 : (dataLen + ClusterSize - 1) / ClusterSize;
-                        var (state, trimZero) = AssessExFat(firstCluster, dataLen, needed, probe);
-                        var runs = firstCluster >= 2 && needed > 0 ? new List<Run> { new(firstCluster, needed) } : new List<Run>();
-                        results.Add(new DeletedFile(
-                            Record: ((long)cur << 16) | (uint)off,
-                            Name: name,
-                            Folder: folder,
-                            Size: dataLen,
-                            Initialized: dataLen,
-                            ModifiedUtc: null,
-                            Resident: dataLen == 0 ? [] : null,
-                            Runs: runs,
-                            State: state,
-                            TrimZeroed: trimZero,
-                            SourceKind: RecoverySource.ExFat));
-                    }
-                    off += secondary * 32;
-                }
-                if (c >= maxClusters) break;
+                dirClusters.Add(cur);
                 if (noFat) cur++;
                 else
                 {
@@ -451,8 +419,111 @@ public sealed class ExFatParser : IVolumeParser
                     cur = next;
                 }
             }
+
+            // Cap de 8 MB por diretorio para nao pressionar RAM em PCs fracos.
+            var maxTake = Math.Max(1, (8 << 20) / ClusterSize);
+            if (dirClusters.Count > maxTake) dirClusters.RemoveRange(maxTake, dirClusters.Count - maxTake);
+
+            var dirBytes = new byte[dirClusters.Count * ClusterSize];
+            var loadedBytes = 0;
+            foreach (var cl in dirClusters)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!ReadCluster(cl, buf)) break;
+                Array.Copy(buf, 0, dirBytes, loadedBytes, ClusterSize);
+                loadedBytes += ClusterSize;
+            }
+            if (loadedBytes < 32) continue;
+
+            for (var off = 0; off + 32 <= loadedBytes; off += 32)
+            {
+                var type = dirBytes[off];
+                if (type == 0x00) break;
+                var isLiveFile = type == 0x85;
+                var isDelFile = type == 0x05;
+                if (!isLiveFile && !isDelFile) continue;
+
+                int secondary = dirBytes[off + 1];
+                ushort fileAttrs = BinaryPrimitives.ReadUInt16LittleEndian(dirBytes.AsSpan(off + 4));
+                var isDir = (fileAttrs & 0x10) != 0;
+                if (secondary < 2 || off + (1 + secondary) * 32 > loadedBytes) continue;
+
+                var streamOff = off + 32;
+                // Aceita tanto 0x40/0x41 (Windows) quanto 0xC0/0xC1 sob 0x05 (cameras Sony/Canon/Android).
+                var streamType = dirBytes[streamOff];
+                if (isLiveFile ? streamType != 0xC0 : (streamType & 0x7F) != 0x40) continue;
+
+                var genFlags = dirBytes[streamOff + 1];
+                var childNoFat = (genFlags & 0x02) != 0;
+                int nameLen = dirBytes[streamOff + 3];
+                var validDataLen = (long)BinaryPrimitives.ReadUInt64LittleEndian(dirBytes.AsSpan(streamOff + 8));
+                var dataLen = (long)BinaryPrimitives.ReadUInt64LittleEndian(dirBytes.AsSpan(streamOff + 24));
+                if (dataLen <= 0 && validDataLen > 0) dataLen = validDataLen;
+                var firstCluster = BinaryPrimitives.ReadUInt32LittleEndian(dirBytes.AsSpan(streamOff + 20));
+
+                var sb = new StringBuilder(nameLen);
+                for (var s = 2; s <= secondary; s++)
+                {
+                    var nOff = off + s * 32;
+                    var nType = dirBytes[nOff];
+                    if (isLiveFile ? nType != 0xC1 : (nType & 0x7F) != 0x41) break;
+                    sb.Append(Encoding.Unicode.GetString(dirBytes, nOff + 2, 30));
+                }
+                var name = sb.Length > nameLen ? sb.ToString(0, nameLen) : sb.ToString().TrimEnd('\0');
+                if (string.IsNullOrWhiteSpace(name)) { off += secondary * 32; continue; }
+
+                var isDeleted = isDelFile || parentDeleted;
+                if (isDir)
+                {
+                    // Entra tanto em pastas ativas quanto em pastas apagadas (cameras/Windows so marcam 0x05 na pasta pai).
+                    if (firstCluster >= 2 && firstCluster < totalClusters + 2 && !visited.Contains(firstCluster))
+                        queue.Enqueue((firstCluster, childNoFat, dataLen, folder.Length == 0 ? name : folder + "\\" + name, isDeleted));
+                    off += secondary * 32;
+                    continue;
+                }
+
+                if (isDeleted)
+                {
+                    var modTime = BinaryPrimitives.ReadUInt16LittleEndian(dirBytes.AsSpan(off + 12));
+                    var modDate = BinaryPrimitives.ReadUInt16LittleEndian(dirBytes.AsSpan(off + 14));
+                    var modified = ExFatDosDateTime(modDate, modTime);
+                    var needed = dataLen == 0 ? 0 : (dataLen + ClusterSize - 1) / ClusterSize;
+                    var (state, trimZero) = AssessExFat(firstCluster, dataLen, needed, probe);
+                    var runs = firstCluster >= 2 && needed > 0 ? new List<Run> { new(firstCluster, needed) } : new List<Run>();
+                    var recCluster = dirClusters[off / ClusterSize];
+                    results.Add(new DeletedFile(
+                        Record: ((long)recCluster << 16) | (uint)(off % ClusterSize),
+                        Name: name,
+                        Folder: folder,
+                        Size: dataLen,
+                        Initialized: dataLen,
+                        ModifiedUtc: modified,
+                        Resident: dataLen == 0 ? [] : null,
+                        Runs: runs,
+                        State: state,
+                        TrimZeroed: trimZero,
+                        SourceKind: RecoverySource.ExFat));
+                }
+                off += secondary * 32;
+            }
         }
         return results;
+    }
+
+    static DateTime? ExFatDosDateTime(ushort date, ushort time)
+    {
+        if (date == 0) return null;
+        try
+        {
+            var year = ((date >> 9) & 0x7F) + 1980;
+            var month = (date >> 5) & 0x0F;
+            var day = date & 0x1F;
+            var hour = (time >> 11) & 0x1F;
+            var min = (time >> 5) & 0x3F;
+            var sec = (time & 0x1F) * 2;
+            return new DateTime(year, month, day, hour, min, sec, DateTimeKind.Utc);
+        }
+        catch (ArgumentOutOfRangeException) { return null; }
     }
 
     (Recoverability State, bool TrimZeroed) AssessExFat(uint firstCluster, long size, long needed, byte[] probe)

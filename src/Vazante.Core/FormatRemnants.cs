@@ -13,6 +13,7 @@ public sealed class RawVolumeParser(Stream volume, long totalBytes) : IVolumePar
     public int ClusterSize => 512;
     public long TotalClusters => totalBytes / 512;
     public bool? IsAllocated(long lcn) => lcn >= 0 && lcn < TotalClusters ? false : null;
+    public bool? IsByteAllocated(long byteOffset) => byteOffset >= 0 && byteOffset < totalBytes ? false : null;
 
     public bool ReadCluster(long lcn, byte[] buffer)
     {
@@ -64,7 +65,9 @@ public static class FormatRemnants
         long totalBytes,
         int assumedClusterSize = 4096,
         long? maxBytes = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IProgress<ForensicScanProgress>? progress = null,
+        bool returnPartialOnCancel = false)
     {
         var limit = maxBytes is > 0 ? Math.Min(totalBytes, maxBytes.Value) : totalBytes;
         if (limit < RecordSize) return [];
@@ -80,7 +83,11 @@ public static class FormatRemnants
         {
             for (long pos = 0; pos + RecordSize <= limit && files.Count < MaxRemnants;)
             {
-                ct.ThrowIfCancellationRequested();
+                if (ct.IsCancellationRequested)
+                {
+                    if (returnPartialOnCancel) break;
+                    ct.ThrowIfCancellationRequested();
+                }
                 var toRead = (int)Math.Min(ChunkBytes, limit - pos);
                 stream.Position = pos;
                 var got = stream.ReadAtLeast(chunk.AsSpan(0, toRead), toRead, throwOnEndOfStream: false);
@@ -106,6 +113,7 @@ public static class FormatRemnants
                     }
                 }
                 pos += got;
+                progress?.Report(new(Math.Min(pos, limit), limit, files.Count, 0, Math.Max(1, pos / 512)));
             }
         }
         finally { ArrayPool<byte>.Shared.Return(chunk); }
@@ -164,7 +172,7 @@ public static class FormatRemnants
 
     /// <summary>
     /// Executa a recuperacao forense completa de midia formatada / RAW:
-    /// combina reconstrucao de nomes (MFT Remnants) + carving cirurgico por setor de 512 B.
+    /// combina reconstrucao de nomes (MFT Remnants quando aplicavel) + carving cirurgico por setor de 512 B.
     /// </summary>
     public static ForensicScanResult ScanFormattedMedia(
         Stream stream,
@@ -172,10 +180,21 @@ public static class FormatRemnants
         int clusterSizeHint = 4096,
         long? maxBytes = null,
         IProgress<ForensicScanProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool includeMftRemnants = true,
+        bool returnPartialOnCancel = false)
     {
-        var remnants = ScanMftRemnants(stream, totalBytes, clusterSizeHint, maxBytes, ct);
-        var carved = FileCarver.CarveStream(stream, totalBytes, skipByteOffset: null, startOffset: 0, maxBytes: maxBytes, progress: progress, ct: ct);
+        IReadOnlyList<DeletedFile> remnants = [];
+        if (includeMftRemnants)
+        {
+            // Em midias grandes, limita busca de registros NTFS sobreviventes quando cancelada e reporta progresso vivo.
+            remnants = ScanMftRemnants(stream, totalBytes, clusterSizeHint, maxBytes, ct, progress, returnPartialOnCancel);
+        }
+        if (ct.IsCancellationRequested && returnPartialOnCancel)
+            return new ForensicScanResult(remnants, 0, 0, 0, Cancelled: true);
+
+        var carved = FileCarver.CarveStream(stream, totalBytes, skipByteOffset: null, startOffset: 0, maxBytes: maxBytes,
+            progress: progress, ct: ct, returnPartialOnCancel: returnPartialOnCancel);
 
         // Deduplica: se um remnant com nome original ja aponta para o mesmo ByteOffset, mantem o nome original!
         var namedOffsets = new HashSet<long>();
@@ -191,7 +210,7 @@ public static class FormatRemnants
             merged.Add(c);
         }
 
-        return new ForensicScanResult(merged, carved.BytesScanned, carved.ZeroSectors, carved.TotalSectors);
+        return new ForensicScanResult(merged, carved.BytesScanned, carved.ZeroSectors, carved.TotalSectors, carved.Cancelled);
     }
 
     static string BuildFolder(RemnantRec r, Dictionary<long, RemnantRec> dirs)
