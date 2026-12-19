@@ -132,7 +132,7 @@ public static class CorruptedMediaRepairer
     }
 
     /// <summary>Procura automaticamente um video saudavel da mesma camera na mesma pasta (ou subpastas irmas) para usar como referencia.</summary>
-    public static string? FindBestReferenceVideo(string brokenPath)
+    public static string? FindBestReferenceVideo(string brokenPath, CancellationToken ct = default)
     {
         var dir = Path.GetDirectoryName(brokenPath);
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
@@ -141,30 +141,35 @@ public static class CorruptedMediaRepairer
         int targetRtmdFps = ProbeFirstRtmdFps(brokenPath);
         var candidates = new List<(string Path, int Score, long Size)>();
         var searchRoots = new List<string> { dir };
-        if (Directory.GetParent(dir)?.FullName is { } parent && Directory.Exists(parent))
-            searchRoots.Add(parent);
+        // Nunca sobe ate a raiz de um disco (ex.: C:\ ou D:\) para evitar varreduras caras e desnecessarias
+        if (Directory.GetParent(dir) is { Parent: not null } parent && Directory.Exists(parent.FullName))
+            searchRoots.Add(parent.FullName);
 
         // Exclui arquivos *_reparado e *_limpo como referencia para evitar copiar indice possivelmente corrompido
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(brokenPath) };
+        int inspected = 0;
         foreach (var root in searchRoots)
         {
             var depth = root == dir ? 0 : 2;
             var opts = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = depth > 0, MaxRecursionDepth = depth };
             foreach (var file in Directory.EnumerateFiles(root, "*", opts))
             {
+                ct.ThrowIfCancellationRequested();
+                if (inspected >= 64) break;
                 if (!IsoVideoExts.Contains(Path.GetExtension(file))) continue;
                 var stem = Path.GetFileNameWithoutExtension(file);
                 if (stem.EndsWith("_reparado", StringComparison.OrdinalIgnoreCase) || stem.EndsWith("_limpo", StringComparison.OrdinalIgnoreCase))
                     continue;
                 var full = Path.GetFullPath(file);
                 if (!visited.Add(full)) continue;
+                inspected++;
                 var diag = Diagnose(full);
                 if (diag.Kind != CorruptionKind.Healthy) continue;
                 var brand = ReadFtypBrand(full);
                 int score = targetBrand is not null && brand is not null && targetBrand.AsSpan().SequenceEqual(brand) ? 100 : 10;
                 if (Path.GetDirectoryName(full)?.Equals(dir, StringComparison.OrdinalIgnoreCase) == true) score += 20;
 
-                // Prioriza referencia com o MESMO FPS (ex.: 30 vs 60 fps) e com MAIOR numero de PPS no avcC
+                // Prioriza referencia com o MESMO FPS (ex.: 30 vs 60 fps) e com MAIOR numero de PPS no avcC/hvcC
                 // (cameras Sony XAVC alocam PPS 0..5 dinamicamente e so gravam no moov os PPS usados naquele clipe!).
                 var (candFps, ppsCount) = InspectReferenceCandidate(full);
                 if (targetRtmdFps > 0 && candFps > 0 && Math.Abs(candFps - targetRtmdFps) <= 1.5)
@@ -223,20 +228,44 @@ public static class CorruptedMediaRepairer
     static int CountAvccPps(byte[] stsd)
     {
         var idx = stsd.AsSpan().IndexOf("avcC"u8);
-        if (idx < 4 || idx + 10 >= stsd.Length) return 0;
-        int p = idx + 4; // inicio do payload avcC (configurationVersion)
-        if (p + 6 >= stsd.Length) return 0;
-        int numSps = stsd[p + 5] & 0x1F;
-        p += 6;
-        for (var i = 0; i < numSps; i++)
+        if (idx >= 4 && idx + 10 < stsd.Length)
         {
-            if (p + 2 > stsd.Length) return 0;
-            int spsLen = BinaryPrimitives.ReadUInt16BigEndian(stsd.AsSpan(p, 2));
-            p += 2 + spsLen;
-            if (p > stsd.Length) return 0;
+            int p = idx + 4; // inicio do payload avcC (configurationVersion)
+            if (p + 6 >= stsd.Length) return 0;
+            int numSps = stsd[p + 5] & 0x1F;
+            p += 6;
+            for (var i = 0; i < numSps; i++)
+            {
+                if (p + 2 > stsd.Length) return 0;
+                int spsLen = BinaryPrimitives.ReadUInt16BigEndian(stsd.AsSpan(p, 2));
+                p += 2 + spsLen;
+                if (p > stsd.Length) return 0;
+            }
+            return p < stsd.Length ? stsd[p] : 0; // numOfPictureParameterSets
         }
-        if (p >= stsd.Length) return 0;
-        return stsd[p]; // numOfPictureParameterSets
+        // HEVC (hvcC): conta NALUs PPS (type 34) declarados na tabela numOfArrays
+        idx = stsd.AsSpan().IndexOf("hvcC"u8);
+        if (idx >= 4 && idx + 27 < stsd.Length)
+        {
+            int p = idx + 4;
+            int numArrays = stsd[p + 22];
+            p += 23;
+            int pps = 0;
+            for (var a = 0; a < numArrays && p + 3 <= stsd.Length; a++)
+            {
+                int nalType = stsd[p] & 0x3F;
+                int numNalus = BinaryPrimitives.ReadUInt16BigEndian(stsd.AsSpan(p + 1, 2));
+                p += 3;
+                if (nalType == 34) pps += numNalus;
+                for (var n = 0; n < numNalus && p + 2 <= stsd.Length; n++)
+                {
+                    int nLen = BinaryPrimitives.ReadUInt16BigEndian(stsd.AsSpan(p, 2));
+                    p += 2 + nLen;
+                }
+            }
+            return pps;
+        }
+        return 0;
     }
 
     /// <summary>Executa o reparo nao-destrutivo de um arquivo corrompido gravando *_reparado.ext na pasta de saida.</summary>
@@ -265,9 +294,10 @@ public static class CorruptedMediaRepairer
 
         try
         {
+            ct.ThrowIfCancellationRequested();
             if (IsoVideoExts.Contains(ext) || diag.Format == "MP4/MOV")
             {
-                var refPath = string.IsNullOrWhiteSpace(referencePath) ? FindBestReferenceVideo(brokenPath) : referencePath;
+                var refPath = string.IsNullOrWhiteSpace(referencePath) ? FindBestReferenceVideo(brokenPath, ct) : referencePath;
                 return RepairIsoBmffVideo(brokenPath, refPath, outPath, progress, ct);
             }
             if (ext is ".jpg" or ".jpeg") return RepairJpeg(brokenPath, outPath);
@@ -286,7 +316,7 @@ public static class CorruptedMediaRepairer
             TryDeleteQuiet(outPath);
             return new RepairResult(brokenPath, null, false, diag.Format, 0, 0, 0, 0, e.Message, e.Message);
         }
-    }, ct);
+    });
 
     static FileDiagnosis DiagnoseIsoBmff(string path, string ext, FileStream fs)
     {
@@ -438,7 +468,8 @@ public static class CorruptedMediaRepairer
         byte[] MediaHeaderBox, // vmhd ou smhd
         byte[] DinfBox,
         byte[] StsdBox,
-        (uint Count, int Offset)[]? CttsPattern);
+        (uint Count, int Offset)[]? CttsPattern,
+        byte CttsVersion = 0);
 
     readonly record struct VideoFrame(long Offset, int Size, bool IsKeyframe);
     readonly record struct AudioChunk(long Offset, int SampleCount);
@@ -486,8 +517,10 @@ public static class CorruptedMediaRepairer
                 "nenhum quadro H.264/HEVC valido encontrado no mdat (arquivo pode estar criptografado ou sobrescrito)",
                 "sem quadros validos");
 
-        // 3. Calcula deslocamento caso o cabecalho do mdat precise virar 64-bit largesize (16 B) ao gravar.
-        var prefixBytes = prefixEnd;
+        // 3. Coleta prefixo sem eventual box moov antigo (critico em MP4 faststart ftyp+moov+mdat no forceRebuild!).
+        var prefixRanges = CollectPrefixRangesWithoutMoov(broken, prefixEnd);
+        long prefixBytes = 0;
+        foreach (var (_, len) in prefixRanges) prefixBytes += len;
         var outMdatHeaderLen = 16; // sempre 64-bit largesize para suportar ate 64 GB sem limite de 4 GB
         var outMdatPayloadStart = prefixBytes + outMdatHeaderLen;
         var deltaOffset = outMdatPayloadStart - mdatPayloadStart;
@@ -508,7 +541,7 @@ public static class CorruptedMediaRepairer
         var moovBytes = BuildMoov(refInfo, adjustedFrames, adjustedAudio);
         var durationSec = vidRef.Timescale > 0 ? (double)adjustedFrames.Count * vidRef.SampleDelta / vidRef.Timescale : 0;
 
-        // 5. Copia prefixo + mdat (4 MB streaming, zero re-encode!) + anexa moov reconstruido no final.
+        // 5. Copia prefixo (sem moov antigo) + mdat (4 MB streaming, zero re-encode!) + anexa moov reconstruido no final.
         long copiedBytes = 0;
         long totalWrite = prefixBytes + outMdatHeaderLen + mdatPayloadLen + moovBytes.Length;
         long lastProgMs = -1000;
@@ -517,11 +550,11 @@ public static class CorruptedMediaRepairer
         try
         {
             using var output = new FileStream(outPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20);
-            // Prefixo (ftyp + uuid/free originais)
-            if (prefixBytes > 0)
+            // Prefixo (ftyp + uuid/free originais, excluindo qualquer moov antigo de faststart)
+            foreach (var (rStart, rLen) in prefixRanges)
             {
-                broken.Position = 0;
-                long rem = prefixBytes;
+                broken.Position = rStart;
+                long rem = rLen;
                 while (rem > 0)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -580,8 +613,47 @@ public static class CorruptedMediaRepairer
             sw.Elapsed.TotalSeconds > 0.05 ? totalWrite / sw.Elapsed.TotalSeconds : 0, sw.Elapsed, TimeSpan.Zero));
 
         var durText = TimeSpan.FromSeconds(durationSec).ToString(durationSec >= 3600 ? @"hh\:mm\:ss" : @"mm\:ss");
-        var summary = $"Video reparado: {adjustedFrames.Count:N0} quadros ({keyCount:N0} keyframes), {adjustedAudio.Count:N0} blocos de audio, duracao {durText}";
+        bool isPcmRef = audRef is not null && audRef.Codec is "twos" or "sowt" or "lpcm" or "in24" or "in32" && audRef.FixedSampleSize > 0;
+        var audioNote = adjustedAudio.Count > 0
+            ? $"{adjustedAudio.Count:N0} blocos de audio"
+            : audRef is not null && !isPcmRef
+                ? $"sem faixa {audRef.Codec} (somente video)"
+                : "sem audio recuperavel (somente video)";
+        var summary = $"Video reparado: {adjustedFrames.Count:N0} quadros ({keyCount:N0} keyframes), {audioNote}, duracao {durText}";
         return new(brokenPath, outPath, true, "MP4/MOV", adjustedFrames.Count, keyCount, adjustedAudio.Count, durationSec, summary);
+    }
+
+    static List<(long Offset, long Length)> CollectPrefixRangesWithoutMoov(FileStream fs, long prefixEnd)
+    {
+        var ranges = new List<(long Offset, long Length)>();
+        if (prefixEnd <= 0) return ranges;
+        long pos = 0;
+        var hdr = new byte[16];
+        var boxes = 0;
+        while (pos + 8 <= prefixEnd && boxes < 128)
+        {
+            fs.Position = pos;
+            if (fs.ReadAtLeast(hdr.AsSpan(0, 8), 8, throwOnEndOfStream: false) < 8) break;
+            uint sz32 = BinaryPrimitives.ReadUInt32BigEndian(hdr.AsSpan(0, 4));
+            var cc = Encoding.ASCII.GetString(hdr, 4, 4);
+            long boxSize = sz32;
+            if (sz32 == 1)
+            {
+                if (pos + 16 > prefixEnd || fs.ReadAtLeast(hdr.AsSpan(8, 8), 8, throwOnEndOfStream: false) < 8) break;
+                boxSize = (long)BinaryPrimitives.ReadUInt64BigEndian(hdr.AsSpan(8, 8));
+            }
+            else if (sz32 == 0)
+            {
+                boxSize = prefixEnd - pos;
+            }
+            if (boxSize < 8 || pos + boxSize > prefixEnd) break;
+            if (cc != "moov") ranges.Add((pos, boxSize));
+            pos += boxSize;
+            boxes++;
+        }
+        if (ranges.Count == 0 && prefixEnd > 0 && pos == 0)
+            ranges.Add((0, prefixEnd));
+        return ranges;
     }
 
     static (long PrefixEnd, long MdatStart, int MdatHeaderLen, long MdatDataEnd) LocateMdat(FileStream fs)
@@ -731,6 +803,7 @@ public static class CorruptedMediaRepairer
                 return IsValidNaluAt(offset + 6, out _, out _, out _);
             }
             if (t1 != 35 || len1 != 3 || offset + 7 > mdatEnd) return false;
+            if ((ReadByte(offset + 6) & 0x1F) != 0x10) return false;
             return IsValidNaluAt(offset + 7, out _, out _, out _);
         }
 
@@ -741,28 +814,29 @@ public static class CorruptedMediaRepairer
                 || IsRtmdAtSimple(offset + expectedAudioChunkBytes)
                 || IsExplicitAudAt(offset + expectedAudioChunkBytes));
 
-        // Valida forma de onda PCM 16-bit big-endian (twos) ou little-endian (sowt):
+        var (pcmBigEndian, pcmMsbOffset) = DetectPcmLayout(audRef);
+
+        // Valida forma de onda PCM (16/24/32-bit BE ou LE, lendo sempre os 2 bytes mais significativos do canal 0):
         // Audio real tem correlacao entre amostras vizinhas (delta medio ~50..6.000); bitstream H.264 comprimido tem delta ~21.800 (ruido branco)!
         bool LooksLikePcmAudio(long offset, int byteLen)
         {
-            if (byteLen < pcmSampleBytes * 64) return false;
+            if (pcmSampleBytes < 2 || byteLen < pcmSampleBytes * 64) return true;
             var probeLen = Math.Min(byteLen, 16384);
             if (!EnsureWindow(offset, probeLen)) return false;
             var rel = (int)(offset - bufStart);
-            bool bigEndian = audRef?.Codec is "twos";
-            int stride = pcmSampleBytes; // ex.: 4 bytes (L16 + R16)
-            int count = probeLen / stride;
+            int stride = pcmSampleBytes;
+            int count = (probeLen - pcmMsbOffset - 2) / stride + 1;
             if (count < 32) return false;
 
             long sumDelta = 0;
-            short prev = bigEndian
-                ? BinaryPrimitives.ReadInt16BigEndian(buf.AsSpan(rel, 2))
-                : BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(rel, 2));
+            short prev = pcmBigEndian
+                ? BinaryPrimitives.ReadInt16BigEndian(buf.AsSpan(rel + pcmMsbOffset, 2))
+                : BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(rel + pcmMsbOffset, 2));
             for (var i = 1; i < count; i++)
             {
-                var cur = bigEndian
-                    ? BinaryPrimitives.ReadInt16BigEndian(buf.AsSpan(rel + i * stride, 2))
-                    : BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(rel + i * stride, 2));
+                var cur = pcmBigEndian
+                    ? BinaryPrimitives.ReadInt16BigEndian(buf.AsSpan(rel + i * stride + pcmMsbOffset, 2))
+                    : BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(rel + i * stride + pcmMsbOffset, 2));
                 sumDelta += Math.Abs(cur - prev);
                 prev = cur;
             }
@@ -770,31 +844,37 @@ public static class CorruptedMediaRepairer
             return avgDelta < 11_000.0;
         }
 
+        int consecutiveAudFrames = 0;
         bool usesAud = false;
 
-        bool IsFrameStartAt(long offset)
+        bool IsFrameStartAt(long offset, bool allowSmall = false)
         {
             if (IsExplicitAudAt(offset)) return true;
-            if (usesAud) return false; // Quando o fluxo usa AUD explicito (ex.: Sony XAVC), TODO quadro inicia em AUD.
+            if (usesAud) return false; // Quando o fluxo usa AUD explicito continuo (ex.: Sony XAVC), TODO quadro inicia em AUD.
             if (!IsValidNaluAt(offset, out var len1, out var t1, out _)) return false;
+            int minVclLen = allowSmall ? 4 : 64;
             if (!vidRef.IsHevc && t1 is 6 or 7 or 8)
                 return IsValidNaluAt(offset + 4L + len1, out _, out _, out _);
-            if (!vidRef.IsHevc && t1 is 1 or 5 && len1 >= 64)
+            if (!vidRef.IsHevc && t1 is 1 or 5 && len1 >= minVclLen)
             {
+                if (allowSmall)
+                    return offset + 5 < mdatEnd && (ReadByte(offset + 5) & 0x80) != 0; // first_mb_in_slice == 0 (valido mesmo antes de chunk AAC/metadado!)
                 var next = offset + 4L + len1;
                 return next == mdatEnd || IsRtmdAtSimple(next) || IsExactAudioBoundaryAt(next) || IsValidNaluAt(next, out _, out _, out _);
             }
             if (vidRef.IsHevc && t1 is 32 or 33 or 34 or 39)
                 return IsValidNaluAt(offset + 4L + len1, out _, out _, out _);
-            if (vidRef.IsHevc && t1 is <= 21 && len1 >= 64)
+            if (vidRef.IsHevc && t1 is <= 21 && len1 >= minVclLen)
             {
+                if (allowSmall)
+                    return offset + 6 < mdatEnd && (ReadByte(offset + 6) & 0x80) != 0; // first_slice_segment_in_pic_flag == 1
                 var next = offset + 4L + len1;
                 return next == mdatEnd || IsRtmdAtSimple(next) || IsExactAudioBoundaryAt(next) || IsValidNaluAt(next, out _, out _, out _);
             }
             return false;
         }
 
-        // Le um quadro completo (1 Access Unit: opcional AUD + SEI/SPS/PPS + todos os slices VCL do mesmo quadro).
+        // Le um quadro completo (1 Access Unit: opcional AUD + SEI/SPS/PPS + todos os slices VCL + sufixos SEI/Filler).
         bool TryReadVideoFrame(long start, out int frameSize, out bool isKeyframe)
         {
             frameSize = 0;
@@ -816,12 +896,19 @@ public static class CorruptedMediaRepairer
                 if (!IsValidNaluAt(p, out var len, out var nt, out var hdr0)) break;
                 bool isAud = vidRef.IsHevc ? nt == 35 : nt == 9;
                 bool isParam = vidRef.IsHevc ? nt is 32 or 33 or 34 or 39 : nt is 6 or 7 or 8;
-                bool isIdr = vidRef.IsHevc ? nt is >= 19 and <= 21 : nt == 5;
+                bool isTrailingAux = vidRef.IsHevc ? nt is 38 or 40 : nt == 12; // HEVC FD_NUT/SUFFIX_SEI_NUT ou H.264 Filler Data
+                bool isIdr = vidRef.IsHevc ? nt is >= 16 and <= 21 : nt == 5;
                 bool isVcl = vidRef.IsHevc ? nt <= 21 : nt is 1 or 5;
 
                 if (sawVcl)
                 {
                     if (isAud || isParam) break;
+                    if (isTrailingAux)
+                    {
+                        p += 4L + len;
+                        nalCount++;
+                        continue;
+                    }
                     // Em H.264/HEVC, todos os multi-slices do mesmo quadro tem o mesmo tipo VCL (IDR vs Non-IDR).
                     if (!isVcl || hdr0 != firstVclHdr) break;
                     if (!startedWithAud && !usesAud)
@@ -850,7 +937,15 @@ public static class CorruptedMediaRepairer
             }
 
             if (!sawVcl || p <= start) return false;
-            if (startedWithAud) usesAud = true;
+            if (startedWithAud)
+            {
+                consecutiveAudFrames++;
+                if (consecutiveAudFrames >= 2) usesAud = true;
+            }
+            else
+            {
+                consecutiveAudFrames = 0;
+            }
             frameSize = (int)(p - start);
             return true;
         }
@@ -872,8 +967,10 @@ public static class CorruptedMediaRepairer
                 if (kfIdx > 0) gopFrames.RemoveRange(0, kfIdx);
                 waitForKeyframe = false;
             }
-            // Em fluxos PCM com chunks fixos, um GOP intermediario sem audio valido indica quebra/fragmento no meio -> descarta para manter lip-sync exato!
-            if (isPcmAudio && expectedAudioChunkBytes > 0 && gopAudio is null && !atEof && frames.Count > 0)
+            // Em fluxos RTMD+PCM com audio ativo (audio.Count > 0), um GOP intermediario sem audio valido indica
+            // quebra/fragmento no meio -> descarta para manter lip-sync exato. Se o video nao tem audio algum (audio.Count == 0),
+            // preserva 100% dos quadros de video em vez de descartar o clipe!
+            if (rtmdSize > 0 && isPcmAudio && expectedAudioChunkBytes > 0 && gopAudio is null && !atEof && frames.Count > 0 && audio.Count > 0)
             {
                 gopFrames.Clear();
                 waitForKeyframe = true;
@@ -948,8 +1045,8 @@ public static class CorruptedMediaRepairer
                     continue;
                 }
 
-                // 3. Quadro de video H.264 / HEVC
-                if (IsFrameStartAt(pos) && TryReadVideoFrame(pos, out var fSize, out var isKf))
+                // 3. Quadro de video H.264 / HEVC (permite quadros P/B pequenos >= 4 B quando contiguos ao fluxo)
+                if (IsFrameStartAt(pos, allowSmall: true) && TryReadVideoFrame(pos, out var fSize, out var isKf))
                 {
                     // Se chegou um novo Keyframe IDR enquanto ja havia quadros acumulados (sem audio entre eles), fecha o GOP anterior
                     if (isKf && gopFrames.Count >= vidRef.SamplesPerChunk)
@@ -989,9 +1086,16 @@ public static class CorruptedMediaRepairer
                     }
                 }
 
-                // 5. Resincronizacao segura: avanca ate proximo RTMD compativel ou inicio de quadro H.264/HEVC valido
-                gopFrames.Clear();
-                waitForKeyframe = true;
+                // 5. Resincronizacao segura: em fluxos sem RTMD/PCM (ex.: AAC/iPhone/GoPro/DJI), preserva o GOP valido acumulado antes de pular chunks de audio/metadados!
+                if (!isPcmAudio || rtmdSize == 0)
+                {
+                    FlushGop(null);
+                }
+                else
+                {
+                    gopFrames.Clear();
+                    waitForKeyframe = true;
+                }
                 long syncLimit = Math.Min(mdatEnd, pos + (8L << 20));
                 long synced = -1;
                 for (long q = pos + 1; q < syncLimit; q++)
@@ -1054,6 +1158,7 @@ public static class CorruptedMediaRepairer
         uint timescale = 30000, sampleDelta = 1001;
         int fixedSampleSize = 0, samplesPerChunk = 1, nalLenSize = 4;
         (uint Count, int Offset)[]? cttsPattern = null;
+        byte cttsVersion = 0;
 
         foreach (var (cc, off, size) in EnumerateChildBoxes(buf, start, end))
         {
@@ -1105,6 +1210,7 @@ public static class CorruptedMediaRepairer
                                     }
                                     else if (sc == "ctts" && sSz >= 24)
                                     {
+                                        cttsVersion = buf[sOff + 8];
                                         cttsPattern = ExtractCttsPattern(buf, sOff, sSz);
                                     }
                                 }
@@ -1119,7 +1225,44 @@ public static class CorruptedMediaRepairer
             return null;
         bool isHevc = codec is "hvc1" or "hev1";
         return new(handler, codec, timescale, Math.Max(1u, sampleDelta), fixedSampleSize, nalLenSize, isHevc,
-            Math.Max(1, samplesPerChunk), tkhd, edts, mdhd, hdlr, mediaHdr, dinf, stsd, cttsPattern);
+            Math.Max(1, samplesPerChunk), tkhd, edts, mdhd, hdlr, mediaHdr, dinf, stsd, cttsPattern, cttsVersion);
+    }
+
+    static (bool BigEndian, int MsbOffset) DetectPcmLayout(RefTrack? audRef)
+    {
+        if (audRef is null) return (true, 0);
+        // Descobre endianness e deslocamento dos 2 bytes mais significativos (MSB) no primeiro canal
+        bool bigEndian = audRef.Codec is "twos";
+        int bytesPerChannel = audRef.Codec switch
+        {
+            "in24" => 3,
+            "in32" => 4,
+            _ => 2,
+        };
+        if (audRef.Codec == "lpcm" && audRef.StsdBox.Length >= 80)
+        {
+            // AudioSampleEntry v2 (lpcm): version (+16 no entry), constBitsPerChannel (+56), formatSpecificFlags (+60)
+            int entryOff = 16;
+            if (entryOff + 64 <= audRef.StsdBox.Length)
+            {
+                ushort ver = BinaryPrimitives.ReadUInt16BigEndian(audRef.StsdBox.AsSpan(entryOff + 16, 2));
+                if (ver == 2)
+                {
+                    uint bitsPerCh = BinaryPrimitives.ReadUInt32BigEndian(audRef.StsdBox.AsSpan(entryOff + 56, 4));
+                    uint fmtFlags = BinaryPrimitives.ReadUInt32BigEndian(audRef.StsdBox.AsSpan(entryOff + 60, 4));
+                    bigEndian = (fmtFlags & 0x02u) != 0; // kAudioFormatFlagIsBigEndian
+                    if (bitsPerCh is 16 or 24 or 32) bytesPerChannel = (int)(bitsPerCh / 8);
+                }
+            }
+        }
+        else if (audRef.Codec is "in24" or "in32" && audRef.StsdBox.AsSpan().IndexOf("enda"u8) is >= 4 and var endaIdx && endaIdx + 6 <= audRef.StsdBox.Length)
+        {
+            // Atomo QuickTime 'enda': littleEndian == 1 -> LE, 0 -> BE
+            ushort leFlag = BinaryPrimitives.ReadUInt16BigEndian(audRef.StsdBox.AsSpan(endaIdx + 4, 2));
+            bigEndian = leFlag == 0;
+        }
+        int msbOffset = bigEndian ? 0 : Math.Max(0, bytesPerChannel - 2);
+        return (bigEndian, msbOffset);
     }
 
     static (uint Count, int Offset)[]? ExtractCttsPattern(byte[] buf, int off, int size)
@@ -1136,7 +1279,7 @@ public static class CorruptedMediaRepairer
             int d = BinaryPrimitives.ReadInt32BigEndian(buf.AsSpan(o + 4, 4));
             sample.Add((c, d));
         }
-        // Detecta periodo de repeticao (2..6 entradas)
+        // Detecta periodo exato de repeticao (1..6 entradas); sem periodo exato (ex.: B-pyramid irregular), omite ctts com seguranca!
         for (var period = 1; period <= Math.Min(6, sample.Count / 2); period++)
         {
             var repeats = true;
@@ -1144,7 +1287,7 @@ public static class CorruptedMediaRepairer
                 if (sample[i] != sample[i % period]) { repeats = false; break; }
             if (repeats) return sample.Take(period).ToArray();
         }
-        return sample.Take(Math.Min(2, sample.Count)).ToArray();
+        return sample.Count <= 2 ? sample.ToArray() : null;
     }
 
     static int ReadNalLengthSize(byte[] stsd)
@@ -1188,6 +1331,10 @@ public static class CorruptedMediaRepairer
             {
                 if (pos + 16 > fs.Length || fs.ReadAtLeast(hdr.AsSpan(8, 8), 8, throwOnEndOfStream: false) < 8) break;
                 boxSize = (long)BinaryPrimitives.ReadUInt64BigEndian(hdr.AsSpan(8, 8));
+            }
+            else if (sz32 == 0)
+            {
+                boxSize = fs.Length - pos;
             }
             if (boxSize < 8 || pos + boxSize > fs.Length) break;
             if (cc == targetFourcc && boxSize <= maxBytes)
@@ -1272,7 +1419,7 @@ public static class CorruptedMediaRepairer
                 remaining -= (int)take;
                 pi++;
             }
-            ctts = BuildFullBox("ctts", 0, 0, w =>
+            ctts = BuildFullBox("ctts", vid.CttsVersion, 0, w =>
             {
                 WriteU32(w, (uint)entries.Count);
                 foreach (var (c, d) in entries)
@@ -1426,12 +1573,20 @@ public static class CorruptedMediaRepairer
             var boxOff = elst - 4;
             var ver = copy[boxOff + 8];
             uint entries = BinaryPrimitives.ReadUInt32BigEndian(copy.AsSpan(boxOff + 12, 4));
-            if (entries >= 1)
+            int entrySize = ver == 1 ? 20 : 12;
+            int p = boxOff + 16;
+            for (var i = 0; i < entries && p + entrySize <= copy.Length; i++, p += entrySize)
             {
-                if (ver == 0 && boxOff + 28 <= copy.Length)
-                    BinaryPrimitives.WriteUInt32BigEndian(copy.AsSpan(boxOff + 16, 4), (uint)Math.Min(uint.MaxValue, movieDur));
-                else if (ver == 1 && boxOff + 36 <= copy.Length)
-                    BinaryPrimitives.WriteUInt64BigEndian(copy.AsSpan(boxOff + 16, 8), movieDur);
+                // Pula empty edits (media_time == -1, comum em iPhone/QuickTime/FFmpeg) e atualiza a primeira entrada real de midia!
+                bool isEmptyEdit = ver == 1
+                    ? BinaryPrimitives.ReadInt64BigEndian(copy.AsSpan(p + 8, 8)) == -1L
+                    : BinaryPrimitives.ReadInt32BigEndian(copy.AsSpan(p + 4, 4)) == -1;
+                if (isEmptyEdit) continue;
+                if (ver == 0)
+                    BinaryPrimitives.WriteUInt32BigEndian(copy.AsSpan(p, 4), (uint)Math.Min(uint.MaxValue, movieDur));
+                else if (ver == 1)
+                    BinaryPrimitives.WriteUInt64BigEndian(copy.AsSpan(p, 8), movieDur);
+                break;
             }
         }
         return copy;
@@ -1503,7 +1658,7 @@ public static class CorruptedMediaRepairer
         var data = File.ReadAllBytes(srcPath);
         if (data.Length < 8 || !data.AsSpan(0, 8).SequenceEqual(PngSig))
             return new(srcPath, null, false, "PNG", 0, 0, 0, 0, "assinatura PNG invalida", "invalido");
-        // Caminha chunks validos ate o ponto de truncamento
+        // Caminha chunks validos ate o ponto de truncamento (exige ao menos IHDR integro -> validEnd > 8)
         int validEnd = 8;
         while (validEnd + 12 <= data.Length)
         {
@@ -1511,6 +1666,8 @@ public static class CorruptedMediaRepairer
             if (len > 32u << 20 || validEnd + 12L + len > data.Length) break;
             validEnd += 12 + (int)len;
         }
+        if (validEnd <= 8)
+            return new(srcPath, null, false, "PNG", 0, 0, 0, 0, "cabecalho IHDR do PNG truncado ou ausente", "IHDR ausente");
         using var outFs = new FileStream(outPath, FileMode.CreateNew, FileAccess.Write);
         outFs.Write(data, 0, validEnd);
         outFs.Write(PngIend);
@@ -1520,14 +1677,52 @@ public static class CorruptedMediaRepairer
 
     static RepairResult RepairWav(string srcPath, string outPath)
     {
-        var data = File.ReadAllBytes(srcPath);
-        if (data.Length < 44 || !data.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !data.AsSpan(8, 4).SequenceEqual("WAVE"u8))
+        using var inFs = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20);
+        if (inFs.Length < 44)
+            return new(srcPath, null, false, "WAV", 0, 0, 0, 0, "arquivo WAV muito pequeno", "invalido");
+        var hdr = new byte[12];
+        if (inFs.ReadAtLeast(hdr, 12, throwOnEndOfStream: false) < 12
+            || !hdr.AsSpan(0, 4).SequenceEqual("RIFF"u8)
+            || !hdr.AsSpan(8, 4).SequenceEqual("WAVE"u8))
             return new(srcPath, null, false, "WAV", 0, 0, 0, 0, "cabecalho RIFF/WAVE invalido", "invalido");
-        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(4, 4), (uint)(data.Length - 8));
-        var dataIdx = data.AsSpan().IndexOf("data"u8);
-        if (dataIdx >= 12 && dataIdx + 8 <= data.Length)
-            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(dataIdx + 4, 4), (uint)(data.Length - (dataIdx + 8)));
-        File.WriteAllBytes(outPath, data);
+
+        // Caminha chunks RIFF reais a partir do offset 12 (nunca confunde a palavra 'data' dentro de LIST/INFO!)
+        long dataChunkOff = -1;
+        long pos = 12;
+        var chHdr = new byte[8];
+        var chunks = 0;
+        while (pos + 8 <= inFs.Length && chunks < 256)
+        {
+            inFs.Position = pos;
+            if (inFs.ReadAtLeast(chHdr, 8, throwOnEndOfStream: false) < 8) break;
+            var fourcc = Encoding.ASCII.GetString(chHdr, 0, 4);
+            uint chSz = BinaryPrimitives.ReadUInt32LittleEndian(chHdr.AsSpan(4, 4));
+            if (fourcc == "data")
+            {
+                dataChunkOff = pos;
+                break;
+            }
+            long next = pos + 8L + chSz + (chSz & 1);
+            if (next <= pos || next > inFs.Length) break;
+            pos = next;
+            chunks++;
+        }
+
+        // Copia em streaming (suporta WAV > 2 GB sem OOM) e atualiza tamanhos RIFF e data
+        using var outFs = new FileStream(outPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 20);
+        inFs.Position = 0;
+        inFs.CopyTo(outFs, 1 << 20);
+        var lenBuf = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(lenBuf, (uint)Math.Min(uint.MaxValue, inFs.Length - 8));
+        outFs.Position = 4;
+        outFs.Write(lenBuf);
+        if (dataChunkOff >= 12)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(lenBuf, (uint)Math.Min(uint.MaxValue, inFs.Length - (dataChunkOff + 8)));
+            outFs.Position = dataChunkOff + 4;
+            outFs.Write(lenBuf);
+        }
+        outFs.Flush();
         return new(srcPath, outPath, true, "WAV", 0, 0, 1, 0, "tamanhos RIFF e data recalculados no cabecalho WAV");
     }
 

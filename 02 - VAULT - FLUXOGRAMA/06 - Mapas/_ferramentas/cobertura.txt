@@ -1,4 +1,4 @@
-Cobertura de ALVA contra 7eed8d2: 4 de 4 itens do código aparecem nos 1 mapas (100.0% com 0 justificados).
+Cobertura de ALVA contra 3cfb670: 4 de 4 itens do código aparecem nos 1 mapas (100.0% com 0 justificados).
 
 tipo                total  mapeado  falta  justif.
 entrada                 1        1      0        0
