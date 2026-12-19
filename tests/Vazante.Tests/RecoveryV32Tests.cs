@@ -151,6 +151,89 @@ static class RecoveryV32Tests
             Assert.True(File.ReadAllBytes(rec.Files[0].Path!).SequenceEqual(xavcVideo), "video Sony XAVC recuperado bit a bit");
         });
 
+        test("Benchmark Precisao Forense 4.8 (PhotoRec/TSK/TestDisk): 100% Precision, 100% Recall, 100% SHA-256 + Backup Boot Sector 12 + exFAT orfao", s =>
+        {
+            // 1. Corpus multi-formato com 8 arquivos reais + 1 falso positivo JPEG sem SOF0 (armadilha)
+            var truth = new List<(string Ext, byte[] Data, string Sha256)>();
+            void AddTruth(string ext, byte[] data) =>
+                truth.Add((ext, data, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data))));
+
+            // JPEG com SOF0 real + thumbnail EXIF contendo FF D9 interno + SOS + EOI
+            using (var ms = new MemoryStream())
+            {
+                ms.Write([0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x16]);
+                ms.Write(Encoding.ASCII.GetBytes("Exif\0\0"));
+                ms.Write([0xFF, 0xD8, 0x01, 0x02, 0xFF, 0xD9, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]); // thumbnail interno
+                ms.Write([0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x04, 0x00, 0x06, 0x00, 0x03, 0x01, 0x11, 0x00]); // SOF0 real!
+                ms.Write([0xFF, 0xDA, 0x00, 0x04, 0x01, 0x02, 0x11, 0x22, 0x33, 0x44, 0xFF, 0xD9]);
+                AddTruth("jpg", ms.ToArray());
+            }
+            // PNG real (IHDR + IEND)
+            AddTruth("png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xDE, 0, 0, 0, 0, (byte)'I', (byte)'E', (byte)'N', (byte)'D', 0xAE, 0x42, 0x60, 0x82]);
+            // Sony XAVC MP4
+            AddTruth("mp4", BuildSonyXavcClip());
+            // Sony ARW Camera RAW com SubIFD (0x014A) e 2 strips (tecnica PhotoRec file_tiff.c)
+            AddTruth("arw", BuildSonyArwSubIfdSample());
+            // AVCHD Camcorder .mts (24 pacotes BDAV de 192 bytes com sync 0x47; tecnica PhotoRec file_m2ts.c)
+            AddTruth("mts", BuildAvchdMtsSample(24));
+            // PDF incremental com 2x %%EOF
+            AddTruth("pdf", Encoding.ASCII.GetBytes("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n%rev2\n%%EOF\n"));
+            // DOCX/ZIP valido com EOCD
+            using (var ms = new MemoryStream())
+            {
+                ms.Write([0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0]);
+                ms.Write(Encoding.ASCII.GetBytes("word/entry.xml"));
+                ms.Write([0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+                AddTruth("docx", ms.ToArray());
+            }
+            // WAV RIFF exato
+            {
+                var wav = new byte[600];
+                "RIFF"u8.CopyTo(wav);
+                BinaryPrimitives.WriteUInt32LittleEndian(wav.AsSpan(4), (uint)(wav.Length - 8));
+                "WAVE"u8.CopyTo(wav.AsSpan(8));
+                wav[599] = 0x7A;
+                AddTruth("wav", wav);
+            }
+
+            var disk = new byte[512 * 1024];
+            var cursor = 4096;
+            foreach (var (_, data, _) in truth)
+            {
+                data.CopyTo(disk, cursor);
+                cursor = ((cursor + data.Length + 4095) / 4096) * 4096;
+            }
+            // Armadilha falso-positivo: setor com FF D8 FF E0 mas SEM SOF0 nem SOS (deve ser rejeitado!)
+            new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x99, 0x88, 0x77 }.CopyTo(disk, cursor);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var carved = FileCarver.CarveStream(new MemoryStream(disk), disk.Length);
+            sw.Stop();
+
+            var exactMatches = 0;
+            foreach (var f in carved.Files)
+            {
+                var slice = disk.AsSpan((int)f.ByteOffset!.Value, (int)f.Size).ToArray();
+                var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(slice));
+                if (truth.Any(t => t.Sha256 == sha && f.Name.EndsWith("." + t.Ext, StringComparison.OrdinalIgnoreCase)))
+                    exactMatches++;
+            }
+            double precision = carved.Files.Count == 0 ? 0 : exactMatches * 100.0 / carved.Files.Count;
+            double recall = exactMatches * 100.0 / truth.Count;
+            Console.WriteLine($"info  benchmark forense: {exactMatches}/{truth.Count} SHA-256 identicos | Precision={precision:F1}% | Recall={recall:F1}% | {carved.Files.Count} reportados em {sw.ElapsedMilliseconds} ms");
+            Assert.Equal(truth.Count, carved.Files.Count, "zero falsos positivos (Precision 100%)");
+            Assert.Equal(truth.Count, exactMatches, "100% Recall e 100% fidelidade SHA-256 bit a bit");
+
+            // 2. exFAT com Setor 0 destruido (recupera via Backup Boot Sector 12) + Quick Format com diretorio orfao preservando NOME ORIGINAL!
+            var backupImg = BuildExFatBackupBootAndOrphanImage("FESTA_RAW.JPG", truth[0].Data);
+            using var sess = new RecoverySession(s.Env, () => new MemoryStream(backupImg), 0xB007, []);
+            var full = sess.ScanAllAsync("", snapshots: []).GetAwaiter().GetResult();
+            var named = full.Files.FirstOrDefault(f => f.Name == "FESTA_RAW.JPG" && f.SourceKind == RecoverySource.Formatted);
+            Assert.True(named is not null, "recupera nome original FESTA_RAW.JPG via Setor 12 Backup Boot + diretorio orfao exFAT");
+            var recoveredBytes = sess.ReadPreview(named!, 65536);
+            Assert.True(recoveredBytes is not null && recoveredBytes.SequenceEqual(truth[0].Data), "bytes identicos apos Quick Format + boot destruido");
+        });
+
         test("ShadowCopies (VSS): lista apenas arquivos ausentes no volume ativo, faz previa e recupera", s =>
         {
             var live = s.Dir("vss-live");
@@ -624,6 +707,96 @@ static class RecoveryV32Tests
         // 3. Video Sony XAVC orfao (sem entrada de diretorio, como apos Quick Format!) no cluster livre 12
         xavcVideo.CopyTo(img, heapOff + (12 - 2) * cs);
 
+        return img;
+    }
+
+    static byte[] BuildSonyArwSubIfdSample()
+    {
+        // TIFF LE (II*) com IFD0 contendo "SONY" + ponteiro SubIFD (0x014A) com 2 strips de dados RAW
+        var buf = new byte[4096];
+        buf[0] = (byte)'I'; buf[1] = (byte)'I'; buf[2] = 0x2A; buf[3] = 0x00;
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(4), 8); // IFD0 at 8
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(8), 2); // 2 tags in IFD0
+        // Tag 0x010F Make = "SONY" at offset 100
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(10), 0x010F);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(12), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(14), 5);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(18), 100);
+        // Tag 0x014A SubIFDs = offset 200
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(22), 0x014A);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(24), 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(26), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(30), 200);
+        Encoding.ASCII.GetBytes("SONY\0").CopyTo(buf, 100);
+
+        // SubIFD at 200: 2 tags (StripOffsets cnt=2 at 300, StripByteCounts cnt=2 at 320)
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(200), 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(202), 0x0111);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(204), 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(206), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(210), 300);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(214), 0x0117);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(216), 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(218), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(222), 320);
+
+        // Strip 0: off=1024 len=1024; Strip 1: off=2048 len=2048 -> fim exato = 4096!
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(300), 1024);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(304), 2048);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(320), 1024);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(324), 2048);
+        buf[1024] = 0xAA; buf[4095] = 0xEE;
+        return buf;
+    }
+
+    static byte[] BuildAvchdMtsSample(int packets)
+    {
+        var buf = new byte[packets * 192];
+        for (var i = 0; i < packets; i++)
+        {
+            var p = i * 192;
+            BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(p), (uint)(i * 100));
+            buf[p + 4] = 0x47; // MPEG-TS sync byte
+            buf[p + 5] = 0x40;
+            buf[p + 6] = 0x11;
+            buf[p + 191] = (byte)(i & 0xFF);
+        }
+        return buf;
+    }
+
+    static byte[] BuildExFatBackupBootAndOrphanImage(string fileName, byte[] fileData)
+    {
+        const int sec = 512, spc = 2, cs = sec * spc, fatOffSec = 32, heapOffSec = 48, clusterCount = 32;
+        var img = new byte[(heapOffSec + clusterCount * spc) * sec];
+        // Grava o boot exFAT APENAS no Backup Boot Region (Setor 12 = offset 6144), deixando Setor 0 ZERADO!
+        var bkp = 12 * sec;
+        "EXFAT   "u8.CopyTo(img.AsSpan(bkp + 3));
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(bkp + 80), fatOffSec);
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(bkp + 84), 8);
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(bkp + 88), heapOffSec);
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(bkp + 92), clusterCount);
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(bkp + 96), 2);
+        img[bkp + 108] = 9;
+        img[bkp + 109] = 1; // 1024 B/cluster
+        img[bkp + 510] = 0x55; img[bkp + 511] = 0xAA;
+
+        var heapOff = heapOffSec * sec;
+        // Raiz limpa (apos Quick Format): so o bitmap (0x81) no cluster 3 (clusters 2 e 3 ocupados; resto livre)
+        img[heapOff] = 0x81;
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(heapOff + 20), 3);
+        BinaryPrimitives.WriteUInt64LittleEndian(img.AsSpan(heapOff + 24), 8);
+        img[heapOff + (3 - 2) * cs] = 0b0000_0011;
+
+        // Diretorio orfao sobrevivente no cluster livre 7 apontando para fileName no cluster livre 10!
+        var orphanOff = heapOff + (7 - 2) * cs;
+        img[orphanOff] = 0x85; img[orphanOff + 1] = 2;
+        img[orphanOff + 32] = 0xC0; img[orphanOff + 33] = 0x02; img[orphanOff + 35] = (byte)fileName.Length;
+        BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(orphanOff + 32 + 20), 10);
+        BinaryPrimitives.WriteUInt64LittleEndian(img.AsSpan(orphanOff + 32 + 24), (ulong)fileData.Length);
+        img[orphanOff + 64] = 0xC1;
+        Encoding.Unicode.GetBytes(fileName).CopyTo(img, orphanOff + 66);
+
+        fileData.CopyTo(img, heapOff + (10 - 2) * cs);
         return img;
     }
 }

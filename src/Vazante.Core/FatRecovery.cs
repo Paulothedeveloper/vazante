@@ -269,17 +269,37 @@ public sealed class ExFatParser : IVolumeParser
 
     public int ClusterSize { get; }
     public long TotalClusters => totalClusters;
+    public long HeapOffsetBytes => heapOffsetBytes;
 
     public static bool IsExFatBoot(ReadOnlySpan<byte> boot) =>
         boot.Length >= 512 && boot[510] == 0x55 && boot[511] == 0xAA
         && boot.Slice(3, 8).SequenceEqual("EXFAT   "u8);
 
+    /// <summary>Tenta localizar o boot exFAT principal (setor 0) ou o Backup Boot Region oficial (setor 12, offset 6144; tecnica TestDisk).</summary>
+    public static bool TryReadBoot(Stream volume, out byte[] boot)
+    {
+        boot = new byte[512];
+        volume.Position = 0;
+        if (volume.ReadAtLeast(boot, 512, throwOnEndOfStream: false) == 512 && IsExFatBoot(boot))
+            return true;
+        // Backup Boot Region oficial da especificacao exFAT (setor 12 = 12 * 512 = 6144 bytes)
+        try
+        {
+            if (volume.Length >= 13 * 512)
+            {
+                volume.Position = 12 * 512;
+                if (volume.ReadAtLeast(boot, 512, throwOnEndOfStream: false) == 512 && IsExFatBoot(boot))
+                    return true;
+            }
+        }
+        catch (Exception e) when (e is IOException or ArgumentException) { }
+        return false;
+    }
+
     public ExFatParser(Stream volume)
     {
         this.volume = volume;
-        var boot = new byte[512];
-        volume.Position = 0;
-        if (volume.ReadAtLeast(boot, 512, throwOnEndOfStream: false) < 512 || !IsExFatBoot(boot))
+        if (!TryReadBoot(volume, out var boot))
             throw new InvalidDataException("o volume nao e exFAT");
 
         int secShift = boot[108];
@@ -524,6 +544,100 @@ public sealed class ExFatParser : IVolumeParser
             return new DateTime(year, month, day, hour, min, sec, DateTimeKind.Utc);
         }
         catch (ArgumentOutOfRangeException) { return null; }
+    }
+
+    /// <summary>
+    /// Recuperacao pos-Formatacao Rapida (Quick Format) em exFAT (tecnica The Sleuth Kit / TestDisk / R-Studio):
+    /// varre clusters livres da Cluster Heap em busca de conjuntos de diretorio orfaos (0x85+0xC0+0xC1 ou 0x05+0x40+0x41)
+    /// sobreviventes de pastas antigas (ex.: DCIM/100MSDCF), restaurando NOMES ORIGINAIS, datas e tamanhos exatos!
+    /// </summary>
+    public IReadOnlyList<DeletedFile> ScanOrphanedDirectories(long? maxBytes = null, CancellationToken ct = default)
+    {
+        var results = new List<DeletedFile>();
+        var seen = new HashSet<(uint Cluster, long Size, string Name)>();
+        var buf = new byte[ClusterSize];
+        var probe = new byte[Math.Min(ClusterSize, 512)];
+        var maxClusters = maxBytes is > 0
+            ? Math.Min(totalClusters, Math.Max(1, (maxBytes.Value - heapOffsetBytes) / ClusterSize))
+            : Math.Min(totalClusters, 4096L * 16); // ate 65.536 clusters livres
+
+        for (long lcn = 2; lcn < 2 + maxClusters && results.Count < 25_000; lcn++)
+        {
+            if (ct.IsCancellationRequested) break;
+            if (IsAllocated(lcn) == true) continue;
+            if (!ReadCluster(lcn, buf)) break;
+
+            // Filtro rapido: um cluster de diretorio exFAT contem entradas 0x85/0x05 + 0xC0/0x40 + 0xC1/0x41 nos primeiros 4 KB.
+            var checkLimit = Math.Min(ClusterSize, 16384);
+            for (var off = 0; off + 96 <= checkLimit; off += 32)
+            {
+                var type = buf[off];
+                if (type is not (0x85 or 0x05)) continue;
+                int secondary = buf[off + 1];
+                if (secondary is < 2 or > 18 || off + (1 + secondary) * 32 > ClusterSize) continue;
+                ushort fileAttrs = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off + 4));
+                if ((fileAttrs & 0x10) != 0) continue; // pula subpastas; queremos os arquivos com nome/cluster
+
+                var streamOff = off + 32;
+                if ((buf[streamOff] & 0x7F) != 0x40) continue;
+                int nameLen = buf[streamOff + 3];
+                if (nameLen is < 3 or > 255) continue;
+                var firstCluster = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(streamOff + 20));
+                var dataLen = (long)BinaryPrimitives.ReadUInt64LittleEndian(buf.AsSpan(streamOff + 24));
+                if (firstCluster < 2 || firstCluster >= totalClusters + 2) continue;
+                if (dataLen <= 0 || dataLen > totalClusters * ClusterSize) continue;
+                if (IsAllocated(firstCluster) == true) continue;
+
+                var sb = new StringBuilder(nameLen);
+                var validNameEntries = true;
+                for (var s = 2; s <= secondary; s++)
+                {
+                    var nOff = off + s * 32;
+                    if ((buf[nOff] & 0x7F) != 0x41) { validNameEntries = false; break; }
+                    sb.Append(Encoding.Unicode.GetString(buf, nOff + 2, 30));
+                }
+                if (!validNameEntries) continue;
+                var name = sb.Length > nameLen ? sb.ToString(0, nameLen) : sb.ToString().TrimEnd('\0');
+                if (!IsPlausibleOrphanFileName(name)) continue;
+
+                if (!seen.Add((firstCluster, dataLen, name))) { off += secondary * 32; continue; }
+
+                var modTime = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off + 12));
+                var modDate = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off + 14));
+                var modified = ExFatDosDateTime(modDate, modTime);
+                var needed = (dataLen + ClusterSize - 1) / ClusterSize;
+                var (state, trimZero) = AssessExFat(firstCluster, dataLen, needed, probe);
+                var byteOffset = heapOffsetBytes + (firstCluster - 2L) * ClusterSize;
+                results.Add(new DeletedFile(
+                    Record: ((long)lcn << 16) | (uint)off,
+                    Name: name,
+                    Folder: "_formatado-exfat",
+                    Size: dataLen,
+                    Initialized: dataLen,
+                    ModifiedUtc: modified,
+                    Resident: null,
+                    Runs: [new(firstCluster, needed)],
+                    State: state,
+                    TrimZeroed: trimZero,
+                    SourceKind: RecoverySource.Formatted,
+                    DirectPath: null,
+                    ByteOffset: byteOffset));
+                off += secondary * 32;
+            }
+        }
+        return results;
+    }
+
+    static bool IsPlausibleOrphanFileName(string name)
+    {
+        if (name.Length < 3 || name.Length > 200) return false;
+        var dot = name.LastIndexOf('.');
+        if (dot <= 0 || dot >= name.Length - 1 || name.Length - dot > 8) return false;
+        foreach (var ch in name)
+        {
+            if (char.IsControl(ch) || ch is '<' or '>' or ':' or '"' or '/' or '\\' or '|' or '?' or '*') return false;
+        }
+        return true;
     }
 
     (Recoverability State, bool TrimZeroed) AssessExFat(uint firstCluster, long size, long needed, byte[] probe)

@@ -56,8 +56,9 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     internal RecoverySession? session;
     internal IReadOnlyList<DeletedFile>? found;
     IReadOnlyList<Disk> volumes = [];
+    IReadOnlyList<string> mtpDevices = [];
     bool volumesRead;
-    char? activeDrive;
+    string? activeTarget;
     ScanPreset preset = ScanPreset.Auto;
     string filter = "";
     string categoryFilter = "";
@@ -67,6 +68,19 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     IconViewSize iconSize = Settings.LoadPrefs(shell.Data.Env).DefaultIconSize;
     readonly Dictionary<DeletedFile, FileIntegrity> verified = [];
     readonly Dictionary<DeletedFile, ImageSource?> thumbCache = [];
+
+    // Leitura ao vivo: exibe os arquivos recem-lidos em tempo real sem esconder a lista atras de esqueleto vazio.
+    CancellationTokenSource? liveCts;
+    bool liveScanning;
+    ForensicScanProgress? liveProg;
+    readonly List<DeletedFile> liveItems = [];
+    long lastLiveUiTick;
+    ProgressBar? liveBar;
+    TextBlock? liveTitleText, liveStatsText;
+    ContentControl? asideHost;
+    DeletedFile? inspectedFile;
+
+    internal override bool Pending => liveScanning;
 
     internal void ApplySavedPrefs()
     {
@@ -88,10 +102,11 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         if (Shell.Mode == StartMode.Recovery && !volumesRead && !Loading) _ = ReadVolumes();
     }
 
-    Task ReadVolumes() => Load(ct => Task.Run(Data.RecoveryDisks, ct), disks =>
+    Task ReadVolumes() => Load(ct => Task.Run(() => (Disks: Data.RecoveryDisks(), Mtp: Data.MtpDevices()), ct), res =>
     {
         volumesRead = true;
-        volumes = disks
+        mtpDevices = res.Mtp;
+        volumes = res.Disks
             .Where(d => SupportedFormats.Any(f => d.Format.Equals(f, StringComparison.OrdinalIgnoreCase)))
             .OrderBy(d => d.Type == DriveType.Removable || d.Format.Equals("RAW", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
             .ThenBy(d => d.Root, StringComparer.OrdinalIgnoreCase)
@@ -104,7 +119,12 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 
     void BackToDrives()
     {
+        liveCts?.Cancel();
+        liveScanning = false;
+        liveProg = null;
+        liveItems.Clear();
         found = null;
+        inspectedFile = null;
         Notice = null;
         folderFilter = "";
         filter = "";
@@ -219,9 +239,9 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     {
         if (Shell.Mode != StartMode.Recovery) yield break;
         if (found is null) yield break;
-        yield return Ui.Button("rc.back", Loc.T("rc.drives"), BackToDrives, enabled: !Shell.Busy);
+        yield return Ui.Button("rc.back", Loc.T("rc.drives"), BackToDrives, enabled: !Shell.Busy && !liveScanning);
         if (volumes.Count > 0) yield return BuildDriveMenu();
-        if (activeDrive is not null || volumes.Count > 0) yield return BuildModesMenu();
+        if (activeTarget is not null || volumes.Count > 0) yield return BuildModesMenu();
         if (found.Count == 0) yield break;
         var box = Ui.Search(Loc.T("rc.search"), filter, text => { filter = text; ApplyFilter(); });
         box.Width = 200;
@@ -229,7 +249,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         yield return folderBtn = BuildFolderMenu();
         yield return typeBtn = BuildCategoryMenu();
         yield return sourceBtn = BuildSourceMenu();
-        yield return verifyBtn = Ui.Button("rc.verify", Loc.T("rc.verify"), () => { _ = VerifyVisible(); }, enabled: !Shell.Busy);
+        yield return verifyBtn = Ui.Button("rc.verify", Loc.T("rc.verify"), () => { _ = VerifyVisible(); }, enabled: !Shell.Busy && !liveScanning);
         yield return preview = Ui.Button("rc.preview", Loc.T("rc.preview"), () => { _ = ShowPreview(); });
         preview.Offer(false);
         yield return toggle = Ui.Button("rc.toggle", Loc.T("sel.all"), ToggleAll);
@@ -243,22 +263,27 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         foreach (var disk in volumes)
         {
             var root = disk.Root;
-            var label = $"{root} ({disk.Format}, {Loc.Bytes(disk.Total)})";
+            var label = $"{ShortTargetName(root)} ({disk.Format}, {Loc.Bytes(disk.Total)})";
             var item = new MenuItem { Header = label };
-            item.Click += (_, _) => { _ = Scan(root[0]); };
+            item.Click += (_, _) => { _ = ScanTarget(root); };
             menu.Items.Add(item);
         }
-        var current = activeDrive is { } ch ? ch + @":\" : volumes[0].Root;
+        var current = activeTarget is { } t ? ShortTargetName(t) : ShortTargetName(volumes[0].Root);
         var btnLabel = Loc.T("rc.drive", current);
         Button? btn = null;
         btn = Ui.Button("rc.drive", btnLabel, () =>
         {
             menu.PlacementTarget = btn;
             menu.IsOpen = true;
-        }, enabled: !Shell.Busy);
+        }, enabled: !Shell.Busy && !liveScanning);
         btn.ContextMenu = menu;
         return btn;
     }
+
+    static string ShortTargetName(string target) =>
+        target.StartsWith(@"\\.\PhysicalDrive", StringComparison.OrdinalIgnoreCase)
+            ? "Disk " + target[@"\\.\PhysicalDrive".Length..]
+            : target;
 
     Button BuildModesMenu()
     {
@@ -281,7 +306,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         {
             menu.PlacementTarget = btn;
             menu.IsOpen = true;
-        }, enabled: !Shell.Busy);
+        }, enabled: !Shell.Busy && !liveScanning);
         btn.ContextMenu = menu;
         return btn;
     }
@@ -449,11 +474,212 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         if (summary is null || list is null) return;
         var visible = list.Items.Cast<Row>().Select(r => (DeletedFile)r.Tag!).ToList();
         var good = visible.Count(f => f.State == Recoverability.Good && !f.TrimZeroed);
-        var partial = visible.Count(f => f.State == Recoverability.Partial && !f.TrimZeroed);
+        var intactPct = visible.Count == 0 ? 0 : (int)Math.Round(good * 100.0 / visible.Count);
         var bytes = visible.Sum(f => f.Size);
-        var text = Loc.T("rc.summary", Loc.Number(visible.Count), Loc.Number(good), Loc.Number(partial), Loc.Bytes(bytes));
+        var text = Loc.T("rc.summary.prec", Loc.Number(visible.Count), intactPct.ToString(), Loc.Number(good), Loc.Bytes(bytes));
         summary.Text = text;
         summary.ToolTip = text;
+    }
+
+    protected override UIElement? Aside()
+    {
+        asideHost = null;
+        if (Shell.Mode != StartMode.Recovery || found is not { Count: > 0 }) return null;
+        var w = Shell.ActualWidth > 0 ? Shell.ActualWidth : Shell.Width;
+        if (w < 1160) return null;
+
+        asideHost = new ContentControl
+        {
+            Focusable = false,
+            Margin = new(0, 10, 24, 16),
+            Content = BuildInspectorCard(inspectedFile),
+        };
+        return asideHost;
+    }
+
+    void RefreshInspector(DeletedFile? single)
+    {
+        inspectedFile = single;
+        if (asideHost is not null)
+            asideHost.Content = BuildInspectorCard(single);
+    }
+
+    Border BuildInspectorCard(DeletedFile? file)
+    {
+        var body = new StackPanel();
+        if (file is null)
+        {
+            var hint = Ui.Wrap(Loc.T("rc.insp.empty"), Ui.Small, "Texto2");
+            hint.VerticalAlignment = VerticalAlignment.Center;
+            body.Children.Add(hint);
+        }
+        else
+        {
+            var title = Ui.Wrap(file.Name, Ui.Lead);
+            title.FontWeight = FontWeights.SemiBold;
+            title.Margin = new(0, 0, 0, 6);
+            body.Children.Add(title);
+
+            var (stateText, stateColor) = DescribeState(file);
+            var badge = Ui.MonoLine($"{stateText} · {Loc.Bytes(file.Size)}", Ui.Small, stateColor, FontWeights.SemiBold);
+            badge.Margin = new(0, 0, 0, 12);
+            body.Children.Add(badge);
+
+            // Previa em memoria (imagem real ou assinatura/hex)
+            var thumb = TryInspectorImage(file);
+            if (thumb is not null)
+            {
+                body.Children.Add(new Border
+                {
+                    Background = Ui.Brush("Fundo"),
+                    BorderBrush = Ui.Brush("Borda"),
+                    BorderThickness = new(1),
+                    CornerRadius = new(10),
+                    Padding = new(8),
+                    Margin = new(0, 0, 0, 12),
+                    Child = new Image { Source = thumb, MaxHeight = 180, Stretch = Stretch.Uniform },
+                });
+            }
+
+            void Meta(string text)
+            {
+                var t = Ui.Wrap(text, Ui.Small, "Texto2");
+                t.Margin = new(0, 0, 0, 4);
+                body.Children.Add(t);
+            }
+            Meta(Loc.T("rc.insp.source", file.SourceKind.ToString()));
+            if (!string.IsNullOrWhiteSpace(file.Folder)) Meta(Loc.T("rc.insp.folder", file.Folder));
+            if (file.ModifiedUtc is { } dt) Meta(Loc.T("rc.insp.date", Loc.Date(dt)));
+
+            var btns = new StackPanel { Margin = new(0, 12, 0, 0) };
+            if (CanPreview(file))
+            {
+                var bPrev = Ui.Button("rc.insp.preview", Loc.T("rc.preview"), () => { _ = ShowPreview(file); }, enabled: !Shell.Busy);
+                bPrev.HorizontalAlignment = HorizontalAlignment.Stretch;
+                bPrev.Margin = new(0, 0, 0, 8);
+                btns.Children.Add(bPrev);
+            }
+            if (file.State != Recoverability.Lost && !file.TrimZeroed)
+            {
+                var bRec = Ui.Button("rc.insp.recover", Loc.T("rc.insp.recover1"), () => { _ = Recover(preserveStructure: true, fallback: file); }, enabled: !Shell.Busy && !liveScanning);
+                bRec.HorizontalAlignment = HorizontalAlignment.Stretch;
+                bRec.Margin = new(0);
+                btns.Children.Add(bRec);
+            }
+            body.Children.Add(btns);
+        }
+
+        return new Border
+        {
+            Background = Ui.Brush("Painel"),
+            BorderBrush = Ui.Brush("Borda"),
+            BorderThickness = new(1),
+            CornerRadius = new(14),
+            Padding = new(16),
+            VerticalAlignment = VerticalAlignment.Top,
+            SnapsToDevicePixels = true,
+            Child = body,
+        };
+    }
+
+    ImageSource? TryInspectorImage(DeletedFile f)
+    {
+        if (!CanPreview(f) || f.Size > MaxThumbFileBytes || !PreviewImageExts.Contains(Path.GetExtension(f.Name))) return null;
+        try
+        {
+            var bytes = session is not null ? session.ReadPreview(f, 1 << 20) : f.Resident;
+            if (bytes is not { Length: > 16 }) return null;
+            using var ms = new MemoryStream(bytes, writable: false);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.StreamSource = ms;
+            bmp.DecodePixelWidth = 280;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch (Exception) { return null; }
+    }
+
+    UIElement? BuildLiveScanBar()
+    {
+        liveBar = null;
+        liveTitleText = null;
+        liveStatsText = null;
+        if (!liveScanning) return null;
+
+        var p = liveProg ?? new ForensicScanProgress(0, 1, found?.Count ?? 0, 0, 0);
+        var pct = p.TotalBytes > 0 ? Math.Clamp((int)Math.Round(p.BytesRead * 100.0 / p.TotalBytes), 0, 100) : 0;
+        var tgt = activeTarget is { } t ? ShortTargetName(t) : "";
+        var curCount = found?.Count ?? p.FilesFound;
+        var goodCount = found?.Count(f => f.State == Recoverability.Good && !f.TrimZeroed) ?? curCount;
+        var intactPct = curCount > 0 ? (int)Math.Round(goodCount * 100.0 / curCount) : 100;
+
+        liveTitleText = Ui.Line(Loc.T("rc.live.title", tgt, pct.ToString(), Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes)), Ui.Small, "Texto", FontWeights.SemiBold);
+        liveStatsText = Ui.MonoLine(Loc.T("rc.live.stats", Loc.Number(curCount), intactPct.ToString(), Loc.Bytes((long)p.BytesPerSecond), ((int)Math.Round(p.ZeroPercent)).ToString()), Ui.Small, "Texto2");
+        liveStatsText.Margin = new(0, 2, 0, 8);
+
+        liveBar = new ProgressBar
+        {
+            IsIndeterminate = p.TotalBytes <= 0 && Shell.Animate,
+            Minimum = 0,
+            Maximum = 1,
+            Value = p.TotalBytes > 0 ? Math.Clamp((double)p.BytesRead / p.TotalBytes, 0, 1) : 0,
+            Height = 6,
+        };
+
+        var stopBtn = Ui.Button("rc.live.stop", Loc.T("rc.live.stop"), () => liveCts?.Cancel());
+        stopBtn.Margin = new(12, 0, 0, 0);
+        stopBtn.VerticalAlignment = VerticalAlignment.Center;
+
+        var left = new StackPanel();
+        left.Children.Add(liveTitleText);
+        left.Children.Add(liveStatsText);
+        left.Children.Add(liveBar);
+
+        return new Border
+        {
+            Background = Ui.Brush("Painel"),
+            BorderBrush = Ui.Brush("Cobre"),
+            BorderThickness = new(1),
+            CornerRadius = new(12),
+            Padding = new(14, 10, 14, 10),
+            Margin = new(0, 0, 0, 10),
+            Child = Ui.Fill(stopBtn.Dock(Dock.Right), left),
+        };
+    }
+
+    UIElement? BuildActiveCategoryStrip(IReadOnlyList<DeletedFile> items)
+    {
+        if (items.Count == 0) return null;
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var rawCount = 0;
+        foreach (var f in items)
+        {
+            var cat = FileCategory(f.Name);
+            counts[cat] = counts.TryGetValue(cat, out var n) ? n + 1 : 1;
+            if (CameraRawExts.Contains(Path.GetExtension(f.Name))) rawCount++;
+        }
+
+        // So exibe categorias que realmente tiveram arquivos lidos!
+        var active = new List<(string Id, string Label)>();
+        active.Add(("", $"{Loc.T("filter.all")} ({Loc.Number(items.Count)})"));
+        foreach (var (id, key) in Categories.Skip(1))
+        {
+            var c = id == "raw" ? rawCount : (counts.TryGetValue(id, out var n) ? n : 0);
+            if (c > 0) active.Add((id, $"{Loc.T(key)} ({Loc.Number(c)})"));
+        }
+        if (active.Count <= 2) return null;
+
+        var wrap = new WrapPanel { Margin = new(0, 0, 0, 8) };
+        foreach (var (id, lbl) in active)
+        {
+            var captured = id;
+            var chip = Ui.Tab("rc.chip." + (id.Length == 0 ? "all" : id), lbl, "rcchip", categoryFilter == id, () => SetCategory(captured), "Modo");
+            wrap.Children.Add(chip);
+        }
+        return wrap;
     }
 
     protected override UIElement Body()
@@ -461,14 +687,24 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         list = null;
         summary = null;
         if (Shell.Mode != StartMode.Recovery) return Closed();
-        if (found is null)
+        if (found is null && !liveScanning)
             return volumesRead && volumes.Count == 0
                 ? Ui.Empty(Loc.T("rc.nontfs"), Ui.Button("refresh", Loc.T("refresh"), () => { _ = ReadVolumes(); }, "Primario"))
                 : BuildDriveGrid();
-        if (found.Count == 0)
+
+        var liveBanner = BuildLiveScanBar();
+        if (found is not { Count: > 0 })
+        {
+            if (liveScanning && liveBanner is not null)
+            {
+                var wait = Ui.Wrap(Loc.T("rc.live.waiting"), Ui.Small, "Texto2");
+                wait.Margin = new(0, 12, 0, 0);
+                return Ui.Fill(liveBanner.Dock(Dock.Top), wait);
+            }
             return Ui.Empty(Loc.T("rc.none.hint"),
                 Ui.Button("rc.try.deep", Loc.T("rc.full"), () => { _ = ScanAll(); }, "Primario", !Shell.Busy),
                 Ui.Button("rc.back2", Loc.T("rc.drives"), BackToDrives, enabled: !Shell.Busy));
+        }
 
         var (badgeW, badgeH) = Ui.IconDimensions(iconSize, true);
         list = Ui.List(Loc.T("nav.recovery"), found.Select(f =>
@@ -494,7 +730,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
                 SortValue = f.Size,
                 Tag = f,
             };
-        }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.state", 172), extra: ("col.modified", 156), value: ("col.size", 116), checks: true));
+        }).ToList(), new Cols("col.name", detail: ("col.folder", 0), info: ("col.state", 156), extra: ("col.modified", 142), value: ("col.size", 104), checks: true));
 
         if (iconSize == IconViewSize.Large)
         {
@@ -506,14 +742,16 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         var current = list;
         current.SelectionChanged += (_, _) =>
         {
-            recover!.Content = Loc.T("rc.recover", Loc.Number(current.SelectedItems.Count));
-            AutomationProperties.SetName(recover, (string)recover.Content);
-            recover.Offer(current.SelectedItems.Count > 0 && !Shell.Busy);
-            if (preview is not null)
+            var single = current.SelectedItems.Count == 1 ? (current.SelectedItems[0] as Row)?.Tag as DeletedFile : null;
+            RefreshInspector(single);
+            if (recover is not null)
             {
-                var single = current.SelectedItems.Count == 1 ? (current.SelectedItems[0] as Row)?.Tag as DeletedFile : null;
-                preview.Offer(single is not null && CanPreview(single) && !Shell.Busy);
+                recover.Content = Loc.T("rc.recover", Loc.Number(current.SelectedItems.Count));
+                AutomationProperties.SetName(recover, (string)recover.Content);
+                recover.Offer(current.SelectedItems.Count > 0 && !Shell.Busy && !liveScanning);
             }
+            if (preview is not null)
+                preview.Offer(single is not null && CanPreview(single) && !Shell.Busy);
             if (toggle is not null)
             {
                 var label = Loc.T(current.Items.Count > 0 && current.SelectedItems.Count == current.Items.Count ? "sel.none" : "sel.all");
@@ -540,7 +778,12 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         summary = Ui.MonoLine("", Ui.Small, "Texto2", FontWeights.Medium);
         summary.Margin = new(0, 0, 0, 8);
         UpdateSummary();
-        return Ui.Fill(summary.Dock(Dock.Top), current);
+
+        var topStack = new StackPanel();
+        if (liveBanner is not null) topStack.Children.Add(liveBanner);
+        if (BuildActiveCategoryStrip(found) is { } strip) topStack.Children.Add(strip);
+        topStack.Children.Add(summary);
+        return Ui.Fill(topStack.Dock(Dock.Top), current);
     }
 
     internal ContextMenu? BuildContextMenu(Row? row)
@@ -652,6 +895,21 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             cards.Children.Add(BuildDriveCard(disk, primary: volumes.Count == 1));
         root.Children.Add(cards);
 
+        if (mtpDevices.Count > 0)
+        {
+            var mtpCard = new Border
+            {
+                Background = Ui.Brush("Painel"),
+                BorderBrush = Ui.Brush("Borda"),
+                BorderThickness = new(1),
+                CornerRadius = new(12),
+                Padding = new(14, 10, 14, 10),
+                Margin = new(0, 8, 0, 0),
+                Child = Ui.Wrap(Loc.T("rc.mtp.notice", string.Join(", ", mtpDevices.Take(3))), Ui.Small, "Texto2"),
+            };
+            root.Children.Add(mtpCard);
+        }
+
         return new ScrollViewer
         {
             Content = root,
@@ -665,9 +923,11 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     {
         var isRemovable = disk.Type == DriveType.Removable;
         var isRaw = disk.Format.Equals("RAW", StringComparison.OrdinalIgnoreCase);
+        var isPhys = disk.Root.StartsWith(@"\\.\PhysicalDrive", StringComparison.OrdinalIgnoreCase);
+        var displayRoot = ShortTargetName(disk.Root);
         var label = !string.IsNullOrWhiteSpace(disk.Label)
             ? disk.Label
-            : isRaw ? "RAW" : isRemovable ? Loc.T("rc.media.sd") : Loc.T("rc.media.fixed");
+            : isPhys ? Loc.T("rc.media.rawdisk") : isRaw ? "RAW" : isRemovable ? Loc.T("rc.media.sd") : Loc.T("rc.media.fixed");
 
         var header = new DockPanel { Margin = new(0, 0, 0, 10) };
         var fsBadge = new Border
@@ -689,7 +949,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         ico.VerticalAlignment = VerticalAlignment.Center;
         leftHead.Children.Add(ico.Dock(Dock.Left));
 
-        var titleBlock = Ui.Line($"{disk.Root}  {label}", Ui.Lead, weight: FontWeights.SemiBold);
+        var titleBlock = Ui.Line($"{displayRoot}  {label}", Ui.Lead, weight: FontWeights.SemiBold);
         titleBlock.VerticalAlignment = VerticalAlignment.Center;
         leftHead.Children.Add(titleBlock);
         header.Children.Add(leftHead);
@@ -719,7 +979,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         var modeLine = Ui.Line(modeDesc, Ui.Small, "Texto2");
         modeLine.Margin = new(0, 0, 0, 12);
 
-        var scanBtn = Ui.Button("scan." + disk.Root, Loc.T("rc.scan", disk.Root), () => { _ = Scan(disk.Root[0]); }, primary ? "Primario" : null, !Shell.Busy);
+        var scanBtn = Ui.Button("scan." + disk.Root, Loc.T("rc.scan", displayRoot), () => { _ = ScanTarget(disk.Root); }, primary ? "Primario" : null, !Shell.Busy);
         scanBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
         scanBtn.Margin = new(0);
         if (!primary)
@@ -775,18 +1035,30 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         return ScanPreset.Quick;
     }
 
-    async Task Scan(char letter)
+    RecoverySession OpenSessionFor(string target) =>
+        Data.OpenRecoveryTarget is not null && target.StartsWith(@"\\.\PhysicalDrive", StringComparison.OrdinalIgnoreCase)
+            ? Data.OpenRecoveryTarget(target)
+            : Data.OpenRecovery(target[0]);
+
+    Task Scan(char letter) => ScanTarget(letter + @":\");
+
+    async Task ScanTarget(string target)
     {
-        if (!await Shell.Confirm(() => Loc.T("rc.trim.title", letter + ":"), () => Ui.Wrap(Loc.T("rc.trim.body")), "rc.trim.go")) return;
+        var shortName = ShortTargetName(target).TrimEnd('\\');
+        if (!await Shell.Confirm(() => Loc.T("rc.trim.title", shortName), () => Ui.Wrap(Loc.T("rc.trim.body")), "rc.trim.go")) return;
         Notice = null;
         found = null;
+        inspectedFile = null;
         folderFilter = "";
+        categoryFilter = "";
+        sourceFilter = "";
+        stateFilter = null;
         verified.Clear();
         thumbCache.Clear();
-        activeDrive = letter;
+        activeTarget = target;
         session?.Dispose();
         session = null;
-        var disk = volumes.FirstOrDefault(v => char.ToUpperInvariant(v.Root[0]) == char.ToUpperInvariant(letter));
+        var disk = volumes.FirstOrDefault(v => v.Root.Equals(target, StringComparison.OrdinalIgnoreCase));
         var effective = EffectivePresetFor(disk);
         if (effective == ScanPreset.Formatted)
         {
@@ -800,73 +1072,138 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         }
         await Load(ct =>
         {
-            session ??= Data.OpenRecovery(letter);
+            session ??= OpenSessionFor(target);
             var progress = new Progress<long>(n => SetProgress(() => Loc.T("rc.reading", Loc.Number(n))));
             return session.ScanAsync(progress, ct);
         }, r => found = r, abandon: false);
     }
 
-    internal async Task ScanAll()
+    async Task RunLiveForensicAsync(Func<RecoverySession, IProgress<ForensicScanProgress>, CancellationToken, Task<ForensicScanResult>> runner, bool mergeExisting)
     {
-        var letter = activeDrive ?? (volumes.Count > 0 ? volumes[0].Root[0] : (char?)null);
-        if (letter is null || Shell.Busy) return;
+        var target = activeTarget ?? (volumes.Count > 0 ? volumes[0].Root : null);
+        if (target is null || Shell.Busy || liveScanning) return;
         Notice = null;
-        verified.Clear();
-        thumbCache.Clear();
-        var liveRoot = letter.Value + @":\";
-        var snaps = Data.ShadowSnapshots();
-        await Load(ct =>
+        if (!mergeExisting)
         {
-            session ??= Data.OpenRecovery(letter.Value);
-            var progress = new Progress<ForensicScanProgress>(p => SetProgress(() =>
-                Loc.T("rc.formatted.reading", Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes), Loc.Number(p.FilesFound), ((int)Math.Round(p.ZeroPercent)).ToString()),
-                p.TotalBytes > 0 ? (double)p.BytesRead / p.TotalBytes : null));
-            return session.ScanAllAsync(liveRoot, snaps, progress, ct);
-        }, res =>
+            verified.Clear();
+            thumbCache.Clear();
+            inspectedFile = null;
+            liveItems.Clear();
+        }
+        else
         {
-            found = res.Files;
+            liveItems.Clear();
+            if (found is not null) liveItems.AddRange(found);
+        }
+
+        var seenLive = liveItems.Select(e => (e.ByteOffset ?? -1L, e.Size, e.Name)).ToHashSet();
+        found = liveItems.ToList();
+        liveCts?.Dispose();
+        liveCts = new CancellationTokenSource();
+        var ct = liveCts.Token;
+        liveScanning = true;
+        liveProg = null;
+        lastLiveUiTick = 0;
+        Render();
+
+        try
+        {
+            session ??= OpenSessionFor(target);
+            var progress = new Progress<ForensicScanProgress>(p =>
+            {
+                if (!liveScanning) return;
+                liveProg = p;
+                var added = false;
+                if (p.NewFiles is { Count: > 0 })
+                {
+                    foreach (var nf in p.NewFiles)
+                        if (seenLive.Add((nf.ByteOffset ?? -1L, nf.Size, nf.Name)))
+                        {
+                            liveItems.Add(nf);
+                            added = true;
+                        }
+                }
+                var now = Environment.TickCount64;
+                if (added && now - lastLiveUiTick >= 450)
+                {
+                    lastLiveUiTick = now;
+                    found = liveItems.ToList();
+                    Render();
+                }
+                else if (now - lastLiveUiTick >= 150)
+                {
+                    UpdateLiveBarInPlace(p);
+                }
+            });
+
+            var res = await runner(session, progress, ct);
+            var finalList = mergeExisting ? liveItems.ToList() : new List<DeletedFile>(res.Files.Count);
+            var seenFinal = finalList.Select(e => (e.ByteOffset ?? -1L, e.Size, e.Name)).ToHashSet();
+            foreach (var item in res.Files)
+                if (seenFinal.Add((item.ByteOffset ?? -1L, item.Size, item.Name))) finalList.Add(item);
+
+            found = finalList;
             if (res.Cancelled)
-                Notice = new(() => Loc.T("rc.partial.stopped", Loc.Number(res.Files.Count)));
+                Notice = new(() => Loc.T("rc.partial.stopped", Loc.Number(finalList.Count)));
             else if (res.TrimSuspected)
                 Notice = new(() => Loc.T("rc.trim.allzero", ((int)Math.Round(res.ZeroPercent)).ToString()), Failed: true);
-        }, abandon: false, stopButtonKey: "rc.stop");
+        }
+        catch (OperationCanceledException)
+        {
+            found = liveItems.ToList();
+            Notice = new(() => Loc.T("rc.partial.stopped", Loc.Number(liveItems.Count)));
+        }
+        catch (Exception e)
+        {
+            CrashLog.Write(Data.Env, e);
+            Notice = new(() => Loc.T("error", Loc.Reason(Describe(e))), Failed: true);
+        }
+        finally
+        {
+            liveScanning = false;
+            liveProg = null;
+            Render();
+        }
     }
 
-    internal async Task ScanFormatted()
+    void UpdateLiveBarInPlace(ForensicScanProgress p)
     {
-        var letter = activeDrive ?? (volumes.Count > 0 ? volumes[0].Root[0] : (char?)null);
-        if (letter is null || Shell.Busy) return;
-        Notice = null;
-        var existing = found?.ToList() ?? [];
-        await Load(ct =>
+        if (liveBar is null || liveTitleText is null || liveStatsText is null) return;
+        var pct = p.TotalBytes > 0 ? Math.Clamp((int)Math.Round(p.BytesRead * 100.0 / p.TotalBytes), 0, 100) : 0;
+        var tgt = activeTarget is { } t ? ShortTargetName(t) : "";
+        var curCount = Math.Max(liveItems.Count, p.FilesFound);
+        var goodCount = liveItems.Count > 0 ? liveItems.Count(f => f.State == Recoverability.Good && !f.TrimZeroed) : curCount;
+        var intactPct = curCount > 0 ? (int)Math.Round(goodCount * 100.0 / curCount) : 100;
+        liveTitleText.Text = Loc.T("rc.live.title", tgt, pct.ToString(), Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes));
+        liveStatsText.Text = Loc.T("rc.live.stats", Loc.Number(curCount), intactPct.ToString(), Loc.Bytes((long)p.BytesPerSecond), ((int)Math.Round(p.ZeroPercent)).ToString());
+        if (p.TotalBytes > 0)
         {
-            session ??= Data.OpenRecovery(letter.Value);
-            var progress = new Progress<ForensicScanProgress>(p => SetProgress(() =>
-                Loc.T("rc.formatted.reading", Loc.Bytes(p.BytesRead), Loc.Bytes(p.TotalBytes), Loc.Number(p.FilesFound), ((int)Math.Round(p.ZeroPercent)).ToString()),
-                p.TotalBytes > 0 ? (double)p.BytesRead / p.TotalBytes : null));
-            return session.ScanFormattedAsync(progress, ct);
-        }, res =>
-        {
-            var seen = existing.Select(e => (e.ByteOffset ?? -1L, e.Size, e.Name)).ToHashSet();
-            foreach (var item in res.Files)
-                if (seen.Add((item.ByteOffset ?? -1L, item.Size, item.Name))) existing.Add(item);
-            found = existing;
-            if (res.Cancelled)
-                Notice = new(() => Loc.T("rc.partial.stopped", Loc.Number(existing.Count)));
-            else if (res.TrimSuspected)
-                Notice = new(() => Loc.T("rc.trim.allzero", ((int)Math.Round(res.ZeroPercent)).ToString()), Failed: true);
-        }, abandon: false, stopButtonKey: "rc.stop");
+            liveBar.IsIndeterminate = false;
+            liveBar.Value = Math.Clamp((double)p.BytesRead / p.TotalBytes, 0, 1);
+        }
     }
+
+    internal Task ScanAll()
+    {
+        var target = activeTarget ?? (volumes.Count > 0 ? volumes[0].Root : null);
+        if (target is null) return Task.CompletedTask;
+        var liveRoot = target.StartsWith(@"\\.\PhysicalDrive", StringComparison.OrdinalIgnoreCase) ? "" : target;
+        var snaps = Data.ShadowSnapshots();
+        return RunLiveForensicAsync((s, p, ct) => s.ScanAllAsync(liveRoot, snaps, p, ct), mergeExisting: false);
+    }
+
+    internal Task ScanFormatted() =>
+        RunLiveForensicAsync((s, p, ct) => s.ScanFormattedAsync(p, ct), mergeExisting: found is { Count: > 0 });
 
     internal async Task DeepCarve()
     {
-        var letter = activeDrive ?? (volumes.Count > 0 ? volumes[0].Root[0] : (char?)null);
-        if (letter is null || Shell.Busy) return;
+        var target = activeTarget ?? (volumes.Count > 0 ? volumes[0].Root : null);
+        if (target is null || Shell.Busy || liveScanning) return;
         Notice = null;
         var existing = found?.ToList() ?? [];
         await Load(ct =>
         {
-            session ??= Data.OpenRecovery(letter.Value);
+            session ??= OpenSessionFor(target);
             var progress = new Progress<long>(n => SetProgress(() => Loc.T("rc.carving", Loc.Number(n))));
             return session.CarveAsync(progress, ct);
         }, carved =>
@@ -875,20 +1212,20 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
             foreach (var item in carved)
                 if (seen.Add((item.ByteOffset ?? item.Runs.FirstOrDefault().Lcn, item.Size, item.Name))) existing.Add(item);
             found = existing;
-        }, abandon: false);
+        }, abandon: false, stopButtonKey: "rc.stop");
     }
 
     internal async Task ScanShadowCopies()
     {
-        var letter = activeDrive ?? (volumes.Count > 0 ? volumes[0].Root[0] : (char?)null);
-        if (letter is null || Shell.Busy) return;
+        var target = activeTarget ?? (volumes.Count > 0 ? volumes[0].Root : null);
+        if (target is null || target.StartsWith(@"\\.\PhysicalDrive", StringComparison.OrdinalIgnoreCase) || Shell.Busy || liveScanning) return;
         Notice = null;
         var existing = found?.ToList() ?? [];
-        var liveRoot = letter.Value + @":\";
+        var liveRoot = target;
         var snaps = Data.ShadowSnapshots();
         await Load(ct =>
         {
-            session ??= Data.OpenRecovery(letter.Value);
+            session ??= OpenSessionFor(target);
             var progress = new Progress<long>(n => SetProgress(() => Loc.T("rc.vss.reading", Loc.Number(n))));
             return session.ScanShadowCopiesAsync(liveRoot, snaps, null, progress, ct);
         }, vssFiles =>
@@ -1096,6 +1433,9 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 
     public override void Dispose()
     {
+        liveCts?.Cancel();
+        liveCts?.Dispose();
+        liveCts = null;
         session?.Dispose();
         session = null;
         base.Dispose();
