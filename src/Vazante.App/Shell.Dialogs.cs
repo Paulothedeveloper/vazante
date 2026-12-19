@@ -798,6 +798,154 @@ internal sealed partial class Shell
         return sep;
     }
 
+    /// <summary>Seletor de arquivo proprio no tema do Vazante (sem dialogo nativo do Windows).</summary>
+    public async Task<string?> PickFile(string title, IReadOnlySet<string>? allowedExtensions = null)
+    {
+        var roots = Data.Roots().Select(PathUtil.Normalize).ToList();
+        var disks = Data.Disks();
+        string? at = roots.Count == 1 ? roots[0] : null;
+        string? chosenFile = null;
+        var filterText = "";
+
+        bool IsAllowed(string path)
+        {
+            var norm = PathUtil.Normalize(path);
+            return roots.Any(r => PathUtil.IsInside(norm, r));
+        }
+
+        bool MatchesExt(string file) =>
+            allowedExtensions is null || allowedExtensions.Contains(System.IO.Path.GetExtension(file));
+
+        var ok = await Open(() =>
+        {
+            var w = ActualWidth > 0 ? ActualWidth : Width;
+            var h = ActualHeight > 0 ? ActualHeight : Height;
+            var dlgWidth = Math.Min(960, Math.Max(720, w - 64));
+            var dlgMaxHeight = Math.Min(680, Math.Max(460, h - 88));
+            var listHeight = Math.Clamp(h - 300, 195, 400);
+
+            var upBtn = Ui.IconButton("pickf.up", "Icon.up", Loc.T("pick.up"), () => { }, enabled: false);
+            var pathLine = Ui.MonoLine("", Ui.Small, "Texto", FontWeights.Medium);
+            pathLine.VerticalAlignment = VerticalAlignment.Center;
+            pathLine.Margin = new(8, 0, 8, 0);
+            var searchBox = new TextBox { Width = 170, Margin = new(6, 0, 0, 0), Tag = Loc.T("pick.filter"), MinHeight = 36 };
+            AutomationProperties.SetAutomationId(searchBox, "pickf.search");
+
+            var topBar = new DockPanel { Margin = new(0, 0, 0, 10) };
+            topBar.Children.Add(upBtn.Dock(Dock.Left));
+            topBar.Children.Add(searchBox.Dock(Dock.Right));
+            topBar.Children.Add(pathLine);
+
+            var cols = new Cols("col.name", extra: ("col.modified", 160), value: ("col.size", 110));
+            var list = new ListBox { Height = listHeight, Tag = cols };
+            cols.Attach(list);
+            AutomationProperties.SetAutomationId(list, "list");
+            AutomationProperties.SetName(list, title);
+
+            var pickBtn = Ui.Button("go", Loc.T("ok"), () =>
+            {
+                if ((list.SelectedItem as Row)?.Tag is string p && File.Exists(p))
+                {
+                    chosenFile = p;
+                    Answer(true);
+                }
+            }, "Primario", enabled: false);
+
+            void Fill()
+            {
+                list.Items.Clear();
+                chosenFile = null;
+                pickBtn.IsEnabled = false;
+                upBtn.IsEnabled = at is not null && roots.Count > 1 || (at is not null && !roots.Any(r => r.Equals(at, StringComparison.OrdinalIgnoreCase)));
+                pathLine.Text = at ?? Loc.T("pick.thispc");
+
+                if (at is null)
+                {
+                    foreach (var r in roots)
+                    {
+                        var disk = disks.FirstOrDefault(d => PathUtil.Normalize(d.Root).Equals(r, StringComparison.OrdinalIgnoreCase));
+                        var lbl = disk is not null && !string.IsNullOrWhiteSpace(disk.Label) ? $"{r} ({disk.Label})" : r;
+                        list.Items.Add(new Row { Title = lbl, Icon = FileIcons.Folder(), IconWidth = 22, IconHeight = 20, Value = disk is not null ? Loc.Bytes(disk.Total) : "", Tag = r });
+                    }
+                    return;
+                }
+
+                foreach (var dir in Subfolders(at))
+                {
+                    var name = System.IO.Path.GetFileName(dir);
+                    if (filterText.Length > 0 && !name.Contains(filterText, StringComparison.CurrentCultureIgnoreCase)) continue;
+                    list.Items.Add(new Row { Title = name, Icon = FileIcons.Folder(), IconWidth = 22, IconHeight = 20, Extra = "", Value = "", Tag = dir });
+                }
+                try
+                {
+                    var opts = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint };
+                    foreach (var file in Directory.EnumerateFiles(at, "*", opts).Order(StringComparer.CurrentCultureIgnoreCase))
+                    {
+                        if (!MatchesExt(file)) continue;
+                        var name = System.IO.Path.GetFileName(file);
+                        if (filterText.Length > 0 && !name.Contains(filterText, StringComparison.CurrentCultureIgnoreCase)) continue;
+                        var fi = new FileInfo(file);
+                        list.Items.Add(new Row
+                        {
+                            Title = name,
+                            Icon = FileIcons.ForFile(name),
+                            IconWidth = 24,
+                            IconHeight = 20,
+                            Extra = Loc.Date(fi.LastWriteTimeUtc),
+                            Value = Loc.Bytes(fi.Length),
+                            Tag = file,
+                        });
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+
+            upBtn.Click += (_, _) =>
+            {
+                if (at is null) return;
+                if (roots.Any(r => r.Equals(at, StringComparison.OrdinalIgnoreCase)))
+                    at = roots.Count > 1 ? null : at;
+                else
+                {
+                    var parent = System.IO.Path.GetDirectoryName(at.TrimEnd('\\'));
+                    at = !string.IsNullOrWhiteSpace(parent) && IsAllowed(parent) ? PathUtil.Normalize(parent) : (roots.Count > 1 ? null : roots[0]);
+                }
+                filterText = "";
+                searchBox.Text = "";
+                Fill();
+            };
+
+            searchBox.TextChanged += (_, _) => { filterText = searchBox.Text.Trim(); Fill(); };
+
+            list.SelectionChanged += (_, _) =>
+            {
+                pickBtn.IsEnabled = (list.SelectedItem as Row)?.Tag is string p && File.Exists(p);
+            };
+            list.MouseDoubleClick += (_, e) =>
+            {
+                if (e.ChangedButton != MouseButton.Left || (list.SelectedItem as Row)?.Tag is not string p) return;
+                if (Directory.Exists(p) && IsAllowed(p))
+                {
+                    at = PathUtil.Normalize(p);
+                    filterText = "";
+                    searchBox.Text = "";
+                    Fill();
+                }
+                else if (File.Exists(p))
+                {
+                    chosenFile = p;
+                    Answer(true);
+                }
+            };
+
+            Fill();
+            var content = Ui.Fill(topBar.Dock(Dock.Top), list);
+            return Frame(title, content, danger: false, width: dlgWidth, maxHeight: dlgMaxHeight, Ui.Button("keep", Loc.T("cancel"), () => Answer(false)), pickBtn);
+        }, "list");
+
+        return ok ? chosenFile : null;
+    }
+
     static List<string> Subfolders(string path)
     {
         try

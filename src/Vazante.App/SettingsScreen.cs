@@ -86,7 +86,7 @@ internal sealed class SettingsScreen(Shell shell) : Screen(shell)
 
         // 4. Sistema e dados
         stack.Children.Add(SectionTitle(Loc.T("set.system")));
-        var role = Loc.T(Data.Env.Elevated ? "set.role.admin" : "set.role.user");
+        var role = Loc.T(Data.Env.Elevated || Data.Env.CanAccessRawVolumes ? "set.role.admin" : "set.role.user");
         var roleLine = Ui.Wrap(Loc.T("set.role", role), Ui.Small, "Texto2");
         roleLine.Margin = new(0, 0, 0, 10);
         stack.Children.Add(roleLine);
