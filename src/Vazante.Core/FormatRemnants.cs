@@ -15,6 +15,7 @@ public sealed class RawVolumeParser(Stream volume, long totalBytes) : IVolumePar
     public bool? IsAllocated(long lcn) => lcn >= 0 && lcn < TotalClusters ? false : null;
     public bool? IsByteAllocated(long byteOffset) => byteOffset >= 0 && byteOffset < totalBytes ? false : null;
     public long SkipAllocatedBytes(long byteOffset, long limit) => Math.Min(limit, Math.Max(0, byteOffset));
+    public long ClusterToByteOffset(long lcn) => lcn < 0 ? -1L : lcn * 512L;
 
     public bool ReadCluster(long lcn, byte[] buffer) => ReadClusters(lcn, 1, buffer);
 

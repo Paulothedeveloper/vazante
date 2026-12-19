@@ -554,6 +554,110 @@ static class RecoveryV32Tests
             Assert.Equal((byte)0x14, bytes[3072]);
             Assert.Equal((byte)0x15, bytes[4096]);
         });
+
+        test("Forense v4.9.3: deduplica exFAT + FileCarver via ClusterToByteOffset (sem carved duplicado de C1022.MP4)", s =>
+        {
+            var jpg = BuildMiniJpeg();
+            var xavc = BuildSonyXavcClip();
+            var img = BuildCameraExFatImage(jpg, xavc);
+            using var session = new RecoverySession(s.Env, () => new MemoryStream(img), 0x4931, []);
+            var full = session.ScanAllAsync("", snapshots: []).GetAwaiter().GetResult();
+
+            // DSC001.JPG (cluster 6) e CAM_DEL.JPG (cluster 8) ja existem na tabela exFAT; o carver NAO pode gerar duplicatas no mesmo offset!
+            Assert.Equal(1, full.Files.Count(f => f.Name == "DSC001.JPG"));
+            Assert.Equal(1, full.Files.Count(f => f.Name == "CAM_DEL.JPG"));
+            var dupes = full.Files.Where(f => f.SourceKind == RecoverySource.Carved && f.Name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)).ToList();
+            Assert.Equal(0, dupes.Count, "nenhum carved duplicado para fotos ja presentes na tabela exFAT");
+            Assert.True(full.Files.Any(f => f.SourceKind == RecoverySource.Carved && f.Name.EndsWith(".mp4")), "video orfao XAVC sem entrada exFAT continua esculpido");
+        });
+
+        test("Forense v4.9.3: diretorio orfao exFAT varre 100% de cluster 128 KB (acha nomes apos 16 KB)", _ =>
+        {
+            const int sec = 512, spc = 256, cs = sec * spc, fatOffSec = 32, heapOffSec = 64, clusterCount = 12;
+            var img = new byte[(heapOffSec + clusterCount * spc) * sec];
+            "EXFAT   "u8.CopyTo(img.AsSpan(3));
+            BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(80), fatOffSec);
+            BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(84), 8);
+            BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(88), heapOffSec);
+            BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(92), clusterCount);
+            BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(96), 2);
+            img[108] = 9;
+            img[109] = 8; // 128 KB/cluster (igual SDXC real)
+            img[510] = 0x55; img[511] = 0xAA;
+
+            var heapOff = heapOffSec * sec;
+            img[heapOff] = 0x81;
+            BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(heapOff + 20), 3);
+            BinaryPrimitives.WriteUInt64LittleEndian(img.AsSpan(heapOff + 24), 8);
+            img[heapOff + (3 - 2) * cs] = 0b0000_0011;
+
+            // Grava entrada orfa em 96 KB dentro do cluster livre 4 (bem alem do antigo limite de 16 KB!)
+            var orphanEntry = heapOff + (4 - 2) * cs + (96 << 10);
+            img[orphanEntry] = 0x85; img[orphanEntry + 1] = 2;
+            img[orphanEntry + 32] = 0xC0; img[orphanEntry + 33] = 0x02; img[orphanEntry + 35] = 11;
+            BinaryPrimitives.WriteUInt32LittleEndian(img.AsSpan(orphanEntry + 32 + 20), 6);
+            BinaryPrimitives.WriteUInt64LittleEndian(img.AsSpan(orphanEntry + 32 + 24), 4096);
+            img[orphanEntry + 64] = 0xC1;
+            Encoding.Unicode.GetBytes("LATE96K.MP4").CopyTo(img, orphanEntry + 66);
+            img[heapOff + (6 - 2) * cs] = 0x42;
+
+            using var ms = new MemoryStream(img);
+            var exfat = new ExFatParser(ms);
+            exfat.ScanDeleted();
+            var found = exfat.ScanOrphanedDirectories();
+            Assert.True(found.Any(f => f.Name == "LATE96K.MP4"), "encontrou arquivo orfao no offset 96 KB do cluster de 128 KB");
+        });
+
+        test("Forense v4.9.3: video 4K ISO BMFF > 8 GB (20 GB virtual 64-bit) fecha completo com moov e data mvhd", _ =>
+        {
+            const long totalLen = 20L << 30; // 20 GB virtual sem alocar RAM!
+            var ftyp = new byte[24];
+            BinaryPrimitives.WriteUInt32BigEndian(ftyp, 24);
+            "ftypXAVC\0\0\0\0XAVCmp42"u8.CopyTo(ftyp.AsSpan(4));
+
+            var moov = new byte[40];
+            BinaryPrimitives.WriteUInt32BigEndian(moov, 40);
+            "moov"u8.CopyTo(moov.AsSpan(4));
+            BinaryPrimitives.WriteUInt32BigEndian(moov.AsSpan(8), 32);
+            "mvhd"u8.CopyTo(moov.AsSpan(12));
+            var qtSecs = (uint)(new DateTime(2026, 12, 18, 15, 0, 0, DateTimeKind.Utc) - new DateTime(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+            BinaryPrimitives.WriteUInt32BigEndian(moov.AsSpan(20), qtSecs);
+
+            var mdatSize = totalLen - ftyp.Length - moov.Length;
+            var mdatHdr = new byte[16];
+            BinaryPrimitives.WriteUInt32BigEndian(mdatHdr, 1); // 64-bit largesize!
+            "mdat"u8.CopyTo(mdatHdr.AsSpan(4));
+            BinaryPrimitives.WriteUInt64BigEndian(mdatHdr.AsSpan(8), (ulong)mdatSize);
+
+            using var virt = new SparseVirtualStream(totalLen,
+                (0, ftyp),
+                (ftyp.Length, mdatHdr),
+                (ftyp.Length + mdatSize, moov));
+            var scan = FileCarver.CarveStream(virt, totalLen, filter: CarveFilter.Mp4MovOnly);
+            var vid = scan.Files.Single();
+            Assert.Equal(Recoverability.Good, vid.State);
+            Assert.Equal(totalLen, vid.Size, "tamanho exato de 20 GB preservado sem corte em 8 GB");
+            Assert.Equal(new DateTime(2026, 12, 18, 15, 0, 0, DateTimeKind.Utc), vid.ModifiedUtc);
+        });
+
+        test("Forense v4.9.3: cabecalho MP4 incompleto sobrescrito nao pula foto JPEG intacta dentro da faixa", _ =>
+        {
+            var disk = new byte[64 * 1024];
+            // Setor 0: cabecalho MP4 truncado alegando mdat de 10 MB (sem moov -> complete == false)
+            BinaryPrimitives.WriteUInt32BigEndian(disk.AsSpan(0), 20);
+            "ftypXAVC\0\0\0\0XAVC"u8.CopyTo(disk.AsSpan(4));
+            BinaryPrimitives.WriteUInt32BigEndian(disk.AsSpan(20), 10 << 20);
+            "mdat"u8.CopyTo(disk.AsSpan(24));
+
+            // Setor 16 (offset 8192): foto JPEG 100% intacta gravada por cima do MP4 antigo!
+            var jpg = BuildMiniJpeg();
+            jpg.CopyTo(disk, 16 * 512);
+
+            using var ms = new MemoryStream(disk);
+            var res = FileCarver.CarveStream(ms, disk.Length);
+            Assert.True(res.Files.Any(f => f.Name.EndsWith(".jpg") && f.State == Recoverability.Good && f.ByteOffset == 16 * 512),
+                "foto JPEG intacta dentro da faixa de um MP4 incompleto foi descoberta e nao pulada");
+        });
     }
 
     static byte[] BuildNtfsWithAttrList()
@@ -909,8 +1013,40 @@ static class RecoveryV32Tests
         return img;
     }
 
+    static byte[] BuildMiniJpeg() =>
+        [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46, 0xFF, 0xDA, 0x00, 0x04, 0x01, 0x02, 0x11, 0x22, 0xFF, 0xD9];
+
     sealed class SynchronousProgress<T>(Action<T> onReport) : IProgress<T>
     {
         public void Report(T value) => onReport(value);
+    }
+
+    sealed class SparseVirtualStream(long length, params (long Offset, byte[] Data)[] segments) : Stream
+    {
+        long pos;
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => length;
+        public override long Position { get => pos; set => pos = value; }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => pos = origin switch { SeekOrigin.Begin => offset, SeekOrigin.Current => pos + offset, _ => length + offset };
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (pos >= length || count <= 0) return 0;
+            var take = (int)Math.Min(count, length - pos);
+            Array.Clear(buffer, offset, take);
+            foreach (var (sOff, data) in segments)
+            {
+                var start = Math.Max(pos, sOff);
+                var end = Math.Min(pos + take, sOff + data.Length);
+                if (end > start)
+                    Array.Copy(data, start - sOff, buffer, offset + (start - pos), end - start);
+            }
+            pos += take;
+            return take;
+        }
     }
 }

@@ -198,7 +198,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
             {
                 if (filter is not null && !filter.Matches(item.Name)) continue;
                 var pathKey = item.DirectPath ?? (item.Folder + "\\" + item.Name);
-                var offKey = item.ByteOffset ?? (item.Runs.Count > 0 ? item.Runs[0].Lcn * next.ClusterSize : -1L);
+                var offKey = item.ByteOffset ?? (item.Runs.Count > 0 ? next.ClusterToByteOffset(item.Runs[0].Lcn) : -1L);
                 if (offKey >= 0)
                 {
                     if (indexByOffset.TryGetValue(offKey, out var existingIdx))

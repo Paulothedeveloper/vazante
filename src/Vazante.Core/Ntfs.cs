@@ -117,6 +117,7 @@ public sealed class NtfsParser : IVolumeParser
     public int ClusterSize { get; }
     public long TotalClusters => totalClusters;
     public bool? IsByteAllocated(long byteOffset) => byteOffset < 0 ? null : IsAllocated(byteOffset / ClusterSize);
+    public long ClusterToByteOffset(long lcn) => lcn < 0 ? -1L : lcn * ClusterSize;
 
     public long SkipAllocatedBytes(long byteOffset, long limit)
     {
