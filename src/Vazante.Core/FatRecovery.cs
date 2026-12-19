@@ -11,6 +11,8 @@ public interface IVolumeParser
     bool? IsAllocated(long lcn);
     /// <summary>Indica se um offset em bytes dentro do volume pertence a um cluster atualmente alocado.</summary>
     bool? IsByteAllocated(long byteOffset);
+    /// <summary>Avanca por clusters inteiros alocados no bitmap/FAT a partir de byteOffset (evita ler setores ocupados).</summary>
+    long SkipAllocatedBytes(long byteOffset, long limit);
     bool ReadCluster(long lcn, byte[] buffer);
     IReadOnlyList<DeletedFile> ScanDeleted(IProgress<long>? progress = null, CancellationToken ct = default);
 }
@@ -88,6 +90,18 @@ public sealed class Fat32Parser : IVolumeParser
     {
         if (byteOffset < dataStartBytes) return true;
         return IsAllocated(2 + (byteOffset - dataStartBytes) / ClusterSize);
+    }
+
+    public long SkipAllocatedBytes(long byteOffset, long limit)
+    {
+        var pos = byteOffset < dataStartBytes ? dataStartBytes : byteOffset;
+        if (pos >= limit) return limit;
+        var lcn = 2 + (pos - dataStartBytes) / ClusterSize;
+        var maxLcn = Math.Min(totalClusters + 2, 2 + (limit - dataStartBytes + ClusterSize - 1) / ClusterSize);
+        if (lcn < 2 || lcn >= maxLcn || IsAllocated(lcn) != true) return pos;
+        while (lcn < maxLcn && IsAllocated(lcn) == true) lcn++;
+        var next = dataStartBytes + (lcn - 2) * ClusterSize;
+        return Math.Min(limit, next);
     }
 
     public bool ReadCluster(long lcn, byte[] buffer)
@@ -349,6 +363,31 @@ public sealed class ExFatParser : IVolumeParser
     {
         if (byteOffset < heapOffsetBytes) return true;
         return IsAllocated(2 + (byteOffset - heapOffsetBytes) / ClusterSize);
+    }
+
+    public long SkipAllocatedBytes(long byteOffset, long limit)
+    {
+        var pos = byteOffset < heapOffsetBytes ? heapOffsetBytes : byteOffset;
+        if (pos >= limit || allocBitmap is null) return Math.Min(limit, pos);
+        var lcn = 2 + (pos - heapOffsetBytes) / ClusterSize;
+        var maxLcn = Math.Min(totalClusters + 2, 2 + (limit - heapOffsetBytes + ClusterSize - 1) / ClusterSize);
+        if (lcn < 2 || lcn >= maxLcn || IsAllocated(lcn) != true) return pos;
+        // Aceleracao por byte inteiro (8 clusters = 1 MB em SDXC 128 GB por iteracao!)
+        while (lcn < maxLcn)
+        {
+            var idx = lcn - 2;
+            var bIdx = idx >> 3;
+            if (bIdx >= allocBitmap.Length) break;
+            if ((idx & 7) == 0 && allocBitmap[bIdx] == 0xFF)
+            {
+                lcn += 8;
+                continue;
+            }
+            if ((allocBitmap[bIdx] & (1 << (int)(idx & 7))) == 0) break;
+            lcn++;
+        }
+        var next = heapOffsetBytes + (lcn - 2) * ClusterSize;
+        return Math.Min(limit, next);
     }
 
     public bool ReadCluster(long lcn, byte[] buffer)

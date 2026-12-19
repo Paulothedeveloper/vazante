@@ -2315,9 +2315,10 @@ static class Program
 
         Check("rec 4.7: barra de titulo elevada mostra tema e idioma",
             Find(rec, "theme") is Button && Find(rec, "lang") is Button);
-        Check("rec 4.7: tela inicial mostra abas de modo, SD Card K:\\, PhysicalDrive3 e aviso MTP",
+        Check("rec 4.7: tela inicial mostra abas de modo, seletor de formatos, SD Card K:\\, PhysicalDrive3 e aviso MTP",
             Find(rec, "rc.mode.auto") is RadioButton { IsChecked: true }
             && Find(rec, "rc.mode.complete") is RadioButton
+            && Find(rec, "rc.fmtfilter") is Button
             && Find(rec, "rc.refresh.drives") is Button
             && Find(rec, "scan.K:\\") is Button
             && Find(rec, @"scan.\\.\PhysicalDrive3") is Button
@@ -2331,7 +2332,7 @@ static class Program
         await Language(rec, "pt-BR");
         await Resize(rec, 1280, 800);
 
-        // 4.8.0: Interface de resultados com chips ativos apenas para categorias lidas + resumo de precisao + painel inspetor lateral
+        // 4.8.0 + 4.9.0: Resultados com chips ativos, filtros Data (De/Ate + sem data), Extensao real, Tamanho minimo e inspetor lateral
         var screen = (RecoveryScreen)rec.Current;
         screen.found = Fakes.Deleted(false);
         screen.Render();
@@ -2339,12 +2340,15 @@ static class Program
         var list = MainList(rec);
         list.SelectedIndex = 0;
         await Idle();
-        Check("rec 4.8: exibe chips apenas das categorias presentes, resumo de precisao e inspetor lateral",
+        Check("rec 4.9: exibe chips ativos, filtros Data/Extensao/Tamanho, resumo de precisao e inspetor lateral",
             Find(rec, "rc.chip.all") is RadioButton
+            && Find(rec, "rc.datefilter") is Button
+            && Find(rec, "rc.extfilter") is Button
+            && Find(rec, "rc.sizefilter") is Button
             && Find(rec, "rc.insp.recover") is Button
             && Texts((DependencyObject)rec.Content).Any(t => t.Contains("% íntegros")));
-        Measured(rec, "4.8.0 recuperacao resultados com inspetor 1280x800");
-        Shot(rec, "v480-recuperacao-leitura-resultados");
+        Measured(rec, "4.9.0 recuperacao resultados com filtros e inspetor 1280x800");
+        Shot(rec, "v490-recuperacao-filtros-vivos");
 
         // Quando resultados voltam vazios, oferece botao direto Varredura completa + Unidades
         screen.found = [];

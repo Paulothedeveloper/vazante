@@ -6,6 +6,32 @@ namespace Vazante.Core;
 
 public enum FileIntegrity { Unknown, Verified, HeaderOk, Corrupted, AllZero }
 
+public sealed record CarveFilter(string Id, IReadOnlySet<string>? AllowedExtensions)
+{
+    public static readonly CarveFilter All = new("all", null);
+    public static readonly CarveFilter Photos = new("photos", new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "jpg", "jpeg", "png", "heic", "heif", "webp", "bmp", "gif", "psd", "psb", "tif", "tiff", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf" });
+    public static readonly CarveFilter Videos = new("videos", new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "mp4", "mov", "m4v", "3gp", "mts", "m2ts", "mkv", "webm", "avi", "wmv" });
+    public static readonly CarveFilter PhotosAndVideos = new("media", new HashSet<string>(
+        Photos.AllowedExtensions!.Concat(Videos.AllowedExtensions!), StringComparer.OrdinalIgnoreCase));
+    public static readonly CarveFilter Documents = new("docs", new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "pdf", "docx", "xlsx", "pptx", "odt", "doc", "xls", "ppt", "msg", "sqlite", "db", "txt", "csv", "json", "xml" });
+    public static readonly CarveFilter JpgOnly = new("jpg", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "jpg", "jpeg" });
+    public static readonly CarveFilter CameraRawOnly = new("raw", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf" });
+    public static readonly CarveFilter Mp4MovOnly = new("mp4mov", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "mp4", "mov", "m4v", "mts", "m2ts" });
+
+    public bool AllowsExtension(string extNoDot) => AllowedExtensions is null || AllowedExtensions.Contains(extNoDot);
+
+    public bool Matches(string fileName)
+    {
+        if (AllowedExtensions is null) return true;
+        var ext = Path.GetExtension(fileName);
+        if (ext.Length <= 1) return false;
+        return AllowedExtensions.Contains(ext[1..]);
+    }
+}
+
 public sealed record ForensicScanProgress(
     long BytesRead,
     long TotalBytes,
@@ -13,7 +39,11 @@ public sealed record ForensicScanProgress(
     long ZeroSectors,
     long TotalSectors,
     IReadOnlyList<DeletedFile>? NewFiles = null,
-    double BytesPerSecond = 0)
+    double BytesPerSecond = 0,
+    long CurrentSector = 0,
+    long TotalSectorsExpected = 0,
+    TimeSpan Elapsed = default,
+    TimeSpan? EstimatedRemaining = null)
 {
     public double ZeroPercent => TotalSectors <= 0 ? 0 : ZeroSectors * 100.0 / TotalSectors;
 }
@@ -34,8 +64,11 @@ public sealed record ForensicScanResult(IReadOnlyList<DeletedFile> Files, long B
 public static class FileCarver
 {
     const int Sector = 512;
-    const int ChunkBytes = 4 << 20;      // 4 MB por leitura sequencial
+    const int ChunkBytes = 16 << 20;     // 16 MB com double-buffering assincrono para alta taxa em SD/SSD externo
     const int MaxFiles = 50_000;
+    static readonly DateTime QuickTimeEpochUtc = new(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    static readonly HashSet<string> ExifPhotoExts = new(StringComparer.OrdinalIgnoreCase)
+        { "jpg", "arw", "cr2", "cr3", "nef", "dng", "tif", "orf", "rw2", "raf", "heic" };
     const long MaxJpegBytes = 64L << 20;
     const long MaxIsoBmffBytes = 8L << 30; // 8 GB para videos 4K/MOV/MP4
     const long MaxRawPhotoBytes = 128L << 20;
@@ -72,18 +105,50 @@ public static class FileCarver
         long? maxBytes = null,
         IProgress<ForensicScanProgress>? progress = null,
         CancellationToken ct = default,
-        bool returnPartialOnCancel = false)
+        bool returnPartialOnCancel = false,
+        CarveFilter? filter = null,
+        Func<long, long, long>? skipAllocatedRange = null)
     {
         var limit = maxBytes is > 0 ? Math.Min(totalBytes, startOffset + maxBytes.Value) : totalBytes;
         if (limit <= startOffset) return new([], 0, 0, 0);
 
         var results = new List<DeletedFile>();
         var batch = new List<DeletedFile>();
-        var chunk = ArrayPool<byte>.Shared.Rent(ChunkBytes);
+        var bufCur = ArrayPool<byte>.Shared.Rent(ChunkBytes);
+        var bufNext = ArrayPool<byte>.Shared.Rent(ChunkBytes);
         long zeroSectors = 0, totalSectors = 0;
         long pos = startOffset / Sector * Sector;
+        var expectedSectors = Math.Max(1, limit / Sector);
         var cancelled = false;
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        long lastReportMs = -1000;
+
+        Task<(long StartPos, int Got)>? prefetch = null;
+        void CancelOrWaitPrefetch()
+        {
+            if (prefetch is null) return;
+            try { _ = prefetch.GetAwaiter().GetResult(); }
+            catch (Exception) { }
+            prefetch = null;
+        }
+
+        void ReportProgress(long curPos, bool force)
+        {
+            if (progress is null) return;
+            var nowMs = sw.ElapsedMilliseconds;
+            if (!force && nowMs - lastReportMs < 100 && batch.Count == 0) return;
+            lastReportMs = nowMs;
+            var clamped = Math.Min(curPos, limit);
+            var elapsed = sw.Elapsed;
+            var readSoFar = Math.Max(0, clamped - startOffset);
+            var bps = elapsed.TotalSeconds > 0.05 ? readSoFar / elapsed.TotalSeconds : 0;
+            TimeSpan? eta = bps > 1024 && clamped < limit
+                ? TimeSpan.FromSeconds(Math.Min(86400 * 7, (limit - clamped) / bps))
+                : null;
+            IReadOnlyList<DeletedFile>? delta = batch.Count > 0 ? batch.ToArray() : null;
+            batch.Clear();
+            progress.Report(new(clamped, limit, results.Count, zeroSectors, totalSectors, delta, bps, clamped / Sector, expectedSectors, elapsed, eta));
+        }
 
         try
         {
@@ -94,15 +159,67 @@ public static class FileCarver
                     if (returnPartialOnCancel) { cancelled = true; break; }
                     ct.ThrowIfCancellationRequested();
                 }
-                var toRead = (int)Math.Min(ChunkBytes, limit - pos);
-                var got = ReadExact(stream, pos, chunk, toRead);
+
+                // Pula clusters inteiros alocados ANTES mesmo de ler do disco (aceleracao massiva em exFAT/FAT32/NTFS).
+                if (skipAllocatedRange is not null)
+                {
+                    var skippedTo = skipAllocatedRange(pos, limit);
+                    if (skippedTo > pos)
+                    {
+                        CancelOrWaitPrefetch();
+                        pos = (skippedTo / Sector) * Sector;
+                        ReportProgress(pos, force: false);
+                        if (pos >= limit) break;
+                    }
+                }
+
+                int got;
+                if (prefetch is not null)
+                {
+                    var pf = prefetch.GetAwaiter().GetResult();
+                    prefetch = null;
+                    if (pf.StartPos == pos && pf.Got >= 0)
+                    {
+                        (bufCur, bufNext) = (bufNext, bufCur);
+                        got = pf.Got;
+                    }
+                    else
+                    {
+                        var toRead = (int)Math.Min(ChunkBytes, limit - pos);
+                        got = ReadExact(stream, pos, bufCur, toRead);
+                    }
+                }
+                else
+                {
+                    var toRead = (int)Math.Min(ChunkBytes, limit - pos);
+                    got = ReadExact(stream, pos, bufCur, toRead);
+                }
+
                 if (got < Sector) break;
 
-                // Usa janela em RAM sobre o bloco de 4 MB ja lido: evita milhares de leituras USB 4 KB em marcadores JPEG/MP4.
-                var window = new ChunkWindowStream(stream, pos, chunk, got);
+                // Inicia prefetch assincrono do proximo bloco de 16 MB em bufNext (double-buffering) se houver mais dados.
+                var nextChunkPos = pos + got;
+                if (skipAllocatedRange is not null && nextChunkPos < limit)
+                {
+                    var ns = skipAllocatedRange(nextChunkPos, limit);
+                    if (ns > nextChunkPos) nextChunkPos = (ns / Sector) * Sector;
+                }
+                if (nextChunkPos < limit && !ct.IsCancellationRequested)
+                {
+                    var pfStart = nextChunkPos;
+                    var pfLen = (int)Math.Min(ChunkBytes, limit - pfStart);
+                    var pfBuf = bufNext;
+                    prefetch = Task.Run(() => (pfStart, ReadExact(stream, pfStart, pfBuf, pfLen)));
+                }
+
+                // Usa janela em RAM sobre os 16 MB ja lidos; so sincroniza prefetch se um arquivo cruzar a borda dos 16 MB.
+                var window = new ChunkWindowStream(stream, pos, bufCur, got, CancelOrWaitPrefetch);
                 long jumpedTo = -1;
+                var sectorsInChunk = 0;
+
                 for (var off = 0; off + Sector <= got && results.Count < MaxFiles; off += Sector)
                 {
+                    if ((++sectorsInChunk & 2047) == 0) ReportProgress(pos + off, force: false);
                     if (ct.IsCancellationRequested)
                     {
                         if (returnPartialOnCancel) { cancelled = true; break; }
@@ -111,30 +228,49 @@ public static class FileCarver
                     var absPos = pos + off;
                     totalSectors++;
 
-                    var sec = chunk.AsSpan(off, Sector);
+                    if (skipAllocatedRange is not null)
+                    {
+                        var freePos = skipAllocatedRange(absPos, limit);
+                        if (freePos > absPos)
+                        {
+                            var alignedFree = (freePos / Sector) * Sector;
+                            if (alignedFree < pos + got)
+                            {
+                                off = (int)(alignedFree - pos) - Sector;
+                                continue;
+                            }
+                            jumpedTo = alignedFree;
+                            break;
+                        }
+                    }
+                    else if (skipByteOffset is not null && skipByteOffset(absPos)) continue;
+
+                    var sec = bufCur.AsSpan(off, Sector);
                     if (IsBlankSector(sec)) { zeroSectors++; continue; }
-                    if (skipByteOffset is not null && skipByteOffset(absPos)) continue;
 
                     var avail = got - off;
-                    if (Detect(chunk.AsSpan(off, Math.Min(avail, 4096))) is not { } hit) continue;
+                    if (Detect(bufCur.AsSpan(off, Math.Min(avail, 4096)), filter) is not { } hit) continue;
 
-                    (long size, bool complete) measured;
-                    try { measured = MeasureFromStream(hit, window, absPos, limit, chunk, off, got, ct); }
+                    (long size, bool complete, DateTime? extractedDate) measured;
+                    try { measured = MeasureFromStream(hit, window, absPos, limit, bufCur, off, got, ct); }
                     catch (OperationCanceledException) when (returnPartialOnCancel) { cancelled = true; break; }
-                    var (size, complete) = measured;
+                    var (size, complete, extractedDate) = measured;
                     if (size <= 0) continue;
 
                     var id = results.Count + 1;
                     var name = $"carved_{id:0000}_{absPos / Sector}.{hit.Ext}";
                     var folder = @"_assinaturas\" + hit.Category;
-                    DateTime? exifDate = hit.Ext == "jpg" ? TryExtractExifDateUtc(chunk.AsSpan(off, Math.Min(avail, 4096))) : null;
+                    DateTime? fileDate = extractedDate;
+                    if (fileDate is null && ExifPhotoExts.Contains(hit.Ext))
+                        fileDate = TryExtractExifDateUtc(bufCur.AsSpan(off, Math.Min(avail, 16384)));
+
                     var item = new DeletedFile(
                         Record: -(absPos / Sector + 1),
                         Name: name,
                         Folder: folder,
                         Size: size,
                         Initialized: size,
-                        ModifiedUtc: exifDate,
+                        ModifiedUtc: fileDate,
                         Resident: null,
                         Runs: [],
                         State: complete ? Recoverability.Good : Recoverability.Partial,
@@ -161,17 +297,17 @@ public static class FileCarver
 
                 if (cancelled) break;
                 pos = jumpedTo > pos ? jumpedTo : pos + got;
-                var bps = sw.Elapsed.TotalSeconds > 0.05 ? (pos - startOffset) / sw.Elapsed.TotalSeconds : 0;
-                IReadOnlyList<DeletedFile>? delta = batch.Count > 0 ? batch.ToArray() : null;
-                batch.Clear();
-                progress?.Report(new(Math.Min(pos, limit), limit, results.Count, zeroSectors, totalSectors, delta, bps));
+                ReportProgress(pos, force: batch.Count > 0);
             }
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(chunk);
+            CancelOrWaitPrefetch();
+            ArrayPool<byte>.Shared.Return(bufCur);
+            ArrayPool<byte>.Shared.Return(bufNext);
         }
 
+        ReportProgress(Math.Min(pos, limit), force: true);
         return new(results, Math.Min(pos, limit) - startOffset, zeroSectors, totalSectors, cancelled);
     }
 
@@ -211,7 +347,14 @@ public static class FileCarver
 
     sealed record SigHit(string Ext, string Category, ParseMode Mode, long ExactSize, byte[]? Footer, long MaxBytes);
 
-    static SigHit? Detect(ReadOnlySpan<byte> b)
+    static SigHit? Detect(ReadOnlySpan<byte> b, CarveFilter? filter = null)
+    {
+        var hit = DetectCore(b);
+        if (hit is null) return null;
+        return filter is null || filter.AllowsExtension(hit.Ext) ? hit : null;
+    }
+
+    static SigHit? DetectCore(ReadOnlySpan<byte> b)
     {
         if (b.Length < 64) return null;
 
@@ -618,16 +761,18 @@ public static class FileCarver
         return end;
     }
 
-    static (long Size, bool Complete) MeasureFromStream(SigHit hit, Stream stream, long startPos, long limit, byte[] curChunk, int curOff, int curGot, CancellationToken ct)
+    static (long Size, bool Complete, DateTime? DateUtc) MeasureFromStream(SigHit hit, Stream stream, long startPos, long limit, byte[] curChunk, int curOff, int curGot, CancellationToken ct)
     {
         var maxLen = Math.Min(hit.MaxBytes, limit - startPos);
-        if (maxLen <= 0) return (0, false);
+        if (maxLen <= 0) return (0, false, null);
 
-        return hit.Mode switch
+        if (hit.Mode == ParseMode.IsoBmff)
+            return WalkIsoBmffWithDate(stream, startPos, maxLen, hit.Ext, ct);
+
+        var (sz, ok) = hit.Mode switch
         {
             ParseMode.Exact => (Math.Min(hit.ExactSize, maxLen), hit.ExactSize <= maxLen),
             ParseMode.Jpeg => WalkJpeg(stream, startPos, maxLen, ct),
-            ParseMode.IsoBmff => WalkIsoBmff(stream, startPos, maxLen, hit.Ext, ct),
             ParseMode.Png => WalkPng(stream, startPos, maxLen, ct),
             ParseMode.Pdf => WalkPdf(stream, startPos, maxLen, ct),
             ParseMode.Zip => WalkZip(stream, startPos, maxLen, ct),
@@ -636,6 +781,7 @@ public static class FileCarver
             ParseMode.Footer => WalkFooter(stream, startPos, maxLen, hit.Footer!, ct),
             _ => WalkContiguous(stream, startPos, maxLen, ct),
         };
+        return (sz, ok, null);
     }
 
     /// <summary>
@@ -721,13 +867,20 @@ public static class FileCarver
 
     /// <summary>
     /// Parser real de boxes ISO BMFF (MP4 / MOV / M4V / 3GP / HEIC / CR3) com suporte a 64-bit largesize
-    /// (videos > 4 GB), confirmando presenca de mdat + moov.
+    /// (videos > 4 GB), confirmando presenca de mdat + moov e extraindo a data real de gravacao do atomo mvhd.
     /// </summary>
     internal static (long Size, bool Complete) WalkIsoBmff(Stream stream, long startPos, long maxLen, string ext, CancellationToken ct)
+    {
+        var (sz, ok, _) = WalkIsoBmffWithDate(stream, startPos, maxLen, ext, ct);
+        return (sz, ok);
+    }
+
+    internal static (long Size, bool Complete, DateTime? CreatedUtc) WalkIsoBmffWithDate(Stream stream, long startPos, long maxLen, string ext, CancellationToken ct)
     {
         var hdr = new byte[16];
         long pos = 0;
         bool hasMdat = false, hasMoov = false, hasMeta = false;
+        DateTime? mvhdDate = null;
         int boxes = 0;
 
         while (pos + 8 <= maxLen && boxes < 2048)
@@ -747,28 +900,61 @@ public static class FileCarver
             }
             else if (size32 == 0)
             {
-                // Box ate EOF (raro fora de fim de arquivo) — encerra com seguranca
                 break;
             }
             else if (boxSize < 8) break;
 
             if (pos + boxSize > maxLen)
-            {
-                // Box maior que o restante do disco -> truncado/parcial
-                return (pos > 0 ? maxLen : 0, false);
-            }
+                return (pos > 0 ? maxLen : 0, false, mvhdDate);
 
             if (fourcc == "mdat") hasMdat = true;
-            else if (fourcc == "moov") hasMoov = true;
+            else if (fourcc == "moov")
+            {
+                hasMoov = true;
+                if (mvhdDate is null && boxSize >= 32)
+                    mvhdDate = TryExtractMvhdDateUtc(stream, startPos + pos, (int)Math.Min(boxSize, 4096));
+            }
             else if (fourcc == "meta") hasMeta = true;
 
             pos += boxSize;
             boxes++;
         }
 
-        if (pos < 24) return (0, false);
+        if (pos < 24) return (0, false, null);
         var complete = ext is "heic" or "cr3" ? (hasMeta || hasMoov) && hasMdat : hasMdat && hasMoov;
-        return (pos, complete);
+        return (pos, complete, mvhdDate);
+    }
+
+    /// <summary>Extrai a data de gravacao real do atomo mvhd (ISO/IEC 14496-12, epoca 1904-01-01 UTC) dentro do moov.</summary>
+    internal static DateTime? TryExtractMvhdDateUtc(Stream stream, long moovPos, int scanLen)
+    {
+        if (scanLen < 32) return null;
+        var buf = ArrayPool<byte>.Shared.Rent(scanLen);
+        try
+        {
+            var got = ReadExact(stream, moovPos, buf, scanLen);
+            if (got < 32) return null;
+            var span = buf.AsSpan(0, got);
+            var idx = span.IndexOf("mvhd"u8);
+            if (idx < 4 || idx + 20 > got) return null;
+            var ver = span[idx + 4];
+            ulong secs;
+            if (ver == 0 && idx + 16 <= got)
+            {
+                secs = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(idx + 8, 4));
+                if (secs == 0 && idx + 20 <= got) secs = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(idx + 12, 4));
+            }
+            else if (ver == 1 && idx + 24 <= got)
+            {
+                secs = BinaryPrimitives.ReadUInt64BigEndian(span.Slice(idx + 8, 8));
+                if (secs == 0 && idx + 32 <= got) secs = BinaryPrimitives.ReadUInt64BigEndian(span.Slice(idx + 16, 8));
+            }
+            else return null;
+
+            if (secs < 2_871_648_000UL || secs > 6_200_000_000UL) return null; // fora de 1995..2100
+            return QuickTimeEpochUtc.AddSeconds(secs);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buf); }
     }
 
     /// <summary>Parser real de chunks PNG ate IEND + CRC.</summary>
@@ -1060,8 +1246,8 @@ public static class FileCarver
         return true;
     }
 
-    /// <summary>Janela somente leitura sobre o bloco de 4 MB ja em RAM, recorrendo ao volume so fora da janela.</summary>
-    sealed class ChunkWindowStream(Stream inner, long winStart, byte[] winBuf, int winLen) : Stream
+    /// <summary>Janela somente leitura sobre o bloco de 16 MB ja em RAM; sincroniza prefetch antes de ler fora da janela.</summary>
+    sealed class ChunkWindowStream(Stream inner, long winStart, byte[] winBuf, int winLen, Action? beforeFallback = null) : Stream
     {
         long pos;
         public override bool CanRead => true;
@@ -1084,6 +1270,7 @@ public static class FileCarver
                 pos += avail;
                 return avail;
             }
+            beforeFallback?.Invoke();
             inner.Position = pos;
             var got = inner.Read(buffer, offset, count);
             pos += got;
