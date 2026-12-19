@@ -15,10 +15,13 @@ public sealed record Env(string DataDir, Func<string, string> VolumeRootOf)
     public Func<string, Stream> OpenAppend { get; init; } = p => new FileStream(p, FileMode.Append, FileAccess.Write, FileShare.Read, 1);
 
     /// <summary>
-    /// Instancia elevada nao grava diario nem atividade: a pasta e gravavel pelo usuario e um link ali
+    /// Instancia elevada somente-recuperacao nao grava diario nem atividade: a pasta e gravavel pelo usuario e um link ali
     /// viraria escrita com privilegio.
     /// </summary>
     public bool Elevated { get; init; } = Startup.IsElevated();
+
+    /// <summary>Indica se o processo possui privilegio real de Administrador para leitura direta de volumes brutos (NTFS/exFAT/RAW).</summary>
+    public bool CanAccessRawVolumes { get; init; } = Startup.IsElevated();
 
     public string JournalDir => Path.Combine(DataDir, "diarios");
     public ActivityLog Activity => new(DataDir, Elevated);

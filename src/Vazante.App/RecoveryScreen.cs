@@ -13,7 +13,7 @@ using Vazante.Core;
 
 namespace Vazante.App;
 
-internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
+internal sealed partial class RecoveryScreen(Shell shell) : Screen(shell)
 {
     public override string Id => "recovery";
 
@@ -115,6 +115,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     DeletedFile? inspectedFile;
 
     internal override bool Pending => liveScanning;
+    bool CanScanVolumes => Shell.Mode == StartMode.Recovery || Data.Env.CanAccessRawVolumes;
 
     internal void ApplySavedPrefs()
     {
@@ -133,7 +134,7 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 
     public override void Shown()
     {
-        if (Shell.Mode == StartMode.Recovery && !volumesRead && !Loading) _ = ReadVolumes();
+        if (CanScanVolumes && !volumesRead && !Loading) _ = ReadVolumes();
     }
 
     Task ReadVolumes() => Load(ct => Task.Run(() => (Disks: Data.RecoveryDisks(), Mtp: Data.MtpDevices()), ct), res =>
@@ -173,9 +174,22 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
         Render();
     }
 
+    protected override IEnumerable<UIElement> Chooser()
+    {
+        if (Shell.Mode is not (StartMode.Normal or StartMode.Recovery)) yield break;
+        if (found is not null || liveScanning) yield break;
+        yield return Ui.Tab("rc.sec.drives", Loc.T("rc.sec.drives"), "rcsec", !repairMode, () => SetRepairMode(false), "Modo");
+        yield return Ui.Tab("rc.sec.repair", Loc.T("rc.sec.repair"), "rcsec", repairMode, () => SetRepairMode(true), "Modo");
+    }
+
     protected override IEnumerable<UIElement> Tabs()
     {
-        if (Shell.Mode != StartMode.Recovery) yield break;
+        if (repairMode)
+        {
+            foreach (var e in RepairTabs()) yield return e;
+            yield break;
+        }
+        if (!CanScanVolumes) yield break;
         if (found is null && !liveScanning)
         {
             if (volumes.Count == 0) yield break;
@@ -304,7 +318,12 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
 
     protected override IEnumerable<UIElement> Toolbar()
     {
-        if (Shell.Mode != StartMode.Recovery) yield break;
+        if (repairMode)
+        {
+            foreach (var e in RepairToolbar()) yield return e;
+            yield break;
+        }
+        if (!CanScanVolumes) yield break;
         if (found is null) yield break;
         yield return Ui.Button("rc.back", Loc.T("rc.drives"), BackToDrives, enabled: !Shell.Busy && !liveScanning);
         if (volumes.Count > 0) yield return BuildDriveMenu();
@@ -733,7 +752,8 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     protected override UIElement? Aside()
     {
         asideHost = null;
-        if (Shell.Mode != StartMode.Recovery || found is not { Count: > 0 }) return null;
+        if (repairMode) return RepairAside();
+        if (!CanScanVolumes || found is not { Count: > 0 }) return null;
         var w = Shell.ActualWidth > 0 ? Shell.ActualWidth : Shell.Width;
         if (w < 1160) return null;
 
@@ -959,7 +979,8 @@ internal sealed class RecoveryScreen(Shell shell) : Screen(shell)
     {
         list = null;
         summary = null;
-        if (Shell.Mode != StartMode.Recovery) return Closed();
+        if (repairMode) return RepairBody();
+        if (!CanScanVolumes) return Closed();
         if (found is null && !liveScanning)
             return volumesRead && volumes.Count == 0
                 ? Ui.Empty(Loc.T("rc.nontfs"), Ui.Button("refresh", Loc.T("refresh"), () => { _ = ReadVolumes(); }, "Primario"))

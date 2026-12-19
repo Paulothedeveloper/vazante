@@ -66,9 +66,12 @@ internal sealed class Data
     /// <summary>Raizes que o seletor de pasta mostra (e das quais nao sai).</summary>
     public required Func<IReadOnlyList<string>> Roots { get; set; }
 
-    public static Data Real()
+    public static Data Real(bool fullAdmin = false)
     {
-        var env = KnownLocations.Env();
+        var rawEnv = KnownLocations.Env();
+        var env = fullAdmin
+            ? rawEnv with { Elevated = false, CanAccessRawVolumes = Startup.IsElevated() }
+            : rawEnv;
         var recycle = new RecycleBin(env, KnownLocations.RecycleRoots);
         var data = new Data
         {
@@ -115,6 +118,7 @@ internal sealed class Data
         var env = new Env(Path.Combine(root, "dados"), p => PathUtil.IsInside(p, root) ? root : throw new InvalidOperationException("fora do modo de teste"))
         {
             LockName = OpLock.Operation + suffix,
+            CanAccessRawVolumes = false,
         };
         var caches = Path.Combine(root, "caches");
         var bin = Path.Combine(root, "lixeira");

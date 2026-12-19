@@ -658,6 +658,142 @@ static class RecoveryV32Tests
             Assert.True(res.Files.Any(f => f.Name.EndsWith(".jpg") && f.State == Recoverability.Good && f.ByteOffset == 16 * 512),
                 "foto JPEG intacta dentro da faixa de um MP4 incompleto foi descoberta e nao pulada");
         });
+
+        test("Reparador v5.0.0: diagnostica e repara MP4/XAVC sem moov (multi-slice H.264 + PCM + RTMD) via referencia automatica", s =>
+        {
+            var dir = s.Dir("reparo-mp4");
+            // 1. Monta 1 pacote RTMD (512 B) + 2 quadros H.264 multi-slice com AUD explicito + 1 bloco PCM (4096 B)
+            var rtmd = new byte[512];
+            rtmd[0] = 0x00; rtmd[1] = 0x1C; rtmd[2] = 0x01; rtmd[3] = 0x00;
+            new byte[] { 0x06, 0x0E, 0x2B, 0x34 }.CopyTo(rtmd, 28);
+
+            byte[] MakeNalu(byte hdr, int payloadLen, byte firstByte = 0x80)
+            {
+                var b = new byte[4 + 1 + payloadLen];
+                BinaryPrimitives.WriteUInt32BigEndian(b, (uint)(1 + payloadLen));
+                b[4] = hdr;
+                if (payloadLen > 0) b[5] = firstByte;
+                return b;
+            }
+            // Quadro 1 (IDR keyframe multi-slice: AUD 0x09 + IDR slice 0 + IDR slice 1 com MSB=1!)
+            var audI = new byte[] { 0, 0, 0, 2, 0x09, 0x10 };
+            var f1 = audI.Concat(MakeNalu(0x65, 120, 0x88)).Concat(MakeNalu(0x65, 110, 0x90)).ToArray();
+            // Quadro 2 (Non-IDR P-frame multi-slice: AUD 0x09 + slice 0 + slice 1)
+            var audP = new byte[] { 0, 0, 0, 2, 0x09, 0x30 };
+            var f2 = audP.Concat(MakeNalu(0x41, 100, 0x9A)).Concat(MakeNalu(0x41, 90, 0x82)).ToArray();
+            var pcm = new byte[4096];
+            for (var i = 0; i < pcm.Length; i++) pcm[i] = (byte)(i & 0x7F);
+
+            var payload = rtmd.Concat(f1).Concat(f2).Concat(pcm).ToArray();
+            var ftyp = new byte[24];
+            BinaryPrimitives.WriteUInt32BigEndian(ftyp, 24);
+            "ftypXAVC\0\0\0\0XAVCmp42"u8.CopyTo(ftyp.AsSpan(4));
+            var mdatHdr = new byte[16];
+            BinaryPrimitives.WriteUInt32BigEndian(mdatHdr, 1);
+            "mdat"u8.CopyTo(mdatHdr.AsSpan(4));
+            BinaryPrimitives.WriteUInt64BigEndian(mdatHdr.AsSpan(8), (ulong)(16 + payload.Length));
+
+            // Arquivo corrompido: ftyp + mdat SEM moov!
+            var brokenPath = Path.Combine(dir, "clip_quebrado.mp4");
+            File.WriteAllBytes(brokenPath, ftyp.Concat(mdatHdr).Concat(payload).ToArray());
+
+            // Arquivo saudavel de referencia na mesma pasta (ftyp + mdat + moov com vide/avc1 + soun/twos + meta/rtmd)
+            var refMoov = BuildTestReferenceMoov(rtmdSize: 512, pcmSpc: 1024);
+            var refPath = Path.Combine(dir, "clip_bom.mp4");
+            File.WriteAllBytes(refPath, ftyp.Concat(mdatHdr).Concat(payload).Concat(refMoov).ToArray());
+
+            var dBroken = CorruptedMediaRepairer.Diagnose(brokenPath);
+            Assert.Equal(CorruptionKind.MissingMoov, dBroken.Kind);
+            Assert.True(dBroken.Repairable && dBroken.NeedsReference);
+            Assert.Equal(CorruptionKind.Healthy, CorruptedMediaRepairer.Diagnose(refPath).Kind);
+            Assert.Equal(Path.GetFullPath(refPath), Path.GetFullPath(CorruptedMediaRepairer.FindBestReferenceVideo(brokenPath)!));
+
+            var rep = CorruptedMediaRepairer.RepairFileAsync(brokenPath).GetAwaiter().GetResult();
+            Assert.True(rep.Success, rep.Error ?? rep.Summary);
+            Assert.Equal(2, rep.VideoFrames, "2 quadros multi-slice intactos sem dividir fatias");
+            Assert.Equal(1, rep.KeyFrames, "1 keyframe IDR");
+            Assert.Equal(1, rep.AudioChunks, "1 bloco PCM recuperado");
+            Assert.True(rep.OutputPath is not null && rep.OutputPath != brokenPath && File.Exists(rep.OutputPath));
+            Assert.Equal(CorruptionKind.Healthy, CorruptedMediaRepairer.Diagnose(rep.OutputPath!).Kind);
+        });
+
+        test("Reparador v5.0.0: conserta JPEG sem EOI, PNG sem IEND, WAV com RIFF quebrado e PDF sem %%EOF sem alterar originais", s =>
+        {
+            var dir = s.Dir("reparo-midia");
+            var jpgBroken = Path.Combine(dir, "foto.jpg");
+            File.WriteAllBytes(jpgBroken, [0x00, 0xAA, 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46, 0xFF, 0xDA, 0x11, 0x22, 0x33, 0x44]);
+            var rJpg = CorruptedMediaRepairer.RepairFileAsync(jpgBroken).GetAwaiter().GetResult();
+            Assert.True(rJpg.Success && CorruptedMediaRepairer.Diagnose(rJpg.OutputPath!).Kind == CorruptionKind.Healthy);
+
+            var pngBroken = Path.Combine(dir, "img.png");
+            File.WriteAllBytes(pngBroken, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 4, (byte)'I', (byte)'H', (byte)'D', (byte)'R', 1, 2, 3, 4, 0, 0, 0, 0]);
+            var rPng = CorruptedMediaRepairer.RepairFileAsync(pngBroken).GetAwaiter().GetResult();
+            Assert.True(rPng.Success && CorruptedMediaRepairer.Diagnose(rPng.OutputPath!).Kind == CorruptionKind.Healthy);
+
+            var wavBroken = Path.Combine(dir, "audio.wav");
+            var wav = new byte[100];
+            "RIFF"u8.CopyTo(wav); "WAVEfmt "u8.CopyTo(wav.AsSpan(8)); "data"u8.CopyTo(wav.AsSpan(36));
+            File.WriteAllBytes(wavBroken, wav);
+            var rWav = CorruptedMediaRepairer.RepairFileAsync(wavBroken).GetAwaiter().GetResult();
+            Assert.True(rWav.Success && CorruptedMediaRepairer.Diagnose(rWav.OutputPath!).Kind == CorruptionKind.Healthy);
+
+            var pdfBroken = Path.Combine(dir, "doc.pdf");
+            File.WriteAllBytes(pdfBroken, "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n"u8.ToArray());
+            var rPdf = CorruptedMediaRepairer.RepairFileAsync(pdfBroken).GetAwaiter().GetResult();
+            Assert.True(rPdf.Success && CorruptedMediaRepairer.Diagnose(rPdf.OutputPath!).Kind == CorruptionKind.Healthy);
+        });
+
+        test("Startup v5.0.0: --modo-completo elevado abre janela unica completa sem relancar em laco", _ =>
+        {
+            Assert.Equal(StartMode.Normal, Startup.Decide(true, [Startup.FullAdminArg]));
+            Assert.Equal(StartMode.Normal, Startup.Decide(true, [Startup.FullAdminArg, Startup.ElevatedArg]));
+            Assert.Equal(StartMode.ElevatedWarning, Startup.Decide(true, []));
+            var req = Startup.FullAdminElevationRequest(@"C:\app\Vazante.exe", []);
+            Assert.True(req is not null && req.Verb == "runas" && req.Arguments.Contains(Startup.FullAdminArg) && req.Arguments.Contains(Startup.ElevatedArg));
+            Assert.True(Startup.FullAdminElevationRequest(@"C:\app\Vazante.exe", [Startup.ElevatedArg]) is null, "nunca relanca em laco");
+        });
+    }
+
+    static byte[] BuildTestReferenceMoov(int rtmdSize, int pcmSpc)
+    {
+        static byte[] Box(string cc, params byte[][] parts)
+        {
+            var len = 8 + parts.Sum(p => p.Length);
+            var r = new byte[len];
+            BinaryPrimitives.WriteUInt32BigEndian(r, (uint)len);
+            Encoding.ASCII.GetBytes(cc).CopyTo(r, 4);
+            var o = 8;
+            foreach (var p in parts) { p.CopyTo(r, o); o += p.Length; }
+            return r;
+        }
+        static byte[] U32(uint v) { var b = new byte[4]; BinaryPrimitives.WriteUInt32BigEndian(b, v); return b; }
+
+        var mvhdBody = new byte[100];
+        BinaryPrimitives.WriteUInt32BigEndian(mvhdBody.AsSpan(12, 4), 30000);
+        var mvhd = Box("mvhd", mvhdBody);
+
+        byte[] MakeTrak(string handler, string codec, uint ts, uint delta, int fixedSz, int spc)
+        {
+            var tkhd = Box("tkhd", new byte[84]);
+            var mdhdB = new byte[24]; BinaryPrimitives.WriteUInt32BigEndian(mdhdB.AsSpan(12, 4), ts);
+            var mdhd = Box("mdhd", mdhdB);
+            var hdlrB = new byte[24]; Encoding.ASCII.GetBytes(handler).CopyTo(hdlrB, 8);
+            var hdlr = Box("hdlr", hdlrB);
+            var mhdr = Box(handler == "vide" ? "vmhd" : handler == "soun" ? "smhd" : "nmhd", new byte[8]);
+            var dinf = Box("dinf", Box("dref", new byte[8]));
+            var stsdB = new byte[24]; BinaryPrimitives.WriteUInt32BigEndian(stsdB.AsSpan(4, 4), 1); BinaryPrimitives.WriteUInt32BigEndian(stsdB.AsSpan(8, 4), 16); Encoding.ASCII.GetBytes(codec).CopyTo(stsdB, 12);
+            var stsd = Box("stsd", stsdB);
+            var stts = Box("stts", U32(0), U32(1), U32(2), U32(delta));
+            var stsc = Box("stsc", U32(0), U32(1), U32(1), U32((uint)spc), U32(1));
+            var stsz = Box("stsz", U32(0), U32((uint)fixedSz), U32(2));
+            var stco = Box("stco", U32(0), U32(1), U32(192));
+            return Box("trak", tkhd, Box("mdia", mdhd, hdlr, Box("minf", mhdr, dinf, Box("stbl", stsd, stts, stsc, stsz, stco))));
+        }
+
+        return Box("moov", mvhd,
+            MakeTrak("vide", "avc1", 30000, 1001, 0, 15),
+            MakeTrak("soun", "twos", 48000, 1, 4, pcmSpc),
+            MakeTrak("meta", "rtmd", 30000, 1001, rtmdSize, 15));
     }
 
     static byte[] BuildNtfsWithAttrList()

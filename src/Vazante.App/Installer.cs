@@ -17,6 +17,10 @@ internal static class Installer
     static string Target => Path.Combine(GetFolderPath(SpecialFolder.LocalApplicationData), "Programs", "Vazante");
     static string Shortcut => Path.Combine(GetFolderPath(SpecialFolder.Programs), "Vazante.lnk");
 
+    /// <summary>True quando este executavel esta rodando a partir da pasta instalada (%LOCALAPPDATA%\Programs\Vazante).</summary>
+    internal static bool IsInstalledExecution() =>
+        Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory).Equals(Target, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Versao ja instalada quando e mais nova que esta; senao null.</summary>
     public static string? NewerInstalled()
     {
@@ -47,9 +51,11 @@ internal static class Installer
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!)!;
         var link = shell.CreateShortcut(Shortcut);
         link.TargetPath = exe;
+        link.Arguments = Startup.FullAdminArg;
         link.WorkingDirectory = Target;
         link.IconLocation = exe + ",0";
         link.Save();
+        EnableShortcutRunAsAdmin(Shortcut);
 
         using var key = Registry.CurrentUser.CreateSubKey(UninstallKey);
         key.SetValue("DisplayName", "Vazante");
@@ -111,6 +117,21 @@ internal static class Installer
         if (main is null || elevated is null) return false;
         remove();
         return true;
+    }
+
+    /// <summary>Marca o flag SLDF_RUNAS_USER (0x20 no byte 21) no cabecalho do atalho .lnk para abrir como Administrador.</summary>
+    static void EnableShortcutRunAsAdmin(string lnkPath)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(lnkPath);
+            if (bytes.Length > 21)
+            {
+                bytes[21] |= 0x20;
+                File.WriteAllBytes(lnkPath, bytes);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     static void Remove()

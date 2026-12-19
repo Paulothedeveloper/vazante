@@ -51,11 +51,29 @@ internal static class Program
             }
         }
 
+        // Quando instalado no perfil do usuario, abre direto como Administrador em janela unica (--modo-completo),
+        // evitando ter de clicar em "Abrir como administrador" na Recuperacao toda vez. Se o UAC for recusado, abre normal.
+        var isElevated = Startup.IsElevated();
+        if (string.IsNullOrWhiteSpace(sandbox) && !isElevated
+            && !args.Contains(Startup.ElevatedArg) && !args.Contains(Startup.RecoveryArg)
+            && (Installer.IsInstalledExecution() || args.Contains(Startup.FullAdminArg))
+            && Environment.ProcessPath is { Length: > 0 } selfExe
+            && Startup.FullAdminElevationRequest(selfExe, args) is { } adminReq)
+        {
+            try
+            {
+                using var p = System.Diagnostics.Process.Start(adminReq);
+                if (p is not null) return 0;
+            }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+
         NoThrottling();
         // Marca na tela enquanto a janela e montada; some com fade quando ela pinta.
         new SplashScreen("splash.png").Show(autoClose: true);
-        var data = string.IsNullOrWhiteSpace(sandbox) ? Data.Real() : Data.Sandboxed(sandbox);
-        var mode = Startup.Decide(data.Env.Elevated, args);
+        var fullAdmin = string.IsNullOrWhiteSpace(sandbox) && isElevated && args.Contains(Startup.FullAdminArg);
+        var data = string.IsNullOrWhiteSpace(sandbox) ? Data.Real(fullAdmin) : Data.Sandboxed(sandbox);
+        var mode = Startup.Decide(fullAdmin ? true : data.Env.Elevated, args);
         var app = CreateApplication();
         Loc.Set(Settings.LoadLanguage(data.Env));
         AppTheme.Apply(Settings.LoadThemeId(data.Env), notify: false);
