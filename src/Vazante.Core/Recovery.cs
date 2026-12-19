@@ -31,6 +31,21 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
             return new AlignedStream(s, 4096, len > 0 ? len : null);
         }, env.Identify($@"{letter}:\")?.Volume ?? (uint)char.ToUpperInvariant(letter), zones);
 
+    /// <summary>Sessao sobre volume com letra (K:\) OU disco fisico bruto sem particao (\\.\PhysicalDriveN). Somente leitura.</summary>
+    public static RecoverySession ForTarget(Env env, string rootOrDevice, IReadOnlyList<string> zones)
+    {
+        if (rootOrDevice.StartsWith(@"\\.\PhysicalDrive", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(rootOrDevice[@"\\.\PhysicalDrive".Length..], out var diskNum))
+        {
+            return new(env, () =>
+            {
+                var (s, len) = Native.OpenPhysicalDriveReadOnlyWithLength(diskNum);
+                return new AlignedStream(s, 4096, len > 0 ? len : null);
+            }, 0x50440000u | (uint)diskNum, zones);
+        }
+        return ForVolume(env, rootOrDevice[0], zones);
+    }
+
     static IVolumeParser OpenParser(Stream stream)
     {
         var boot = new byte[512];
@@ -39,7 +54,7 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
             return new RawVolumeParser(stream, stream.Length);
         stream.Position = 0;
         if (NtfsParser.IsNtfsBoot(boot)) return new NtfsParser(stream);
-        if (ExFatParser.IsExFatBoot(boot)) return new ExFatParser(stream);
+        if (ExFatParser.IsExFatBoot(boot) || ExFatParser.TryReadBoot(stream, out _)) return new ExFatParser(stream);
         if (Fat32Parser.IsFat32Boot(boot)) return new Fat32Parser(stream);
         return new RawVolumeParser(stream, stream.Length);
     }
@@ -159,8 +174,14 @@ public sealed class RecoverySession(Env env, Func<Stream> openSource, uint sourc
         }
 
         // 2. Sistema de arquivos (NTFS / exFAT / FAT32 - inclui pastas apagadas e entradas de camera)
-        Merge(next.ScanDeleted(null, ct));
-        progress?.Report(new(0, totalBytes, combined.Count, 0, 0));
+        var tableItems = next.ScanDeleted(null, ct);
+        Merge(tableItems);
+
+        // 2b. Em exFAT (cartoes SD/SSDs externos): tambem recupera diretorios orfaos sobreviventes de Quick Format (nomes originais!)
+        if (next is ExFatParser exfat && !ct.IsCancellationRequested)
+            Merge(exfat.ScanOrphanedDirectories(maxCarveBytes, ct));
+
+        progress?.Report(new(0, totalBytes, combined.Count, 0, 0, combined.Count > 0 ? combined.ToArray() : null));
 
         // 3. File Carving nos setores livres nao alocados (com offset real da area de dados em exFAT/FAT32)
         var carveProg = progress is null ? null : new Progress<ForensicScanProgress>(p =>

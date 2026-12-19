@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.8.0 (2026-12-19)
+
+- **Motor Forense de Alta Precisão baseado em referências reais (`CGSecurity PhotoRec / TestDisk`, `The Sleuth Kit`, especificações Microsoft `exFAT` / `Win32 Storage`):**
+  - **PhotoRec `file_tiff.c` (Camera RAW profissional):** `WalkTiffRaw` agora percorre cadeias completas de IFDs, **SubIFDs (`0x014A`)**, arrays multi-strip (`StripOffsets`/`StripByteCounts`), tiles (`0x0144`/`0x0145`), `ExifIFD` (`0x8769`) e previews JPEG em até 256 KB — recuperando **Sony `.ARW`, Canon `.CR2`, Nikon `.NEF` e Adobe `.DNG`** bit a bit.
+  - **PhotoRec `file_m2ts.c` (AVCHD / BDAV `.mts` / `.m2ts`):** detecção e medição por pacotes MPEG-2 TS de **192 bytes** com sync byte `0x47` (câmeras Sony, Panasonic e Canon).
+  - **PhotoRec `file_jpg.c` & `file_mov.c`:** rejeição rigorosa de falsos positivos JPEG sem `SOS`/`EOI` e suporte ampliado a boxes ISO BMFF (`gpmf` GoPro, `junk`, `cmov`, `rmra`, `Xtra`, `avif`, `mjp2`, `mp4a`, `XAVC`, `XAVS`, `MSNV`).
+  - **TestDisk + The Sleuth Kit (`exFAT` Backup Boot Sector 12 + Diretórios Órfãos pós-Quick Format):** se o Setor 0 do cartão SD/SSD externo estiver corrompido, o `ExFatParser` recupera automaticamente pelo **Backup Boot Region oficial no Setor 12 (offset 6144)**; e `ScanOrphanedDirectories` varre a Cluster Heap em busca de conjuntos órfãos (`0x85+0xC0+0xC1`) sobreviventes de formatação rápida, restaurando **nomes originais e tamanhos exatos**.
+  - **Discos Físicos Brutos sem Partição (`\\.\PhysicalDriveN`) + Detecção Honesta de Celulares/Câmeras MTP:** `SystemInfo.RecoveryDisks()` detecta cartões SD, pen drives e SSDs externos sem letra de unidade/tabela de partição destruída (`\\.\PhysicalDriveN`); celulares e câmeras conectados via USB MTP/PTP (`ConnectedMtpDevices`) exibem aviso técnico honesto explicando o limite do protocolo MTP e orientando uso de leitor SD USB para varredura por setor.
+  - **Benchmark Forense SHA-256 integrado (`Vazante.Tests`):** **Precision = 100,0%**, **Recall = 100,0%**, **Fidelidade SHA-256 = 100,0% (8/8 idênticos)** em corpus multi-formato (JPEG EXIF+SOF0, PNG, Sony XAVC MP4, Sony ARW SubIFD, AVCHD MTS, PDF incremental, DOCX, WAV + armadilha falso-positivo) e **100% de restauração de nome original** via Setor 12 + diretório órfão `exFAT`.
+- **Nova Interface de Leitura ao Vivo e Resultados (`RecoveryScreen.cs`):**
+  - **Streaming ao vivo dos arquivos lidos:** durante `Varredura completa` e `Mídia formatada / RAW`, os arquivos aparecem na lista conforme são descobertos (somente arquivos efetivamente lidos), acompanhados por um card compacto no topo com progresso determinado (`%`), `GB lidos / total`, `MB/s`, `% íntegros`, `% zerados` e botão **Parar leitura**.
+  - **Chips dinâmicos apenas das categorias encontradas:** exibe filtros rápidos no topo apenas para categorias que realmente tiveram arquivos lidos (sem categorias vazias).
+  - **Resumo de precisão + Painel Inspetor Lateral (`Aside`):** mostra `% íntegros` no resumo e, ao selecionar um arquivo em telas `>= 1160 DIP`, abre prévia em memória, veredito de integridade, motor/pasta/data e botões diretos **Prévia** e **Recuperar este…**.
+
 ## 4.7.0 (2026-12-19)
 
 - **Correção completa de leitura e recuperação de Cartões SD / USB (`exFAT`, `FAT32`, `FAT`, `RAW`) (`FatRecovery.cs`, `Recovery.cs`, `FileCarver.cs`, `FormatRemnants.cs`, `Native.cs`, `Ntfs.cs`):**

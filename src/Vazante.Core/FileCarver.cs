@@ -6,7 +6,14 @@ namespace Vazante.Core;
 
 public enum FileIntegrity { Unknown, Verified, HeaderOk, Corrupted, AllZero }
 
-public sealed record ForensicScanProgress(long BytesRead, long TotalBytes, int FilesFound, long ZeroSectors, long TotalSectors)
+public sealed record ForensicScanProgress(
+    long BytesRead,
+    long TotalBytes,
+    int FilesFound,
+    long ZeroSectors,
+    long TotalSectors,
+    IReadOnlyList<DeletedFile>? NewFiles = null,
+    double BytesPerSecond = 0)
 {
     public double ZeroPercent => TotalSectors <= 0 ? 0 : ZeroSectors * 100.0 / TotalSectors;
 }
@@ -50,6 +57,7 @@ public static class FileCarver
     {
         "ftyp", "wide", "free", "skip", "mdat", "moov", "pnot", "uuid",
         "meta", "udta", "meco", "styp", "sidx", "moof", "mfra", "pdin", "edts", "prft",
+        "junk", "cmov", "rmra", "gpmf", "Xtra", "load", "clip", "matt", "keys", "ilst",
     };
 
     /// <summary>
@@ -70,10 +78,12 @@ public static class FileCarver
         if (limit <= startOffset) return new([], 0, 0, 0);
 
         var results = new List<DeletedFile>();
+        var batch = new List<DeletedFile>();
         var chunk = ArrayPool<byte>.Shared.Rent(ChunkBytes);
         long zeroSectors = 0, totalSectors = 0;
         long pos = startOffset / Sector * Sector;
         var cancelled = false;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
 
         try
         {
@@ -118,7 +128,7 @@ public static class FileCarver
                     var name = $"carved_{id:0000}_{absPos / Sector}.{hit.Ext}";
                     var folder = @"_assinaturas\" + hit.Category;
                     DateTime? exifDate = hit.Ext == "jpg" ? TryExtractExifDateUtc(chunk.AsSpan(off, Math.Min(avail, 4096))) : null;
-                    results.Add(new DeletedFile(
+                    var item = new DeletedFile(
                         Record: -(absPos / Sector + 1),
                         Name: name,
                         Folder: folder,
@@ -131,7 +141,9 @@ public static class FileCarver
                         TrimZeroed: false,
                         SourceKind: RecoverySource.Carved,
                         DirectPath: null,
-                        ByteOffset: absPos));
+                        ByteOffset: absPos);
+                    results.Add(item);
+                    batch.Add(item);
 
                     // Avanca alem do arquivo esculpido (alinhado ao proximo setor de 512 B).
                     var nextAbs = ((absPos + size + Sector - 1) / Sector) * Sector;
@@ -149,7 +161,10 @@ public static class FileCarver
 
                 if (cancelled) break;
                 pos = jumpedTo > pos ? jumpedTo : pos + got;
-                progress?.Report(new(Math.Min(pos, limit), limit, results.Count, zeroSectors, totalSectors));
+                var bps = sw.Elapsed.TotalSeconds > 0.05 ? (pos - startOffset) / sw.Elapsed.TotalSeconds : 0;
+                IReadOnlyList<DeletedFile>? delta = batch.Count > 0 ? batch.ToArray() : null;
+                batch.Clear();
+                progress?.Report(new(Math.Min(pos, limit), limit, results.Count, zeroSectors, totalSectors, delta, bps));
             }
         }
         finally
@@ -192,7 +207,7 @@ public static class FileCarver
         }).ToList();
     }
 
-    enum ParseMode { Exact, Jpeg, IsoBmff, Png, Pdf, Zip, TiffRaw, Footer, Contiguous }
+    enum ParseMode { Exact, Jpeg, IsoBmff, Png, Pdf, Zip, TiffRaw, M2ts, Footer, Contiguous }
 
     sealed record SigHit(string Ext, string Category, ParseMode Mode, long ExactSize, byte[]? Footer, long MaxBytes);
 
@@ -339,6 +354,12 @@ public static class FileCarver
         if (b[..16].SequenceEqual(AsfSig))
             return new("wmv", "Videos", ParseMode.Contiguous, 0, null, MaxIsoBmffBytes);
 
+        // 13d. AVCHD / BDAV MPEG-2 TS (.mts / .m2ts - cameras Sony/Panasonic/Canon; tecnica PhotoRec file_m2ts.c)
+        // 3 pacotes consecutivos de 192 bytes com sync byte 0x47 nos offsets 4, 196 e 388.
+        if (b.Length >= 576 && b[4] == 0x47 && b[196] == 0x47 && b[388] == 0x47
+            && (b[5] & 0x80) == 0 && (b[197] & 0x80) == 0 && (b[389] & 0x80) == 0)
+            return new("mts", "Videos", ParseMode.M2ts, 0, null, MaxIsoBmffBytes);
+
         // 14. OLE2 Compound File: diferencia DOC / XLS / PPT / MSG / MSI
         if (b[..8].SequenceEqual(OleSig))
         {
@@ -484,6 +505,9 @@ public static class FileCarver
             case ".wmv" or ".wma":
                 return head.Length >= 16 && head[..16].SequenceEqual(AsfSig) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
 
+            case ".mts" or ".m2ts":
+                return head.Length >= 390 && head[4] == 0x47 && head[196] == 0x47 && head[388] == 0x47 ? FileIntegrity.Verified : FileIntegrity.Corrupted;
+
             case ".doc" or ".xls" or ".ppt" or ".msg" or ".msi":
                 return head.Length >= 8 && head[..8].SequenceEqual(OleSig) ? FileIntegrity.Verified : FileIntegrity.Corrupted;
 
@@ -541,6 +565,9 @@ public static class FileCarver
         ["mp71"] = ("mp4", "Videos"),
         ["f4v "] = ("mp4", "Videos"),
         ["dash"] = ("mp4", "Videos"),
+        ["avif"] = ("heic", "Imagens"),
+        ["mjp2"] = ("mov", "Videos"),
+        ["mp4a"] = ("m4a", "Audio"),
     };
 
     static (string Ext, string Cat)? ClassifyIsoBrand(string brand) =>
@@ -605,6 +632,7 @@ public static class FileCarver
             ParseMode.Pdf => WalkPdf(stream, startPos, maxLen, ct),
             ParseMode.Zip => WalkZip(stream, startPos, maxLen, ct),
             ParseMode.TiffRaw => WalkTiffRaw(stream, startPos, maxLen, ct),
+            ParseMode.M2ts => WalkM2ts(stream, startPos, maxLen, ct),
             ParseMode.Footer => WalkFooter(stream, startPos, maxLen, hit.Footer!, ct),
             _ => WalkContiguous(stream, startPos, maxLen, ct),
         };
@@ -621,23 +649,24 @@ public static class FileCarver
         {
             long pos = 2; // pula SOI (FF D8)
             var hdr = new byte[4];
+            var sawSof = false;
             var sawSos = false;
 
             while (pos + 2 <= maxLen)
             {
                 ct.ThrowIfCancellationRequested();
-                if (ReadExact(stream, startPos + pos, hdr, 2) < 2) return (pos, false);
-                if (hdr[0] != 0xFF) return (sawSos ? pos : 0, false);
+                if (ReadExact(stream, startPos + pos, hdr, 2) < 2) return (sawSof && sawSos ? pos : 0, false);
+                if (hdr[0] != 0xFF) return (sawSof && sawSos ? pos : 0, false);
 
                 // Pula bytes 0xFF de preenchimento
                 while (hdr[1] == 0xFF)
                 {
                     pos++;
-                    if (pos + 2 > maxLen || ReadExact(stream, startPos + pos, hdr, 2) < 2) return (pos, false);
+                    if (pos + 2 > maxLen || ReadExact(stream, startPos + pos, hdr, 2) < 2) return (sawSof && sawSos ? pos : 0, false);
                 }
 
                 byte marker = hdr[1];
-                if (marker == 0xD9) return (pos + 2, sawSos); // EOI verdadeiro!
+                if (marker == 0xD9) return (sawSos ? pos + 2 : 0, sawSos); // EOI verdadeiro apos SOS!
                 if (marker is 0x00 or 0x01 || marker is >= 0xD0 and <= 0xD7)
                 {
                     pos += 2;
@@ -645,9 +674,11 @@ public static class FileCarver
                 }
 
                 // Segmento com tamanho big-endian de 2 bytes (inclui APP0/APP1 EXIF, DQT, DHT, SOF, SOS)
-                if (pos + 4 > maxLen || ReadExact(stream, startPos + pos + 2, hdr, 2) < 2) return (pos, false);
+                if (pos + 4 > maxLen || ReadExact(stream, startPos + pos + 2, hdr, 2) < 2) return (sawSof && sawSos ? pos : 0, false);
                 int segLen = BinaryPrimitives.ReadUInt16BigEndian(hdr.AsSpan(0, 2));
-                if (segLen < 2 || pos + 2 + segLen > maxLen) return (pos, false);
+                if (segLen < 2 || pos + 2 + segLen > maxLen) return (sawSof && sawSos ? pos : 0, false);
+                if (marker is >= 0xC0 and <= 0xC3 or >= 0xC5 and <= 0xC7 or >= 0xC9 and <= 0xCB or >= 0xCD and <= 0xCF)
+                    sawSof = true;
                 pos += 2 + segLen;
 
                 if (marker == 0xDA) // SOS: entra no fluxo de entropia ate o proximo marcador real
@@ -657,7 +688,7 @@ public static class FileCarver
                     {
                         ct.ThrowIfCancellationRequested();
                         var n = ReadExact(stream, startPos + pos, buf, (int)Math.Min(buf.Length, maxLen - pos));
-                        if (n <= 0) return (pos, false);
+                        if (n <= 0) return (sawSof ? pos : 0, false);
                         var foundNext = false;
                         for (var i = 0; i < n; i++)
                         {
@@ -666,13 +697,13 @@ public static class FileCarver
                             if (i + 1 < n) next = buf[i + 1];
                             else
                             {
-                                if (pos + i + 1 >= maxLen || ReadExact(stream, startPos + pos + i + 1, hdr, 1) < 1) return (pos + i, false);
+                                if (pos + i + 1 >= maxLen || ReadExact(stream, startPos + pos + i + 1, hdr, 1) < 1) return (sawSof ? pos + i : 0, false);
                                 next = hdr[0];
                             }
                             if (next == 0x00) { i++; continue; } // byte stuffing
                             if (next == 0xFF) continue;
                             if (next is >= 0xD0 and <= 0xD7) { i++; continue; } // RSTn
-                            if (next == 0xD9) return (pos + i + 2, true); // EOI final!
+                            if (next == 0xD9) return (pos + i + 2, true); // EOI final apos SOS!
                             // Outro marcador (ex: multi-scan progressivo) -> volta ao loop externo
                             pos += i;
                             foundNext = true;
@@ -683,7 +714,7 @@ public static class FileCarver
                     }
                 }
             }
-            return (sawSos ? maxLen : 0, false);
+            return (sawSof && sawSos ? maxLen : 0, false);
         }
         finally { ArrayPool<byte>.Shared.Return(buf); }
     }
@@ -833,43 +864,136 @@ public static class FileCarver
         finally { ArrayPool<byte>.Shared.Return(buf); }
     }
 
-    /// <summary>Calcula o tamanho de TIFF / CR2 / NEF / ARW / DNG inspecionando os offsets do IFD0.</summary>
-    static (long Size, bool Complete) WalkTiffRaw(Stream stream, long startPos, long maxLen, CancellationToken ct)
+    /// <summary>
+    /// Calcula o tamanho real de TIFF / Sony ARW / Canon CR2 / Nikon NEF / Adobe DNG percorrendo IFDs, SubIFDs (0x014A),
+    /// arrays de StripOffsets/StripByteCounts (0x0111/0x0117), TileOffsets/TileByteCounts (0x0144/0x0145) e JPEG previews (0x0201/0x0202).
+    /// Baseado na tecnica de PhotoRec (file_tiff.c).
+    /// </summary>
+    internal static (long Size, bool Complete) WalkTiffRaw(Stream stream, long startPos, long maxLen, CancellationToken ct)
     {
-        var head = new byte[Math.Min(65536, (int)maxLen)];
+        var head = new byte[Math.Min(262144, (int)maxLen)];
         var got = ReadExact(stream, startPos, head, head.Length);
         if (got < 16) return (0, false);
 
         var le = head[0] == (byte)'I';
+        ushort ReadU16(int off) => le ? BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan(off, 2)) : BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan(off, 2));
+        uint ReadU32(int off) => le ? BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(off, 4)) : BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(off, 4));
+        uint ReadArrayItem(ushort type, uint count, uint rawVal, int idx)
+        {
+            if (count == 1) return type == 3 ? (le ? rawVal & 0xFFFF : rawVal >> 16) : rawVal;
+            var elemSize = type == 3 ? 2 : 4;
+            var pos = (long)rawVal + idx * elemSize;
+            if (pos < 0 || pos + elemSize > got) return 0;
+            return elemSize == 2 ? ReadU16((int)pos) : ReadU32((int)pos);
+        }
+
         long maxEnd = 0;
-        long ifd = le ? BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(4, 4)) : BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(4, 4));
+        var queue = new Queue<long>();
+        var visited = new HashSet<long>();
+        long firstIfd = ReadU32(4);
+        if (firstIfd >= 8 && firstIfd < got) queue.Enqueue(firstIfd);
+
         var guard = 0;
-        while (ifd >= 8 && ifd + 2 <= got && guard++ < 8)
+        while (queue.Count > 0 && guard++ < 32)
         {
             ct.ThrowIfCancellationRequested();
-            int count = le ? BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan((int)ifd, 2)) : BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan((int)ifd, 2));
-            long stripOff = 0, stripBytes = 0, jpegOff = 0, jpegLen = 0;
-            for (var i = 0; i < Math.Min(count, 128); i++)
+            var ifd = queue.Dequeue();
+            if (ifd < 8 || ifd + 2 > got || !visited.Add(ifd)) continue;
+            int count = ReadU16((int)ifd);
+            if (count is <= 0 or > 512) continue;
+            var ifdEnd = ifd + 2 + count * 12L + 4;
+            if (ifdEnd > maxEnd && ifdEnd <= maxLen) maxEnd = ifdEnd;
+
+            (ushort Type, uint Cnt, uint Val)? stripOffs = null, stripCounts = null, tileOffs = null, tileCounts = null;
+            long jpegOff = 0, jpegLen = 0;
+
+            for (var i = 0; i < count; i++)
             {
                 var e = (int)ifd + 2 + i * 12;
                 if (e + 12 > got) break;
-                ushort tag = le ? BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan(e, 2)) : BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan(e, 2));
-                uint cnt = le ? BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(e + 4, 4)) : BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(e + 4, 4));
-                uint val = le ? BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(e + 8, 4)) : BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(e + 8, 4));
-                if (tag == 0x0111 && cnt == 1) stripOff = val;
-                else if (tag == 0x0117 && cnt == 1) stripBytes = val;
+                ushort tag = ReadU16(e);
+                ushort type = ReadU16(e + 2);
+                uint cnt = ReadU32(e + 4);
+                uint val = ReadU32(e + 8);
+                if (tag == 0x0111) stripOffs = (type, cnt, val);
+                else if (tag == 0x0117) stripCounts = (type, cnt, val);
+                else if (tag == 0x0144) tileOffs = (type, cnt, val);
+                else if (tag == 0x0145) tileCounts = (type, cnt, val);
                 else if (tag == 0x0201) jpegOff = val;
                 else if (tag == 0x0202) jpegLen = val;
+                else if (tag == 0x014A) // SubIFDs (Sony ARW / Nikon NEF / Adobe DNG RAW)
+                {
+                    for (var s = 0; s < Math.Min(cnt, 8); s++)
+                    {
+                        var sub = ReadArrayItem(type, cnt, val, s);
+                        if (sub >= 8 && sub < got) queue.Enqueue(sub);
+                    }
+                }
+                else if (tag == 0x8769 && val >= 8 && val < got) // ExifIFD
+                {
+                    queue.Enqueue(val);
+                }
             }
-            if (stripOff + stripBytes > maxEnd && stripOff + stripBytes <= maxLen) maxEnd = stripOff + stripBytes;
-            if (jpegOff + jpegLen > maxEnd && jpegOff + jpegLen <= maxLen) maxEnd = jpegOff + jpegLen;
+
+            void AccountPairs((ushort Type, uint Cnt, uint Val)? offs, (ushort Type, uint Cnt, uint Val)? cnts)
+            {
+                if (offs is not { } o || cnts is not { } c) return;
+                var n = (int)Math.Min(Math.Min(o.Cnt, c.Cnt), 4096);
+                for (var k = 0; k < n; k++)
+                {
+                    long end = (long)ReadArrayItem(o.Type, o.Cnt, o.Val, k) + ReadArrayItem(c.Type, c.Cnt, c.Val, k);
+                    if (end > maxEnd && end <= maxLen) maxEnd = end;
+                }
+            }
+
+            AccountPairs(stripOffs, stripCounts);
+            AccountPairs(tileOffs, tileCounts);
+            if (jpegOff > 0 && jpegLen > 0 && jpegOff + jpegLen > maxEnd && jpegOff + jpegLen <= maxLen)
+                maxEnd = jpegOff + jpegLen;
+
             var nextPtr = (int)ifd + 2 + count * 12;
-            if (nextPtr + 4 > got) break;
-            ifd = le ? BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(nextPtr, 4)) : BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(nextPtr, 4));
+            if (nextPtr + 4 <= got)
+            {
+                long nextIfd = ReadU32(nextPtr);
+                if (nextIfd >= 8 && nextIfd < got) queue.Enqueue(nextIfd);
+            }
         }
 
-        if (maxEnd >= 1024) return (maxEnd, true);
+        if (maxEnd >= 512) return (maxEnd, true);
         return WalkContiguous(stream, startPos, maxLen, ct);
+    }
+
+    /// <summary>Caminha pacotes BDAV/AVCHD MPEG-2 TS de 192 bytes (sync byte 0x47 no offset +4; tecnica PhotoRec file_m2ts.c).</summary>
+    internal static (long Size, bool Complete) WalkM2ts(Stream stream, long startPos, long maxLen, CancellationToken ct)
+    {
+        const int pkt = 192;
+        const int bufPackets = 340; // 65.280 bytes (multiplo exato de 192 B)
+        var buf = ArrayPool<byte>.Shared.Rent(pkt * bufPackets);
+        try
+        {
+            long pos = 0;
+            int packets = 0;
+            while (pos + pkt <= maxLen)
+            {
+                ct.ThrowIfCancellationRequested();
+                var want = (int)Math.Min(pkt * bufPackets, ((maxLen - pos) / pkt) * pkt);
+                if (want < pkt) break;
+                var got = ReadExact(stream, startPos + pos, buf, want);
+                if (got < pkt) break;
+                var synced = 0;
+                for (var off = 0; off + pkt <= got; off += pkt)
+                {
+                    if (buf[off + 4] != 0x47 || (buf[off + 5] & 0x80) != 0)
+                        return (packets >= 16 ? pos + off : 0, packets >= 16);
+                    packets++;
+                    synced += pkt;
+                }
+                pos += synced;
+                if (got < want) break;
+            }
+            return (packets >= 16 ? pos : 0, packets >= 16);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buf); }
     }
 
     static (long Size, bool Complete) WalkFooter(Stream stream, long startPos, long maxLen, byte[] footer, CancellationToken ct)

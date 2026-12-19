@@ -163,6 +163,60 @@ public static class Native
         return (new FileStream(h, FileAccess.Read, 1), length);
     }
 
+    /// <summary>Disco fisico bruto (\\.\PhysicalDriveN) para cartoes SD / SSDs externos sem particao ou sem letra. Exige admin.</summary>
+    public static (Stream Stream, long Length) OpenPhysicalDriveReadOnlyWithLength(int diskNumber)
+    {
+        const uint ioctlDiskGetLengthInfo = 0x0007405C;
+        var h = CreateFileW($@"\\.\PhysicalDrive{diskNumber}", GenericRead, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+        if (h.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            h.Dispose();
+            throw new IOException($"CreateFile {error}", unchecked((int)0x80070000) | error);
+        }
+        long length = DeviceIoControl(h, ioctlDiskGetLengthInfo, IntPtr.Zero, 0, out var len, 8, out _, IntPtr.Zero) && len > 0 ? len : 0;
+        return (new FileStream(h, FileAccess.Read, 1), length);
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool DeviceIoControl(SafeFileHandle hDevice, uint ioControlCode, byte[] inBuf, uint inSize, byte[] outBuf, uint outSize, out uint returned, IntPtr overlapped);
+
+    /// <summary>Consulta o numero do disco fisico (PhysicalDriveN) dono de uma letra montada (ex.: K: -> 2).</summary>
+    public static int? TryGetPhysicalDiskNumber(char letter)
+    {
+        const uint ioctlStorageGetDeviceNumber = 0x002D1080;
+        using var h = CreateFileW($@"\\.\{letter}:", ReadAttributes, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+        if (h.IsInvalid) return null;
+        var outBuf = new byte[12];
+        if (!DeviceIoControl(h, ioctlStorageGetDeviceNumber, [], 0, outBuf, (uint)outBuf.Length, out var ret, IntPtr.Zero) || ret < 8)
+            return null;
+        return BitConverter.ToInt32(outBuf, 4);
+    }
+
+    /// <summary>Consulta se um PhysicalDriveN e removivel/USB/SD e seu modelo, somente leitura.</summary>
+    public static (bool IsExternalOrRemovable, string Label)? TryDescribePhysicalDrive(int diskNumber)
+    {
+        const uint ioctlStorageQueryProperty = 0x002D1400;
+        using var h = CreateFileW($@"\\.\PhysicalDrive{diskNumber}", ReadAttributes, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+        if (h.IsInvalid) return null;
+        var query = new byte[12]; // PropertyId=0 (StorageDeviceProperty), QueryType=0 (PropertyStandardQuery)
+        var outBuf = new byte[512];
+        if (!DeviceIoControl(h, ioctlStorageQueryProperty, query, (uint)query.Length, outBuf, (uint)outBuf.Length, out var ret, IntPtr.Zero) || ret < 36)
+            return null;
+        var removable = outBuf[11] != 0;
+        var prodOff = BitConverter.ToInt32(outBuf, 16);
+        var busType = outBuf[28]; // 7=USB, 12=SD, 13=MMC
+        var isExt = removable || busType is 7 or 12 or 13;
+        var model = "";
+        if (prodOff > 0 && prodOff < ret)
+        {
+            var end = Array.IndexOf(outBuf, (byte)0, prodOff, (int)ret - prodOff);
+            model = System.Text.Encoding.ASCII.GetString(outBuf, prodOff, end > prodOff ? end - prodOff : (int)ret - prodOff).Trim();
+        }
+        return (isExt, model);
+    }
+
     /// <summary>Volume bruto, somente leitura. Exige admin.</summary>
     public static Stream OpenVolumeReadOnly(char letter) => OpenVolumeReadOnlyWithLength(letter).Stream;
 

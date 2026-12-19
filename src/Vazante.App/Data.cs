@@ -55,6 +55,8 @@ internal sealed class Data
     public required Func<OrganizeRules> Rules { get; set; }
     public Func<IReadOnlyList<ActivityRecord>> Activity { get; set; } = () => [];
     public Func<char, RecoverySession> OpenRecovery { get; set; } = _ => throw new InvalidOperationException("fora do modo de teste");
+    public Func<string, RecoverySession>? OpenRecoveryTarget { get; set; }
+    public Func<IReadOnlyList<string>> MtpDevices { get; set; } = () => [];
     public Func<string, CancellationToken, Task<UpdateCheckResult>> CheckUpdate { get; set; } =
         (v, _) => Task.FromResult(new UpdateCheckResult(UpdateStatus.UpToDate, v, new ReleaseInfo(v, AppUpdater.ReleasesPageUrl, null, null, "")));
     public Func<ReleaseInfo, string, CancellationToken, Task<StagedUpdate>> DownloadUpdate { get; set; } =
@@ -96,6 +98,8 @@ internal sealed class Data
         data.RestoreRegBackup = (id, ct) => RegBackup.RestoreAsync(env, id, ct);
         data.DeleteRegBackup = id => RegBackup.Delete(env, id);
         data.OpenRecovery = letter => RecoverySession.ForVolume(env, letter, KnownLocations.OrganizeRules().Zones);
+        data.OpenRecoveryTarget = target => RecoverySession.ForTarget(env, target, KnownLocations.OrganizeRules().Zones);
+        data.MtpDevices = SystemInfo.ConnectedMtpDevices;
         data.CheckUpdate = AppUpdater.CheckLatestAsync;
         data.DownloadUpdate = AppUpdater.DownloadAndStageAsync;
         return data;

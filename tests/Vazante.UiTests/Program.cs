@@ -2306,18 +2306,22 @@ static class Program
             new("C:\\", "Acer Nvme 1", "NTFS", DriveType.Fixed, 610 * GB, 110 * GB),
             new("D:\\", "Acer Nvme 2", "NTFS", DriveType.Fixed, 341 * GB, 225 * GB),
             new("K:\\", "", "exFAT", DriveType.Removable, 119 * GB, 113 * GB),
+            new(@"\\.\PhysicalDrive3", "SDXC Reader", "RAW", DriveType.Removable, 64 * GB, 0),
         ];
+        data.MtpDevices = () => ["Galaxy S24 Ultra"];
 
         var rec = await Open(data, StartMode.Recovery);
         await Settle(rec);
 
         Check("rec 4.7: barra de titulo elevada mostra tema e idioma",
             Find(rec, "theme") is Button && Find(rec, "lang") is Button);
-        Check("rec 4.7: tela inicial mostra abas de modo e card do Cartao SD K:\\",
+        Check("rec 4.7: tela inicial mostra abas de modo, SD Card K:\\, PhysicalDrive3 e aviso MTP",
             Find(rec, "rc.mode.auto") is RadioButton { IsChecked: true }
             && Find(rec, "rc.mode.complete") is RadioButton
             && Find(rec, "rc.refresh.drives") is Button
-            && Find(rec, "scan.K:\\") is Button);
+            && Find(rec, "scan.K:\\") is Button
+            && Find(rec, @"scan.\\.\PhysicalDrive3") is Button
+            && Texts((DependencyObject)rec.Content).Any(t => t.Contains("Galaxy S24 Ultra")));
         Measured(rec, "4.7.0 recuperacao cards unidades pt-BR 1280x800");
         Shot(rec, "v470-recuperacao-unidades");
 
@@ -2327,8 +2331,22 @@ static class Program
         await Language(rec, "pt-BR");
         await Resize(rec, 1280, 800);
 
-        // Quando resultados voltam vazios, oferece botao direto Varredura completa + Unidades
+        // 4.8.0: Interface de resultados com chips ativos apenas para categorias lidas + resumo de precisao + painel inspetor lateral
         var screen = (RecoveryScreen)rec.Current;
+        screen.found = Fakes.Deleted(false);
+        screen.Render();
+        await Idle();
+        var list = MainList(rec);
+        list.SelectedIndex = 0;
+        await Idle();
+        Check("rec 4.8: exibe chips apenas das categorias presentes, resumo de precisao e inspetor lateral",
+            Find(rec, "rc.chip.all") is RadioButton
+            && Find(rec, "rc.insp.recover") is Button
+            && Texts((DependencyObject)rec.Content).Any(t => t.Contains("% íntegros")));
+        Measured(rec, "4.8.0 recuperacao resultados com inspetor 1280x800");
+        Shot(rec, "v480-recuperacao-leitura-resultados");
+
+        // Quando resultados voltam vazios, oferece botao direto Varredura completa + Unidades
         screen.found = [];
         screen.Render();
         await Idle();
