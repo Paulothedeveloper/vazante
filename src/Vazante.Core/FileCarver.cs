@@ -70,7 +70,7 @@ public static class FileCarver
     static readonly HashSet<string> ExifPhotoExts = new(StringComparer.OrdinalIgnoreCase)
         { "jpg", "arw", "cr2", "cr3", "nef", "dng", "tif", "orf", "rw2", "raf", "heic" };
     const long MaxJpegBytes = 64L << 20;
-    const long MaxIsoBmffBytes = 8L << 30; // 8 GB para videos 4K/MOV/MP4
+    const long MaxIsoBmffBytes = 64L << 30; // 64 GB para videos 4K/8K Sony XAVC/MOV/MP4 sem truncar o atomo moov final
     const long MaxRawPhotoBytes = 128L << 20;
     const long MaxPdfBytes = 128L << 20;
     const long MaxZipBytes = 512L << 20;
@@ -90,7 +90,9 @@ public static class FileCarver
     {
         "ftyp", "wide", "free", "skip", "mdat", "moov", "pnot", "uuid",
         "meta", "udta", "meco", "styp", "sidx", "moof", "mfra", "pdin", "edts", "prft",
-        "junk", "cmov", "rmra", "gpmf", "Xtra", "load", "clip", "matt", "keys", "ilst",
+        "junk", "cmov", "rmra", "gpmf", "GPMF", "Xtra", "load", "clip", "matt", "keys", "ilst",
+        "mehd", "emsg", "beam", "PICT", "pict", "tapt", "cprt", "auth", "titl", "dscp",
+        "FIRM", "LENS", "CAME", "SETT", "MUID", "HMMT", "CNTH", "CNDA", "CNCV", "CNOP",
     };
 
     /// <summary>
@@ -300,17 +302,20 @@ public static class FileCarver
                     results.Add(item);
                     batch.Add(item);
 
-                    // Avanca alem do arquivo esculpido (alinhado ao proximo setor de 512 B).
-                    var nextAbs = ((absPos + size + Sector - 1) / Sector) * Sector;
-                    var advanceBytes = nextAbs - absPos;
-                    if (off + advanceBytes < got)
+                    // So pula o tamanho inteiro quando o arquivo fechou integro (ou WalkContiguous, que ja para na proxima assinatura).
+                    if (complete || hit.Mode == ParseMode.Contiguous)
                     {
-                        off = (int)(nextAbs - pos) - Sector; // loop somara +Sector
-                    }
-                    else
-                    {
-                        jumpedTo = nextAbs;
-                        break;
+                        var nextAbs = ((absPos + size + Sector - 1) / Sector) * Sector;
+                        var advanceBytes = nextAbs - absPos;
+                        if (off + advanceBytes < got)
+                        {
+                            off = (int)(nextAbs - pos) - Sector; // loop somara +Sector
+                        }
+                        else
+                        {
+                            jumpedTo = nextAbs;
+                            break;
+                        }
                     }
                 }
 
@@ -716,13 +721,30 @@ public static class FileCarver
         ["3g2a"] = ("3gp", "Videos"),
         ["isom"] = ("mp4", "Videos"),
         ["iso2"] = ("mp4", "Videos"),
+        ["iso3"] = ("mp4", "Videos"),
+        ["iso4"] = ("mp4", "Videos"),
+        ["iso5"] = ("mp4", "Videos"),
+        ["iso6"] = ("mp4", "Videos"),
         ["mp41"] = ("mp4", "Videos"),
         ["mp42"] = ("mp4", "Videos"),
+        ["mmp4"] = ("mp4", "Videos"),
+        ["mp4v"] = ("mp4", "Videos"),
         ["avc1"] = ("mp4", "Videos"),
         ["av01"] = ("mp4", "Videos"),
+        ["hvc1"] = ("mp4", "Videos"),
         ["XAVC"] = ("mp4", "Videos"),
         ["XAVS"] = ("mp4", "Videos"),
         ["MSNV"] = ("mp4", "Videos"),
+        ["sony"] = ("mp4", "Videos"),
+        ["PRXY"] = ("mp4", "Videos"),
+        ["CAEP"] = ("mp4", "Videos"),
+        ["dby1"] = ("mp4", "Videos"),
+        ["cmfc"] = ("mp4", "Videos"),
+        ["cmfs"] = ("mp4", "Videos"),
+        ["3gp8"] = ("3gp", "Videos"),
+        ["3gp9"] = ("3gp", "Videos"),
+        ["3g2b"] = ("3gp", "Videos"),
+        ["3g2c"] = ("3gp", "Videos"),
         ["nvr1"] = ("mp4", "Videos"),
         ["mp71"] = ("mp4", "Videos"),
         ["f4v "] = ("mp4", "Videos"),

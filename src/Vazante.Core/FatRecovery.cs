@@ -13,6 +13,8 @@ public interface IVolumeParser
     bool? IsByteAllocated(long byteOffset);
     /// <summary>Avanca por clusters inteiros alocados no bitmap/FAT a partir de byteOffset (evita ler setores ocupados).</summary>
     long SkipAllocatedBytes(long byteOffset, long limit);
+    /// <summary>Converte numero de cluster (LCN) no offset fisico real em bytes dentro do volume (respeitando heap/data start).</summary>
+    long ClusterToByteOffset(long lcn);
     bool ReadCluster(long lcn, byte[] buffer);
     /// <summary>Le multiplos clusters contiguos em uma unica chamada sequencial ao volume (ate 4 MB).</summary>
     bool ReadClusters(long startLcn, int count, byte[] buffer);
@@ -109,6 +111,8 @@ public sealed class Fat32Parser : IVolumeParser
         if (byteOffset < dataStartBytes) return true;
         return IsAllocated(2 + (byteOffset - dataStartBytes) / ClusterSize);
     }
+
+    public long ClusterToByteOffset(long lcn) => lcn < 2 ? -1L : dataStartBytes + (lcn - 2) * ClusterSize;
 
     public long SkipAllocatedBytes(long byteOffset, long limit)
     {
@@ -387,6 +391,8 @@ public sealed class ExFatParser : IVolumeParser
         if (byteOffset < heapOffsetBytes) return true;
         return IsAllocated(2 + (byteOffset - heapOffsetBytes) / ClusterSize);
     }
+
+    public long ClusterToByteOffset(long lcn) => lcn < 2 ? -1L : heapOffsetBytes + (lcn - 2) * ClusterSize;
 
     public long SkipAllocatedBytes(long byteOffset, long limit)
     {
@@ -703,7 +709,6 @@ public sealed class ExFatParser : IVolumeParser
             : heapOffsetBytes + ((chunkStartOffset - heapOffsetBytes + ClusterSize - 1) / ClusterSize) * ClusterSize;
 
         var probe = probe512 ?? new byte[512];
-        var checkLimit = Math.Min(ClusterSize, 16384);
 
         for (long clusterPos = firstPos; clusterPos + 96 <= chunkEnd && outFiles.Count < maxTotal; clusterPos += ClusterSize)
         {
@@ -712,7 +717,8 @@ public sealed class ExFatParser : IVolumeParser
             if (IsAllocated(lcn) == true) continue;
 
             var baseOff = (int)(clusterPos - chunkStartOffset);
-            var availInCluster = Math.Min(checkLimit, length - baseOff);
+            // Varre 100% do cluster em RAM (ex.: todos os 128 KB em SDXC) para nunca perder nomes apos os primeiros 16 KB.
+            var availInCluster = Math.Min(ClusterSize, length - baseOff);
 
             for (var off = 0; off + 96 <= availInCluster && outFiles.Count < maxTotal; off += 32)
             {
