@@ -633,6 +633,31 @@ static class Program
         Shot(rec, "v430-recuperacao-galeria");
         recScreen.SetIconSize(IconViewSize.Compact);
         await Idle();
+
+        // 5.2.0: Aba Reparar corrompidos (sem botoes duplicados no estado vazio + lista + menu de contexto)
+        recScreen.SetRepairMode(true);
+        await Idle();
+        Check("5.2.0 reparar estado vazio: sem botoes duplicados na barra superior",
+            Shell.Find((DependencyObject)rec.Content, "rc.rep.folder") is null
+            && Find(rec, "rc.rep.folder.cta") is Button { IsEnabled: true }
+            && Find(rec, "rc.rep.pick.cta") is Button { IsEnabled: true });
+        Measured(rec, "v520 reparar vazio");
+
+        var repDir = Path.Combine(temp, "v520-rep-ui");
+        Directory.CreateDirectory(repDir);
+        File.WriteAllBytes(Path.Combine(repDir, "foto_quebrada.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46, 0xFF, 0xDA, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA]);
+        await recScreen.OpenFolderInRepairAsync(repDir);
+        await Settle(rec);
+        var repRows = MainList(rec).Items.Cast<Row>().ToList();
+        Check("5.2.0 reparar pasta: lista arquivo corrompido detectado e barra completa",
+            repRows.Count == 1 && repRows[0].Title == "foto_quebrada.jpg"
+            && Find(rec, "rc.rep.folder") is Button { IsEnabled: true });
+        var repCtx = recScreen.BuildRepairContextMenu(repRows[0]);
+        var repCtxHeaders = repCtx.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList();
+        Check("5.2.0 reparar menu de contexto: exibe acao Reparar 1 e Abrir pasta",
+            repCtxHeaders.Contains(Loc.T("rc.rep.run", Loc.Number(1))) && repCtxHeaders.Contains(Loc.T("rc.rep.openfolder")),
+            string.Join(" | ", repCtxHeaders));
+        Measured(rec, "v520 reparar lista");
         rec.Close();
 
         // 2. Quarentena: exibe backup de registro de desinstalacao profunda

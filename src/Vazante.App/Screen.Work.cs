@@ -173,6 +173,7 @@ internal abstract partial class Screen
             });
             Notice = summary(await operation(new Paced<int>(countReport, n => n >= total), detailReport, mine.Token));
         }
+        catch (OperationCanceledException) { Notice = new(() => Loc.T("cancelled")); }
         catch (BusyException) { Notice = new(() => Loc.T("busy"), Failed: true); }
         catch (Exception e)
         {

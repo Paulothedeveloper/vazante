@@ -844,6 +844,211 @@ static class RecoveryV32Tests
             Assert.Equal(4, forced.VideoFrames);
             Assert.Equal(2, forced.AudioChunks);
         });
+
+        test("Reparador v5.2.0 (Auditoria C1/C2/C3/C4/A1/A2/A3/M5): AAC intercalado, video sem audio PCM, HEVC SUFFIX_SEI, faststart forceRebuild, ctts v1, elst empty-edit, WAV INFO e cancelamento", s =>
+        {
+            var dir = s.Dir("reparo-v520-audit");
+            static byte[] Box(string cc, params byte[][] parts)
+            {
+                var len = 8 + parts.Sum(p => p.Length);
+                var r = new byte[len];
+                BinaryPrimitives.WriteUInt32BigEndian(r, (uint)len);
+                Encoding.ASCII.GetBytes(cc).CopyTo(r, 4);
+                var o = 8;
+                foreach (var p in parts) { p.CopyTo(r, o); o += p.Length; }
+                return r;
+            }
+            static byte[] U32(uint v) { var b = new byte[4]; BinaryPrimitives.WriteUInt32BigEndian(b, v); return b; }
+            byte[] MakeH264Nalu(byte hdr, int payloadLen)
+            {
+                var b = new byte[4 + 1 + payloadLen];
+                BinaryPrimitives.WriteUInt32BigEndian(b, (uint)(1 + payloadLen));
+                b[4] = hdr;
+                if (payloadLen > 0) b[5] = 0x88;
+                return b;
+            }
+            byte[] MakeHevcNalu(int nalType, int payloadLen)
+            {
+                var b = new byte[4 + 2 + payloadLen];
+                BinaryPrimitives.WriteUInt32BigEndian(b, (uint)(2 + payloadLen));
+                b[4] = (byte)((nalType & 0x3F) << 1);
+                b[5] = 0x01; // temporal_id_plus1 = 1
+                if (payloadLen > 0) b[6] = 0x80;
+                return b;
+            }
+            var ftyp = new byte[24];
+            BinaryPrimitives.WriteUInt32BigEndian(ftyp, 24);
+            "ftypmp42\0\0\0\0mp42isom"u8.CopyTo(ftyp.AsSpan(4));
+
+            // 1) C1: MP4 com audio AAC (mp4a, FixedSampleSize=0) intercalado + quadros P pequenos (<64 B) + ctts v1 negativo + elst com empty edit!
+            var aacNoise = new byte[1200];
+            new Random(7).NextBytes(aacNoise);
+            for (var i = 0; i < aacNoise.Length; i += 4) aacNoise[i] |= 0x80; // evita parecer NALU valido
+            var smallPFrame = MakeH264Nalu(0x41, 18); // < 64 B (C3!)
+            var bigIFrame = MakeH264Nalu(0x65, 180);
+            var aacPayload = bigIFrame.Concat(smallPFrame).Concat(aacNoise).Concat(bigIFrame).Concat(smallPFrame).ToArray();
+            var aacMdat = Box("mdat", aacPayload);
+            var aacBroken = Path.Combine(dir, "iphone_aac.mp4");
+            File.WriteAllBytes(aacBroken, ftyp.Concat(aacMdat).ToArray());
+
+            // Referencia com mp4a + ctts v1 (offset -1001) + elst (entry 0 empty edit media_time=-1 dur=1001, entry 1 real dur=5000)
+            var cttsV1 = Box("ctts", [1, 0, 0, 0], U32(2), U32(1), U32(unchecked((uint)(-1001))), U32(1), U32(1001));
+            var elst2 = Box("elst", U32(0), U32(2),
+                U32(1001), U32(unchecked((uint)(-1))), U32(0x00010000), // empty edit!
+                U32(5000), U32(0), U32(0x00010000)); // media real
+            var edts2 = Box("edts", elst2);
+            var aacRefMoov = BuildCustomRefMoov("avc1", "mp4a", 0, cttsV1, edts2);
+            var aacRef = Path.Combine(dir, "iphone_ref.mp4");
+            File.WriteAllBytes(aacRef, ftyp.Concat(aacMdat).Concat(aacRefMoov).ToArray());
+
+            var rAac = CorruptedMediaRepairer.RepairFileAsync(aacBroken, aacRef).GetAwaiter().GetResult();
+            Assert.True(rAac.Success, rAac.Error ?? rAac.Summary);
+            Assert.Equal(4, rAac.VideoFrames, "C1+C3: preservou os 4 quadros (incluindo P-frames de 18B) mesmo com chunk AAC intercalado");
+            Assert.True(rAac.Summary.Contains("mp4a", StringComparison.OrdinalIgnoreCase), "C1: informa explicitamente ausencia de faixa AAC");
+            var outAacBytes = File.ReadAllBytes(rAac.OutputPath!);
+            var cttsPos = outAacBytes.AsSpan().IndexOf("ctts"u8);
+            Assert.True(cttsPos >= 4 && outAacBytes[cttsPos + 4] == 1, "A1: preservou ctts versao 1 assinada");
+            var elstPos = outAacBytes.AsSpan().IndexOf("elst"u8);
+            Assert.True(elstPos >= 4, "A2: elst presente");
+            Assert.Equal(1001u, BinaryPrimitives.ReadUInt32BigEndian(outAacBytes.AsSpan(elstPos + 12, 4)), "A2: nao sobrescreveu empty edit (entry 0)");
+            Assert.Equal(4004u, BinaryPrimitives.ReadUInt32BigEndian(outAacBytes.AsSpan(elstPos + 24, 4)), "A2: atualizou duracao real na entry 1");
+
+            // 2) C4: forceRebuild em MP4 faststart (ftyp + moov + mdat) NAO pode duplicar o box moov!
+            var fastStart = Path.Combine(dir, "faststart.mp4");
+            File.WriteAllBytes(fastStart, ftyp.Concat(aacRefMoov).Concat(aacMdat).ToArray());
+            var rFast = CorruptedMediaRepairer.RepairFileAsync(fastStart, aacRef, forceRebuild: true).GetAwaiter().GetResult();
+            Assert.True(rFast.Success, rFast.Error ?? rFast.Summary);
+            var fastBytes = File.ReadAllBytes(rFast.OutputPath!);
+            int moovCount = 0;
+            for (long p = 0; p + 8 <= fastBytes.Length;)
+            {
+                uint sz32 = BinaryPrimitives.ReadUInt32BigEndian(fastBytes.AsSpan((int)p, 4));
+                var cc = Encoding.ASCII.GetString(fastBytes, (int)p + 4, 4);
+                long bsz = sz32 == 1 ? (long)BinaryPrimitives.ReadUInt64BigEndian(fastBytes.AsSpan((int)p + 8, 8)) : sz32;
+                if (cc == "moov") moovCount++;
+                if (bsz < 8) break;
+                p += bsz;
+            }
+            Assert.Equal(1, moovCount, "C4: faststart forceRebuild removeu moov antigo e gravou exatamente 1 moov");
+
+            // 3) C2: video Sony RTMD + PCM onde 100% do audio foi corrompido/perdido (0 chunks validos) -> NAO descarta GOPs intermediarios!
+            var rtmd = new byte[512];
+            rtmd[0] = 0x00; rtmd[1] = 0x1C; rtmd[2] = 0x01; rtmd[3] = 0x00; rtmd[19] = 0x1E;
+            new byte[] { 0x06, 0x0E, 0x2B, 0x34 }.CopyTo(rtmd, 28);
+            var audI = new byte[] { 0, 0, 0, 2, 0x09, 0x10 };
+            var fI = audI.Concat(MakeH264Nalu(0x65, 140)).ToArray();
+            var audP = new byte[] { 0, 0, 0, 2, 0x09, 0x30 };
+            var fP = audP.Concat(MakeH264Nalu(0x41, 120)).ToArray();
+            var badAudio = new byte[4096];
+            new Random(99).NextBytes(badAudio); // ruido branco (>11.000 delta) em todos os 3 GOPs
+            var noAudPayload = rtmd.Concat(fI).Concat(fP).Concat(badAudio)
+                .Concat(rtmd).Concat(fI).Concat(fP).Concat(badAudio)
+                .Concat(rtmd).Concat(fI).Concat(fP).Concat(badAudio).ToArray();
+            var noAudBroken = Path.Combine(dir, "sem_audio.mp4");
+            File.WriteAllBytes(noAudBroken, ftyp.Concat(Box("mdat", noAudPayload)).ToArray());
+            var noAudRef = Path.Combine(dir, "sem_audio_ref.mp4");
+            File.WriteAllBytes(noAudRef, ftyp.Concat(Box("mdat", noAudPayload)).Concat(BuildTestReferenceMoov(512, 1024)).ToArray());
+            var rNoAud = CorruptedMediaRepairer.RepairFileAsync(noAudBroken, noAudRef).GetAwaiter().GetResult();
+            Assert.True(rNoAud.Success, rNoAud.Error ?? rNoAud.Summary);
+            Assert.Equal(6, rNoAud.VideoFrames, "C2: preservou todos os 6 quadros (3 GOPs) mesmo com audio PCM totalmente corrompido/perdido");
+            Assert.Equal(0, rNoAud.AudioChunks);
+
+            // 4) C3: HEVC (hvc1) com SUFFIX_SEI (40) apos VCL -> preserva todos os quadros!
+            var hevcF1 = MakeHevcNalu(19, 2200).Concat(MakeHevcNalu(40, 16)).ToArray(); // IDR + SUFFIX_SEI
+            var hevcF2 = MakeHevcNalu(1, 24).Concat(MakeHevcNalu(40, 12)).ToArray();    // TRAIL_R pequeno (<64 B) + SUFFIX_SEI
+            var hevcPayload = hevcF1.Concat(hevcF2).Concat(hevcF1).Concat(hevcF2).ToArray();
+            var hevcBroken = Path.Combine(dir, "hevc_suffix.mp4");
+            File.WriteAllBytes(hevcBroken, ftyp.Concat(Box("mdat", hevcPayload)).ToArray());
+            var hevcRef = Path.Combine(dir, "hevc_ref.mp4");
+            File.WriteAllBytes(hevcRef, ftyp.Concat(Box("mdat", hevcPayload)).Concat(BuildCustomRefMoov("hvc1", null, 0, null, null)).ToArray());
+            var rHevc = CorruptedMediaRepairer.RepairFileAsync(hevcBroken, hevcRef).GetAwaiter().GetResult();
+            Assert.True(rHevc.Success, rHevc.Error ?? rHevc.Summary);
+            Assert.Equal(4, rHevc.VideoFrames, "C3: HEVC com SUFFIX_SEI(40) e TRAIL_R pequeno preservou 4/4 quadros");
+            Assert.Equal(2, rHevc.KeyFrames);
+
+            // 5) M5: WAV com 'data' dentro de chunk LIST/INFO + PNG com IHDR truncado
+            var wavWithInfo = Path.Combine(dir, "info_data.wav");
+            var fmtChunk = new byte[24]; "fmt "u8.CopyTo(fmtChunk); BinaryPrimitives.WriteUInt32LittleEndian(fmtChunk.AsSpan(4), 16);
+            var infoBody = "INFOINAM\x08\x00\x00\x00mydata!\0"u8.ToArray(); // contem a palavra "data" dentro do texto!
+            var listChunk = new byte[8 + infoBody.Length]; "LIST"u8.CopyTo(listChunk); BinaryPrimitives.WriteUInt32LittleEndian(listChunk.AsSpan(4), (uint)infoBody.Length); infoBody.CopyTo(listChunk, 8);
+            var dataChunk = new byte[8 + 32]; "data"u8.CopyTo(dataChunk); // tamanho zerado (corrompido)
+            var wavBytes = new byte[12 + fmtChunk.Length + listChunk.Length + dataChunk.Length];
+            "RIFF"u8.CopyTo(wavBytes); "WAVE"u8.CopyTo(wavBytes.AsSpan(8));
+            fmtChunk.CopyTo(wavBytes, 12); listChunk.CopyTo(wavBytes, 12 + fmtChunk.Length); dataChunk.CopyTo(wavBytes, 12 + fmtChunk.Length + listChunk.Length);
+            File.WriteAllBytes(wavWithInfo, wavBytes);
+            var rWav = CorruptedMediaRepairer.RepairFileAsync(wavWithInfo).GetAwaiter().GetResult();
+            Assert.True(rWav.Success);
+            var fixedWav = File.ReadAllBytes(rWav.OutputPath!);
+            var realDataOff = 12 + fmtChunk.Length + listChunk.Length;
+            Assert.Equal(32u, BinaryPrimitives.ReadUInt32LittleEndian(fixedWav.AsSpan(realDataOff + 4, 4)), "M5: atualizou o chunk data real e ignorou texto 'data' em LIST/INFO");
+
+            var badPng = Path.Combine(dir, "ihdr_trunc.png");
+            File.WriteAllBytes(badPng, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H']);
+            var rBadPng = CorruptedMediaRepairer.RepairFileAsync(badPng).GetAwaiter().GetResult();
+            Assert.True(!rBadPng.Success, "M5: PNG sem IHDR integro e recusado em vez de gerar arquivo invalido");
+
+            // 6) A3: cancelamento antes de iniciar retorna RepairResult cancelado sem lancar TaskCanceledException
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            var rCanc = CorruptedMediaRepairer.RepairFileAsync(aacBroken, aacRef, ct: cts.Token).GetAwaiter().GetResult();
+            Assert.True(!rCanc.Success && rCanc.Error == "cancelado", "A3: cancelamento devolve resultado limpo sem excecao nao tratada");
+        });
+    }
+
+    static byte[] BuildCustomRefMoov(string vidCodec, string? audCodec, int audFixedSize, byte[]? cttsBox, byte[]? edtsBox)
+    {
+        static byte[] Box(string cc, params byte[][] parts)
+        {
+            var len = 8 + parts.Sum(p => p.Length);
+            var r = new byte[len];
+            BinaryPrimitives.WriteUInt32BigEndian(r, (uint)len);
+            Encoding.ASCII.GetBytes(cc).CopyTo(r, 4);
+            var o = 8;
+            foreach (var p in parts) { p.CopyTo(r, o); o += p.Length; }
+            return r;
+        }
+        static byte[] U32(uint v) { var b = new byte[4]; BinaryPrimitives.WriteUInt32BigEndian(b, v); return b; }
+
+        var mvhdBody = new byte[100];
+        BinaryPrimitives.WriteUInt32BigEndian(mvhdBody.AsSpan(12, 4), 30000);
+        var mvhd = Box("mvhd", mvhdBody);
+
+        var tkhd = Box("tkhd", new byte[84]);
+        var mdhdB = new byte[24]; BinaryPrimitives.WriteUInt32BigEndian(mdhdB.AsSpan(12, 4), 30000);
+        var mdhd = Box("mdhd", mdhdB);
+        var hdlrB = new byte[24]; Encoding.ASCII.GetBytes("vide").CopyTo(hdlrB, 8);
+        var hdlr = Box("hdlr", hdlrB);
+        var vmhd = Box("vmhd", new byte[8]);
+        var dinf = Box("dinf", Box("dref", new byte[8]));
+        var stsdB = new byte[24]; BinaryPrimitives.WriteUInt32BigEndian(stsdB.AsSpan(4, 4), 1); BinaryPrimitives.WriteUInt32BigEndian(stsdB.AsSpan(8, 4), 16); Encoding.ASCII.GetBytes(vidCodec).CopyTo(stsdB, 12);
+        var stsd = Box("stsd", stsdB);
+        var stts = Box("stts", U32(0), U32(1), U32(2), U32(1001));
+        var stsc = Box("stsc", U32(0), U32(1), U32(1), U32(15), U32(1));
+        var stsz = Box("stsz", U32(0), U32(0), U32(2));
+        var stco = Box("stco", U32(0), U32(1), U32(192));
+        var stblParts = new List<byte[]> { stsd, stts };
+        if (cttsBox is not null) stblParts.Add(cttsBox);
+        stblParts.AddRange([stsc, stsz, stco]);
+        var trakParts = new List<byte[]> { tkhd };
+        if (edtsBox is not null) trakParts.Add(edtsBox);
+        trakParts.Add(Box("mdia", mdhd, hdlr, Box("minf", vmhd, dinf, Box("stbl", stblParts.ToArray()))));
+        var vidTrak = Box("trak", trakParts.ToArray());
+
+        if (audCodec is null) return Box("moov", mvhd, vidTrak);
+        var aTkhd = Box("tkhd", new byte[84]);
+        var aMdhdB = new byte[24]; BinaryPrimitives.WriteUInt32BigEndian(aMdhdB.AsSpan(12, 4), 48000);
+        var aMdhd = Box("mdhd", aMdhdB);
+        var aHdlrB = new byte[24]; Encoding.ASCII.GetBytes("soun").CopyTo(aHdlrB, 8);
+        var aHdlr = Box("hdlr", aHdlrB);
+        var smhd = Box("smhd", new byte[8]);
+        var aStsdB = new byte[24]; BinaryPrimitives.WriteUInt32BigEndian(aStsdB.AsSpan(4, 4), 1); BinaryPrimitives.WriteUInt32BigEndian(aStsdB.AsSpan(8, 4), 16); Encoding.ASCII.GetBytes(audCodec).CopyTo(aStsdB, 12);
+        var aStsd = Box("stsd", aStsdB);
+        var aStts = Box("stts", U32(0), U32(1), U32(2), U32(1024));
+        var aStsc = Box("stsc", U32(0), U32(1), U32(1), U32(1), U32(1));
+        var aStsz = Box("stsz", U32(0), U32((uint)audFixedSize), U32(2));
+        var aStco = Box("stco", U32(0), U32(1), U32(192));
+        var audTrak = Box("trak", aTkhd, Box("mdia", aMdhd, aHdlr, Box("minf", smhd, dinf, Box("stbl", aStsd, aStts, aStsc, aStsz, aStco))));
+        return Box("moov", mvhd, vidTrak, audTrak);
     }
 
     static byte[] BuildTestReferenceMoov(int rtmdSize, int pcmSpc, uint vidTimescale = 30000, uint vidDelta = 1001, int ppsCount = 1)

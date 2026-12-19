@@ -43,10 +43,10 @@ internal sealed partial class RecoveryScreen
 
     IEnumerable<UIElement> RepairToolbar()
     {
+        if (repairItems is not { Count: > 0 }) yield break;
         yield return Ui.Button("rc.rep.folder", Loc.T("rc.rep.folder"), () => { _ = PickRepairFolderAsync(); }, enabled: !Shell.Busy);
         yield return Ui.Button("rc.rep.pick", Loc.T("rc.rep.pick"), () => { _ = PickRepairFileAsync(); }, enabled: !Shell.Busy);
         yield return repairRefBtn = BuildRepairRefMenu();
-        if (repairItems is not { Count: > 0 }) yield break;
         var box = Ui.Search(Loc.T("rc.search"), repairSearch, text => { repairSearch = text; ApplyRepairFilter(); });
         box.Width = 200;
         yield return box;
@@ -109,6 +109,9 @@ internal sealed partial class RecoveryScreen
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
         found = null;
         repairMode = true;
+        repairSearch = "";
+        repairOnlyBad = false;
+        repairReferencePath = null;
         Notice = null;
         inspectedRepair = null;
         await Load(ct => Task.Run(() => CorruptedMediaRepairer.ScanFolder(folder, ct), ct), foundList =>
@@ -275,14 +278,14 @@ internal sealed partial class RecoveryScreen
 
             if (diag.Repairable)
             {
-                var b = Ui.Button("rc.rep.run1", Loc.T("rc.rep.run1"), () => { _ = RunRepairSelectedAsync(diag); }, enabled: !Shell.Busy);
+                var b = Ui.Button("rc.rep.run1", Loc.T("rc.rep.run1"), () => { _ = RunRepairSelectedAsync(diag, onlyFallback: true); }, enabled: !Shell.Busy);
                 b.HorizontalAlignment = HorizontalAlignment.Stretch;
                 b.Margin = new(0);
                 body.Children.Add(b);
             }
             else if (diag.Kind == CorruptionKind.Healthy && diag.Format == "MP4/MOV")
             {
-                var bForce = Ui.Button("rc.rep.force1", Loc.T("rc.rep.force"), () => { _ = RunRepairSelectedAsync(diag, forceRebuild: true); }, enabled: !Shell.Busy);
+                var bForce = Ui.Button("rc.rep.force1", Loc.T("rc.rep.force"), () => { _ = RunRepairSelectedAsync(diag, forceRebuild: true, onlyFallback: true); }, enabled: !Shell.Busy);
                 bForce.HorizontalAlignment = HorizontalAlignment.Stretch;
                 bForce.Margin = new(0, 0, 0, 8);
                 body.Children.Add(bForce);
@@ -311,19 +314,22 @@ internal sealed partial class RecoveryScreen
         };
     }
 
-    ContextMenu BuildRepairContextMenu(Row? row)
+    static bool IsRepairActionable(FileDiagnosis d) =>
+        d.Repairable || (d.Kind == CorruptionKind.Healthy && d.Format == "MP4/MOV");
+
+    internal ContextMenu BuildRepairContextMenu(Row? row)
     {
         var menu = new ContextMenu();
         var selected = repairList?.Selected<FileDiagnosis>().ToList() ?? [];
         var single = selected.Count == 1 ? selected[0] : row?.Tag as FileDiagnosis;
-        var repairable = selected.Where(d => d.Repairable).ToList();
-        if (repairable.Count == 0 && single is { Repairable: true }) repairable.Add(single);
+        var actionable = selected.Where(IsRepairActionable).ToList();
+        if (actionable.Count == 0 && single is not null && IsRepairActionable(single)) actionable.Add(single);
 
-        if (repairable.Count > 0)
-            menu.Items.Add(Ui.MenuAction(Loc.T("rc.rep.run", Loc.Number(repairable.Count)), () => { _ = RunRepairSelectedAsync(single); }, !Shell.Busy));
+        if (actionable.Count > 0)
+            menu.Items.Add(Ui.MenuAction(Loc.T("rc.rep.run", Loc.Number(actionable.Count)), () => { _ = RunRepairSelectedAsync(single); }, !Shell.Busy));
         if (single is { Kind: CorruptionKind.Healthy, Format: "MP4/MOV" })
         {
-            menu.Items.Add(Ui.MenuAction(Loc.T("rc.rep.force"), () => { _ = RunRepairSelectedAsync(single, forceRebuild: true); }, !Shell.Busy));
+            menu.Items.Add(Ui.MenuAction(Loc.T("rc.rep.force"), () => { _ = RunRepairSelectedAsync(single, forceRebuild: true, onlyFallback: true); }, !Shell.Busy));
             menu.Items.Add(Ui.MenuAction(Loc.T("rc.rep.ref.use"), () =>
             {
                 repairReferencePath = single.Path;
@@ -375,13 +381,21 @@ internal sealed partial class RecoveryScreen
     };
 
     sealed record RepairBatchProgress(int Index, int Total, RepairProgress File);
+    sealed record RepairBatchOutcome(IReadOnlyList<RepairResult> Results, bool Cancelled);
 
     static (string Text, double? Ratio) FormatRepairProgress(RepairBatchProgress bp, TimeSpan liveElapsed)
     {
         var p = bp.File;
         var elapsed = liveElapsed > p.Elapsed ? liveElapsed : p.Elapsed;
-        double ratio = p.TotalBytes > 0 ? Math.Clamp((double)p.BytesProcessed / p.TotalBytes, 0, 1) : 0;
-        var pctStr = (ratio * 100.0).ToString("F2", System.Globalization.CultureInfo.CurrentCulture);
+        double phaseRaw = p.TotalBytes > 0 ? Math.Clamp((double)p.BytesProcessed / p.TotalBytes, 0, 1) : 0;
+        // Progresso estritamente monotonico por arquivo (Analise 0..30%, Gravacao 30..99%, Concluido 100%) e global no lote
+        double fileRatio = p.Phase.StartsWith("Conclu", StringComparison.OrdinalIgnoreCase)
+            ? 1.0
+            : p.Phase.StartsWith("Gravando", StringComparison.OrdinalIgnoreCase)
+                ? 0.30 + phaseRaw * 0.70
+                : phaseRaw * 0.30;
+        double globalRatio = bp.Total > 0 ? Math.Clamp((bp.Index - 1 + fileRatio) / bp.Total, 0, 1) : fileRatio;
+        var pctStr = (globalRatio * 100.0).ToString("F2", System.Globalization.CultureInfo.CurrentCulture);
         var name = p.FileName.Length > 40 ? p.FileName[..37] + "..." : p.FileName;
         var line1 = Loc.T("rc.rep.prog1", Loc.Number(bp.Index), Loc.Number(bp.Total), name, pctStr);
 
@@ -389,24 +403,32 @@ internal sealed partial class RecoveryScreen
         var timing = p.EstimatedRemaining is { } eta
             ? Loc.T("rc.live.time.eta", FormatDuration(elapsed), FormatDuration(eta))
             : Loc.T("rc.live.time", FormatDuration(elapsed));
-        var framesInfo = p.VideoFramesFound > 0 ? $"{p.Phase} ({Loc.Number(p.VideoFramesFound)} q)" : p.Phase;
+        var framesInfo = p.VideoFramesFound > 0 ? $"{p.Phase} ({Loc.Number(p.VideoFramesFound)})" : p.Phase;
         var line2 = Loc.T("rc.rep.prog2", framesInfo, Loc.Bytes(p.BytesProcessed), Loc.Bytes(Math.Max(p.TotalBytes, p.BytesProcessed)), $"{speed} · {timing}");
-        return (line1 + "\n" + line2, ratio);
+        return (line1 + "\n" + line2, globalRatio);
     }
 
-    async Task RunRepairSelectedAsync(FileDiagnosis? fallback = null, bool forceRebuild = false)
+    async Task RunRepairSelectedAsync(FileDiagnosis? fallback = null, bool forceRebuild = false, bool onlyFallback = false)
     {
-        var selected = repairList?.Selected<FileDiagnosis>().ToList() ?? [];
-        var targets = selected.Where(d => d.Repairable || (d.Kind == CorruptionKind.Healthy && d.Format == "MP4/MOV")).ToList();
-        if (targets.Count == 0 && fallback is not null && (fallback.Repairable || (fallback.Kind == CorruptionKind.Healthy && fallback.Format == "MP4/MOV")))
-            targets.Add(fallback);
+        var targets = new List<FileDiagnosis>();
+        if (onlyFallback)
+        {
+            if (fallback is not null && IsRepairActionable(fallback)) targets.Add(fallback);
+        }
+        else
+        {
+            var selected = repairList?.Selected<FileDiagnosis>().ToList() ?? [];
+            targets.AddRange(selected.Where(IsRepairActionable));
+            if (targets.Count == 0 && fallback is not null && IsRepairActionable(fallback))
+                targets.Add(fallback);
+        }
         if (targets.Count == 0) return;
 
         var refPath = repairReferencePath;
         var initFile = new RepairProgress(Path.GetFileName(targets[0].Path), "...", 0, targets[0].FileSize, 0, 0, 0, TimeSpan.Zero, null);
         var init = new RepairBatchProgress(1, targets.Count, initFile);
 
-        await OperateRich<IReadOnlyList<RepairResult>, RepairBatchProgress>(
+        await OperateRich<RepairBatchOutcome, RepairBatchProgress>(
             targets.Count,
             () => FormatRepairProgress(init, TimeSpan.Zero).Text,
             async (countProg, detailProg, ct) =>
@@ -414,7 +436,7 @@ internal sealed partial class RecoveryScreen
                 var results = new List<RepairResult>(targets.Count);
                 for (var i = 0; i < targets.Count; i++)
                 {
-                    ct.ThrowIfCancellationRequested();
+                    if (ct.IsCancellationRequested) break;
                     var item = targets[i];
                     var idx = i + 1;
                     var subProg = new Progress<RepairProgress>(fp => detailProg.Report(new(idx, targets.Count, fp)));
@@ -422,24 +444,28 @@ internal sealed partial class RecoveryScreen
                     var res = await CorruptedMediaRepairer.RepairFileAsync(item.Path, refPath, outputDirectory: null, subProg, ct, forceRebuild: forceThis);
                     results.Add(res);
                     countProg.Report(results.Count);
+                    if (ct.IsCancellationRequested) break;
                 }
-                return results;
+                return new RepairBatchOutcome(results, ct.IsCancellationRequested);
             },
             FormatRepairProgress,
-            results =>
+            outcome =>
             {
+                var results = outcome.Results;
                 var okList = results.Where(r => r.Success).ToList();
-                var failCount = results.Count - okList.Count;
+                var failCount = results.Count(r => !r.Success && !string.Equals(r.Error, "cancelado", StringComparison.OrdinalIgnoreCase));
                 var firstOutDir = okList.Select(r => Path.GetDirectoryName(r.OutputPath)).FirstOrDefault(d => !string.IsNullOrEmpty(d));
                 var extra = okList.Count == 1 ? okList[0].Summary : (firstOutDir ?? "");
+                if (outcome.Cancelled && okList.Count == 0 && failCount == 0)
+                    return new Notice(() => Loc.T("cancelled"));
                 return new Notice(
-                    () => Loc.T("rc.rep.done", Loc.Number(okList.Count), Loc.Number(failCount), extra),
+                    () => (outcome.Cancelled ? Loc.T("cancelled") + " " : "") + Loc.T("rc.rep.done", Loc.Number(okList.Count), Loc.Number(failCount), extra),
                     Details: () => results.Select(r => new Row
                     {
                         Title = Path.GetFileName(r.OutputPath ?? r.SourcePath),
                         Extra = r.Success ? r.Summary : (r.Error ?? r.Summary),
                     }).ToList(),
-                    Failed: okList.Count == 0,
+                    Failed: !outcome.Cancelled && okList.Count == 0,
                     ActionLabel: firstOutDir is not null ? () => Loc.T("rc.rep.openfolder") : null,
                     Action: firstOutDir is not null ? () => OpenFolderSafe(firstOutDir) : null,
                     ActionId: "rc.rep.open");
