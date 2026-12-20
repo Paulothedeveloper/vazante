@@ -1,4 +1,4 @@
-Cobertura de ALVA contra 951163e: 4 de 4 itens do código aparecem nos 1 mapas (100.0% com 0 justificados).
+Cobertura de ALVA contra ae5ada7: 4 de 4 itens do código aparecem nos 1 mapas (100.0% com 0 justificados).
 
 tipo                total  mapeado  falta  justif.
 entrada                 1        1      0        0
@@ -6,15 +6,9 @@ tela                    3        3      0        0
 
 FALTA NO MAPA: nenhuma
 
-MAPA CITA O QUE NÃO EXISTE MAIS (6)
-  - 00 Feature vazante: `src/Vazante.App/SettingsScreen.cs` (caminho não existe no commit)
-  - 00 Feature vazante: `src/Vazante.Core/FileOps.cs` (caminho não existe no commit)
-  - 00 Feature vazante: `src/Vazante.Core/SmartCleanup.cs` (caminho não existe no commit)
-  - 00 Feature vazante: `src/Vazante.Core/StorageAdvisor.cs` (caminho não existe no commit)
-  - 00 Feature vazante: `src/Vazante.Core/AppUpdater.cs` (caminho não existe no commit)
-  - 00 Feature vazante: `src/Vazante.Core/FormatRemnants.cs` (caminho não existe no commit)
+MAPA CITA O QUE NÃO EXISTE MAIS: nada
 
 FEATURES (1): 1 com fluxo, 0 sem fluxo; itens dentro de um fluxo de feature: 100.0%
   - vazante: 4 itens, 4 mapeados, fluxo: 00 Feature vazante
 
-PORTÃO: REPROVADO
+PORTÃO: APROVADO (cobertura 100% ou faltas justificadas, nenhum fantasma)

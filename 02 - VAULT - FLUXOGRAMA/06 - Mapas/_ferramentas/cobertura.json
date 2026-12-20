@@ -1,6 +1,6 @@
 {
  "projeto": "ALVA",
- "commit": "951163e",
+ "commit": "ae5ada7",
  "mapas": 1,
  "itens": 4,
  "cobertos": 4,
@@ -18,38 +18,7 @@
  "exigir_features": true,
  "justificadas": [],
  "faltas": [],
- "fantasmas": [
-  {
-   "mapa": "00 Feature vazante",
-   "citacao": "src/Vazante.App/SettingsScreen.cs",
-   "motivo": "caminho não existe no commit"
-  },
-  {
-   "mapa": "00 Feature vazante",
-   "citacao": "src/Vazante.Core/FileOps.cs",
-   "motivo": "caminho não existe no commit"
-  },
-  {
-   "mapa": "00 Feature vazante",
-   "citacao": "src/Vazante.Core/SmartCleanup.cs",
-   "motivo": "caminho não existe no commit"
-  },
-  {
-   "mapa": "00 Feature vazante",
-   "citacao": "src/Vazante.Core/StorageAdvisor.cs",
-   "motivo": "caminho não existe no commit"
-  },
-  {
-   "mapa": "00 Feature vazante",
-   "citacao": "src/Vazante.Core/AppUpdater.cs",
-   "motivo": "caminho não existe no commit"
-  },
-  {
-   "mapa": "00 Feature vazante",
-   "citacao": "src/Vazante.Core/FormatRemnants.cs",
-   "motivo": "caminho não existe no commit"
-  }
- ],
+ "fantasmas": [],
  "cobertura_pct": 100.0,
  "por_tipo": {
   "entrada": {
