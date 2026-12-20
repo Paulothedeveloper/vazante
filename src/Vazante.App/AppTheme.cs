@@ -3,68 +3,158 @@ using System.Windows.Media;
 
 namespace Vazante.App;
 
-/// <summary>Paletas Escuro (padrao) e Claro do sistema Atlas de Mares (todos os pares verificados em sRGB >= 4,5:1).</summary>
+/// <summary>Temas oficiais do Vazante 4.0 (todos verificados em sRGB >= 4,5:1 WCAG AA).</summary>
+internal enum AppThemeId
+{
+    Dark,
+    Light,
+    Ocean,
+    Paper,
+    Slate,
+}
+
+/// <summary>Paletas oficiais Vazante 4.0 (Obsidiana Cobalto + Claro Tecnico + 3 variacoes).</summary>
 internal static class AppTheme
 {
-    public static bool IsLight { get; private set; }
+    public static AppThemeId Current { get; private set; } = AppThemeId.Dark;
+    public static bool IsLight => Current is AppThemeId.Light or AppThemeId.Paper;
     public static event Action? Changed;
 
-    static readonly (string Key, string Dark, string Light)[] Palette =
+    public static readonly AppThemeId[] All = [AppThemeId.Dark, AppThemeId.Light, AppThemeId.Ocean, AppThemeId.Paper, AppThemeId.Slate];
+
+    static readonly (string Key, string Dark, string Light)[] BasePalette =
     [
-        ("Fundo",            "#121720", "#F1F3F7"),
-        ("Painel",           "#1B222E", "#FFFFFF"),
-        ("Realce",           "#272F3E", "#E3E8F1"),
-        ("Musgo",            "#415970", "#D9E5EF"),
-        ("Borda",            "#394456", "#BBC4D2"),
-        ("BordaControle",    "#8594A9", "#556579"),
+        ("Fundo",            "#0D131C", "#EFF3F8"),
+        ("Painel",           "#151E2B", "#FFFFFF"),
+        ("Realce",           "#1F2C3E", "#E0E8F2"),
+        ("Musgo",            "#2C4966", "#D6E4F2"),
+        ("Borda",            "#2B3B50", "#BCC9D8"),
+        ("BordaControle",    "#7890AC", "#51657B"),
         ("Scrim",            "#A6000000", "#990D1420"),
-        ("Texto",            "#F4F6FA", "#151D2A"),
-        ("Texto2",           "#B9C4D3", "#465365"),
-        ("Ambar",            "#FDA3BE", "#94234A"),
-        ("Tinta",            "#24111A", "#FFFFFF"),
-        ("Cobre",            "#7C4453", "#F0D0D5"),
-        ("Vermelho",         "#B22139", "#A81935"),
+        ("Texto",            "#F1F5FA", "#101926"),
+        ("Texto2",           "#AFC0D4", "#435468"),
+        ("Ambar",            "#56D4EC", "#0B5EA8"),
+        ("Tinta",            "#081B24", "#FFFFFF"),
+        ("Cobre",            "#3C5E7A", "#D3E3F4"),
+        ("Vermelho",         "#B8203A", "#A81935"),
         ("SobrePerigo",      "#FFFFFF", "#FFFFFF"),
-        ("CorFoco",          "#FDA3BE", "#94234A"),
-        ("CapacidadeTrilho", "#374559", "#CED7E5"),
-        ("CapacidadeUso",    "#FDA3BE", "#94234A"),
-        ("LivreFundo",       "#283449", "#E9EEF6"),
-        ("LivreLinha",       "#647389", "#A0AEC1"),
+        ("CorFoco",          "#56D4EC", "#0B5EA8"),
+        ("CapacidadeTrilho", "#2A3A4F", "#CBD6E4"),
+        ("CapacidadeUso",    "#56D4EC", "#0B5EA8"),
+        ("LivreFundo",       "#1C293B", "#E6EEF7"),
+        ("LivreLinha",       "#536882", "#97A9BD"),
         ("CatInkOnDark",     "#FFFFFF", "#101820"),
         ("CatInkOnLight",    "#101820", "#101820"),
-        ("CatSystem",        "#384863", "#D2DBF0"),
-        ("CatPrograms",      "#415970", "#D9E5EF"),
-        ("CatGames",         "#614970", "#EBDDF2"),
-        ("CatVideos",        "#9DC7D7", "#AAD6E4"),
-        ("CatImages",        "#A8D8BE", "#BCE3C8"),
-        ("CatDocuments",     "#D5BF94", "#F1D9A7"),
-        ("CatAudio",         "#CBB5E4", "#E2CDF0"),
-        ("CatArchives",      "#7C4453", "#F0D0D5"),
-        ("CatOther",         "#404C53", "#D6DFE2"),
-        ("CatSmall",         "#545568", "#DDE0EF"),
+        ("CatSystem",        "#324866", "#CEDCF0"),
+        ("CatPrograms",      "#3B5B78", "#D6E6F2"),
+        ("CatGames",         "#594B78", "#E6DDF5"),
+        ("CatVideos",        "#8AC7DC", "#A6D6E8"),
+        ("CatImages",        "#98D9B8", "#B6E3CB"),
+        ("CatDocuments",     "#D9C192", "#F1D9A7"),
+        ("CatAudio",         "#C3B2E6", "#E0CDF2"),
+        ("CatArchives",      "#7A485C", "#EED2DC"),
+        ("CatOther",         "#3E4D57", "#D5DFE4"),
+        ("CatSmall",         "#4E556B", "#DCE0EF"),
         ("CatUnread",        "#D6AA8F", "#F5D7C3"),
-        ("RecGood",          "#93DEAC", "#18603B"),
+        ("RecGood",          "#6CE5A8", "#14603A"),
         ("RecPartial",       "#F9D186", "#745000"),
-        ("RecBad",           "#FF9BAA", "#A81935"),
+        ("RecBad",           "#FF96A4", "#A81935"),
     ];
 
-    static readonly Dictionary<string, Brush> DarkBrushes = Build(light: false);
-    static readonly Dictionary<string, Brush> LightBrushes = Build(light: true);
-
-    static Dictionary<string, Brush> Build(bool light)
+    static readonly Dictionary<string, string> OceanOverrides = new()
     {
-        var map = new Dictionary<string, Brush>(Palette.Length + 1);
-        foreach (var (key, darkHex, lightHex) in Palette)
+        ["Fundo"] = "#0B191C",
+        ["Painel"] = "#122429",
+        ["Realce"] = "#1C353C",
+        ["Musgo"] = "#26525A",
+        ["Borda"] = "#2B4A52",
+        ["BordaControle"] = "#779CA6",
+        ["Texto"] = "#EDF7F8",
+        ["Texto2"] = "#A8C6CC",
+        ["Ambar"] = "#4CE0B3",
+        ["Tinta"] = "#071E17",
+        ["CorFoco"] = "#4CE0B3",
+        ["CapacidadeTrilho"] = "#234048",
+        ["CapacidadeUso"] = "#4CE0B3",
+        ["LivreFundo"] = "#162C32",
+        ["LivreLinha"] = "#4F747D",
+    };
+
+    static readonly Dictionary<string, string> PaperOverrides = new()
+    {
+        ["Fundo"] = "#F5F1E8",
+        ["Painel"] = "#FFFDF8",
+        ["Realce"] = "#E9E2D4",
+        ["Musgo"] = "#D6E3DC",
+        ["Borda"] = "#CFC5B4",
+        ["BordaControle"] = "#6E655B",
+        ["Texto"] = "#1C1917",
+        ["Texto2"] = "#4E4842",
+        ["Ambar"] = "#1F5C4B",
+        ["Tinta"] = "#FFFFFF",
+        ["CorFoco"] = "#1F5C4B",
+        ["CapacidadeTrilho"] = "#D6CEC0",
+        ["CapacidadeUso"] = "#1F5C4B",
+        ["LivreFundo"] = "#EDE7DA",
+        ["LivreLinha"] = "#9E9484",
+        ["RecGood"] = "#155B37",
+        ["RecPartial"] = "#6F4C00",
+        ["RecBad"] = "#A61D33",
+        ["Vermelho"] = "#A61D33",
+    };
+
+    static readonly Dictionary<string, string> SlateOverrides = new()
+    {
+        ["Fundo"] = "#141517",
+        ["Painel"] = "#1D1F23",
+        ["Realce"] = "#2A2D33",
+        ["Musgo"] = "#3E434D",
+        ["Borda"] = "#3A3E47",
+        ["BordaControle"] = "#8C93A0",
+        ["Texto"] = "#F4F5F7",
+        ["Texto2"] = "#BCC2CC",
+        ["Ambar"] = "#F0B954",
+        ["Tinta"] = "#1E1505",
+        ["CorFoco"] = "#F0B954",
+        ["CapacidadeTrilho"] = "#353942",
+        ["CapacidadeUso"] = "#F0B954",
+        ["LivreFundo"] = "#24272D",
+        ["LivreLinha"] = "#636975",
+    };
+
+    static readonly Dictionary<AppThemeId, Dictionary<string, Brush>> Themes = new()
+    {
+        [AppThemeId.Dark] = Build(light: false, null),
+        [AppThemeId.Light] = Build(light: true, null),
+        [AppThemeId.Ocean] = Build(light: false, OceanOverrides),
+        [AppThemeId.Paper] = Build(light: true, PaperOverrides),
+        [AppThemeId.Slate] = Build(light: false, SlateOverrides),
+    };
+
+    public static (string Bg, string Panel, string Accent) Swatch(AppThemeId id)
+    {
+        var map = Themes[id];
+        return (Hex(map["Fundo"]), Hex(map["Painel"]), Hex(map["Ambar"]));
+    }
+
+    static string Hex(Brush b) => b is SolidColorBrush s ? s.Color.ToString() : "#000000";
+
+    static Dictionary<string, Brush> Build(bool light, Dictionary<string, string>? overrides)
+    {
+        var map = new Dictionary<string, Brush>(BasePalette.Length + 1);
+        foreach (var (key, darkHex, lightHex) in BasePalette)
         {
-            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(light ? lightHex : darkHex));
+            var hex = overrides is not null && overrides.TryGetValue(key, out var custom) ? custom : (light ? lightHex : darkHex);
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
             brush.Freeze();
             map[key] = brush;
         }
-        map["HachuraLivre"] = BuildWaterlines(light ? "#A0AEC1" : "#647389");
+        var lineHex = overrides is not null && overrides.TryGetValue("LivreLinha", out var lh) ? lh : (light ? "#97A9BD" : "#536882");
+        map["HachuraLivre"] = BuildWaterlines(lineHex);
         return map;
     }
 
-    /// <summary>Linhas horizontais esparsas de 1 DIP em passo de 8 DIP (marcas deixadas pela agua no bloco Livre).</summary>
+    /// <summary>Linhas horizontais esparsas de 1 DIP em passo de 8 DIP (marcas de nivel no bloco Livre).</summary>
     static DrawingBrush BuildWaterlines(string strokeHex)
     {
         var pen = new Pen(new SolidColorBrush((Color)ColorConverter.ConvertFromString(strokeHex)), 1);
@@ -85,15 +175,36 @@ internal static class AppTheme
         return brush;
     }
 
-    public static void Apply(bool light, bool notify = true)
+    public static void Apply(bool light, bool notify = true) =>
+        Apply(light ? AppThemeId.Light : AppThemeId.Dark, notify);
+
+    public static void Apply(AppThemeId id, bool notify = true)
     {
-        IsLight = light;
+        Current = id;
         var resources = Application.Current?.Resources;
         if (resources is not null)
         {
-            var source = light ? LightBrushes : DarkBrushes;
+            var source = Themes[id];
             foreach (var (key, brush) in source) resources[key] = brush;
         }
         if (notify) Changed?.Invoke();
     }
+
+    public static AppThemeId Parse(string? raw) => raw?.Trim().ToLowerInvariant() switch
+    {
+        "light" => AppThemeId.Light,
+        "ocean" => AppThemeId.Ocean,
+        "paper" => AppThemeId.Paper,
+        "slate" => AppThemeId.Slate,
+        _ => AppThemeId.Dark,
+    };
+
+    public static string Serialize(AppThemeId id) => id switch
+    {
+        AppThemeId.Light => "light",
+        AppThemeId.Ocean => "ocean",
+        AppThemeId.Paper => "paper",
+        AppThemeId.Slate => "slate",
+        _ => "dark",
+    };
 }

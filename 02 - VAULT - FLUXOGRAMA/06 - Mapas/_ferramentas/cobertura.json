@@ -1,0 +1,114 @@
+{
+ "projeto": "ALVA",
+ "commit": "951163e",
+ "mapas": 1,
+ "itens": 4,
+ "cobertos": 4,
+ "features": [
+  {
+   "nome": "vazante",
+   "itens": 4,
+   "mapeados": 4,
+   "fluxo": "00 Feature vazante",
+   "arquivos": 4
+  }
+ ],
+ "features_sem_fluxo": [],
+ "itens_em_fluxo_de_feature_pct": 100.0,
+ "exigir_features": true,
+ "justificadas": [],
+ "faltas": [],
+ "fantasmas": [
+  {
+   "mapa": "00 Feature vazante",
+   "citacao": "src/Vazante.App/SettingsScreen.cs",
+   "motivo": "caminho não existe no commit"
+  },
+  {
+   "mapa": "00 Feature vazante",
+   "citacao": "src/Vazante.Core/FileOps.cs",
+   "motivo": "caminho não existe no commit"
+  },
+  {
+   "mapa": "00 Feature vazante",
+   "citacao": "src/Vazante.Core/SmartCleanup.cs",
+   "motivo": "caminho não existe no commit"
+  },
+  {
+   "mapa": "00 Feature vazante",
+   "citacao": "src/Vazante.Core/StorageAdvisor.cs",
+   "motivo": "caminho não existe no commit"
+  },
+  {
+   "mapa": "00 Feature vazante",
+   "citacao": "src/Vazante.Core/AppUpdater.cs",
+   "motivo": "caminho não existe no commit"
+  },
+  {
+   "mapa": "00 Feature vazante",
+   "citacao": "src/Vazante.Core/FormatRemnants.cs",
+   "motivo": "caminho não existe no commit"
+  }
+ ],
+ "cobertura_pct": 100.0,
+ "por_tipo": {
+  "entrada": {
+   "total": 1,
+   "cobertos": 1,
+   "faltas": 0,
+   "justificadas": 0
+  },
+  "tela": {
+   "total": 3,
+   "cobertos": 3,
+   "faltas": 0,
+   "justificadas": 0
+  }
+ },
+ "lista_cobertos": [
+  {
+   "chave": "entrada:src/Vazante.App/Program.cs",
+   "tipo": "entrada",
+   "nome": "src/Vazante.App/Program.cs",
+   "arquivo": "src/Vazante.App/Program.cs",
+   "linha": 12,
+   "mapas": [
+    "00 Feature vazante"
+   ],
+   "feature": "vazante"
+  },
+  {
+   "chave": "tela:Notify",
+   "tipo": "tela",
+   "nome": "Notify",
+   "arquivo": "src/Vazante.App/Crash.cs",
+   "linha": 57,
+   "mapas": [
+    "00 Feature vazante"
+   ],
+   "feature": "vazante"
+  },
+  {
+   "chave": "tela:SetupWindow",
+   "tipo": "tela",
+   "nome": "SetupWindow",
+   "arquivo": "src/Vazante.App/SetupWindow.cs",
+   "linha": 14,
+   "mapas": [
+    "00 Feature vazante"
+   ],
+   "feature": "vazante"
+  },
+  {
+   "chave": "tela:Shell",
+   "tipo": "tela",
+   "nome": "Shell",
+   "arquivo": "src/Vazante.App/Shell.cs",
+   "linha": 19,
+   "mapas": [
+    "00 Feature vazante"
+   ],
+   "feature": "vazante"
+  }
+ ]
+}

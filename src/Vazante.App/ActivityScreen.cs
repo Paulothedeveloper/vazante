@@ -13,9 +13,25 @@ internal sealed class ActivityScreen(Shell shell) : Screen(shell)
     IReadOnlyList<Batch> batches = [];
     string areaFilter = "";
     string filter = "";
+    IconViewSize iconSize = Settings.LoadPrefs(shell.Data.Env).DefaultIconSize;
     ListBox? list;
     TextBlock? summary;
     Button? detailsBtn, gotoBtn;
+
+    internal void ApplySavedPrefs()
+    {
+        var next = Settings.LoadPrefs(Data.Env).DefaultIconSize;
+        if (iconSize == next) return;
+        iconSize = next;
+        if (Shell.Current == this) Render();
+    }
+
+    internal void SetIconSize(IconViewSize next)
+    {
+        if (iconSize == next) return;
+        iconSize = next;
+        Render();
+    }
 
     public override void Shown() { if (!Loading) _ = Refresh(); }
 
@@ -34,6 +50,7 @@ internal sealed class ActivityScreen(Shell shell) : Screen(shell)
         yield return Ui.Tab("ac.f.programas", Loc.T("area.programas"), "acf", areaFilter == "programas", () => SetArea("programas"), "Modo");
         yield return Ui.Tab("ac.f.recuperacao", Loc.T("area.recuperacao"), "acf", areaFilter == "recuperacao", () => SetArea("recuperacao"), "Modo");
         yield return Ui.Tab("ac.f.desempenho", Loc.T("area.desempenho"), "acf", areaFilter == "desempenho", () => SetArea("desempenho"), "Modo");
+        yield return Ui.BuildViewSizeMenu("ac.view", iconSize, SetIconSize);
     }
 
     void SetArea(string next)
@@ -131,12 +148,15 @@ internal sealed class ActivityScreen(Shell shell) : Screen(shell)
         list = null;
         summary = null;
         if (data is null || data.Count == 0) return Ui.Empty(Loc.T("ac.empty"), Ui.Button("ov.review", Loc.T("ov.review"), () => Shell.Go("cleanup"), "Primario"), Ui.Button("refresh", Loc.T("refresh"), () => { _ = Refresh(); }));
+        var (iw, ih) = Ui.IconDimensions(iconSize, false, squareApp: true);
         list = Ui.List(Loc.T("nav.activity"), data.Select(r => new Row
         {
             Title = FormatAction(r),
+            Icon = FileIcons.ForActivity(r.Area, r.Action),
+            IconWidth = iw,
+            IconHeight = ih,
             Detail = Loc.T("area." + r.Area),
-            // Zero nao e informacao: sem "0 pulados" nem "0 B".
-            Info = Loc.Number(r.Done) + (r.Skipped > 0 ? ", " + Loc.T("ac.skipped", Loc.Number(r.Skipped)) : ""),
+            Info = Loc.Number(r.Done),
             InfoFont = Ui.Mono,
             Extra = Loc.Date(r.Utc),
             Value = r.Bytes > 0 ? Loc.Bytes(r.Bytes) : "",
@@ -144,16 +164,44 @@ internal sealed class ActivityScreen(Shell shell) : Screen(shell)
             SortExtra = r.Utc.Ticks,
             SortValue = r.Bytes,
             Tag = r,
-        }).ToList(), new Cols("col.action", detail: ("col.area", 128), info: ("col.items", 152), extra: ("col.date", 160), value: ("col.size", 112)));
+        }).ToList(), new Cols("col.action", detail: ("col.area", 132), info: ("col.items", 92), extra: ("col.date", 164), value: ("col.size", 112)));
+        Ui.ApplyIconView(list, iconSize);
         list.Items.Filter = Matches;
         list.SelectionChanged += (_, _) => UpdateSelection();
         list.MouseDoubleClick += (_, e) => { if (e.ChangedButton == MouseButton.Left && Selected is not null) _ = ShowDetails(); };
+        Ui.AttachContextMenu(list, BuildContextMenu);
 
         summary = Ui.MonoLine("", Ui.Small, "Texto2", FontWeights.Medium);
         summary.Margin = new(0, 0, 0, 8);
         UpdateSummary();
         UpdateSelection();
         return Ui.Fill(summary.Dock(Dock.Top), list);
+    }
+
+    internal ContextMenu? BuildContextMenu(Row? row)
+    {
+        var menu = new ContextMenu();
+        if (row?.Tag is ActivityRecord r)
+        {
+            menu.Items.Add(Ui.MenuAction(Loc.T("ac.details"), () => { _ = ShowDetails(); }, !Shell.Busy));
+            if (TargetArea(r) is { } area)
+                menu.Items.Add(Ui.MenuAction(Loc.T("ac.goto"), () => Shell.Go(area), !Shell.Busy));
+            menu.Items.Add(Ui.MenuAction(Loc.T("ac.copy"), () => CopyRecord(r)));
+            menu.Items.Add(new Separator());
+        }
+        menu.Items.Add(Ui.MenuAction(Loc.T("ac.export"), () => { _ = ExportCsv(); }, list is { Items.Count: > 0 } && !Shell.Busy));
+        menu.Items.Add(Ui.MenuAction(Loc.T("ac.clear"), () => { _ = ClearHistory(); }, data is { Count: > 0 } && !Shell.Busy, danger: true));
+        return menu;
+    }
+
+    void CopyRecord(ActivityRecord r)
+    {
+        var line = $"{Loc.Date(r.Utc)} | {Loc.T("area." + r.Area)} | {FormatAction(r)} | {Loc.Number(r.Done)} | {(r.Bytes > 0 ? Loc.Bytes(r.Bytes) : "0 B")}";
+        if (Ui.TryCopyText(line))
+        {
+            Notice = new(() => Loc.T("copied"));
+            Render();
+        }
     }
 
     internal async Task ShowDetails()

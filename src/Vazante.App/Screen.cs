@@ -7,7 +7,8 @@ using Vazante.Core;
 namespace Vazante.App;
 
 /// <summary>Resultado a mostrar acima do conteudo; os textos sao funcoes para acompanhar o idioma.</summary>
-internal sealed record Notice(Func<string> Text, Func<IReadOnlyList<Row>>? Details = null, bool Failed = false);
+internal sealed record Notice(Func<string> Text, Func<IReadOnlyList<Row>>? Details = null, bool Failed = false,
+    Func<string>? ActionLabel = null, Action? Action = null, string ActionId = "notice.action");
 
 /// <summary>Base das telas: titulo, barra de acoes, aviso e os estados carregando / erro / vazio / conteudo.</summary>
 internal abstract partial class Screen(Shell shell) : IDisposable
@@ -24,6 +25,9 @@ internal abstract partial class Screen(Shell shell) : IDisposable
     CancellationTokenSource? current;
     Func<Task>? retry;
     TextBlock? progressText;
+    ProgressBar? progressBar;
+    double? progressRatio;
+    string cancelKey = "cancel";
     Func<string> progress = () => Loc.T("loading");
 
     /// <summary>A tela foi aberta.</summary>
@@ -115,6 +119,7 @@ internal abstract partial class Screen(Shell shell) : IDisposable
         shownNotice = Notice;
 
         progressText = null;
+        progressBar = null;
         content = busy ? LoadingView() : Error is not null ? ErrorView() : Body();
         content.IsEnabled = !silent;
         panel.Children.Add(content);
@@ -145,10 +150,18 @@ internal abstract partial class Screen(Shell shell) : IDisposable
         progressText = Ui.Wrap(progress(), color: "Texto2");
         progressText.Margin = new(0, 12, 0, 0);
         stack.Children.Add(progressText);
-        var bar = new ProgressBar { IsIndeterminate = Shell.Animate, Margin = new(0, 8, 0, 16) };
+        var bar = new ProgressBar
+        {
+            IsIndeterminate = progressRatio is null && Shell.Animate,
+            Minimum = 0,
+            Maximum = 1,
+            Value = progressRatio ?? 0,
+            Margin = new(0, 8, 0, 16),
+        };
+        progressBar = bar;
         AutomationProperties.SetName(bar, Loc.T("loading"));
         stack.Children.Add(bar);
-        var cancel = Ui.Button("cancel", Loc.T("cancel"), () => current?.Cancel());
+        var cancel = Ui.Button("cancel", Loc.T(cancelKey), () => current?.Cancel());
         cancel.HorizontalAlignment = HorizontalAlignment.Left;
         stack.Children.Add(cancel);
         return stack;
@@ -188,16 +201,23 @@ internal abstract partial class Screen(Shell shell) : IDisposable
         {
             Background = Ui.Brush("Painel"),
             BorderBrush = Ui.Brush(notice.Failed ? "Vermelho" : "Borda"),
-            BorderThickness = new(1.5),
-            CornerRadius = new(8),
-            Padding = new(12, 8, 8, 8),
+            BorderThickness = new(1),
+            CornerRadius = new(12),
+            Padding = new(14, 10, 10, 10),
             Margin = new(0, 0, 0, 12),
         };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+        if (notice.ActionLabel is not null && notice.Action is not null)
+        {
+            var act = Ui.Button(notice.ActionId, notice.ActionLabel(), notice.Action, "Primario");
+            act.Margin = new(12, 0, 0, 0);
+            actions.Children.Add(act);
+        }
         var dismiss = Ui.Button("dismiss", Loc.T("dismiss"), () => Leave(box));
-        dismiss.Margin = new(12, 0, 0, 0);
-        dismiss.VerticalAlignment = VerticalAlignment.Top;
+        dismiss.Margin = new(8, 0, 0, 0);
+        actions.Children.Add(dismiss);
         var stack = new StackPanel();
-        stack.Children.Add(Ui.Fill(dismiss.Dock(Dock.Right), text));
+        stack.Children.Add(Ui.Fill(actions.Dock(Dock.Right), text));
         if (notice.Details?.Invoke() is { Count: > 0 } rows)
         {
             var list = Ui.List(notice.Text(), rows, new Cols());

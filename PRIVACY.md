@@ -4,7 +4,7 @@ Contato / contact: contato@paulocodex.com
 
 ## Português
 
-O Vazante roda só no seu computador. Não tem conta, telemetria, anúncio nem conexão de rede: nada sai do PC.
+O Vazante roda só no seu computador. Não tem conta, telemetria nem anúncio. A única conexão de rede opcional acontece **somente quando você clica no botão Atualizar** no rodapé da barra lateral, consultando `api.github.com` / `github.com` (repositório oficial do Vazante) para verificar e baixar novas versões verificadas por SHA-256.
 
 **O que ele lê**, quando você usa a tela correspondente: nomes, tamanhos e datas de arquivos e pastas; pastas de cache conhecidas; itens da sua Lixeira; lista de programas instalados; processos e memória; em Recuperação (com administrador), a tabela de arquivos de uma unidade NTFS.
 
@@ -23,7 +23,7 @@ A quarentena fica na pasta `_VAZANTE-QUARENTENA` da própria unidade.
 
 ## English
 
-Vazante runs only on your computer. No account, telemetry, ads or network connection: nothing leaves the PC.
+Vazante runs only on your computer. No account, telemetry or ads. The only optional network request happens **only when you click the Updates button** in the sidebar footer, querying `api.github.com` / `github.com` (the official Vazante repository) to check for and download SHA-256 verified releases.
 
 **It reads**, when you use the matching screen: file and folder names, sizes and dates; known cache folders; your Recycle Bin items; installed programs; processes and memory; in Recovery (as administrator), the file table of an NTFS drive.
 

@@ -1,0 +1,115 @@
+{
+ "projeto": "ALVA",
+ "repo": "vazante",
+ "commit": "951163e",
+ "arquivos_lidos": 94,
+ "detectores": {
+  "agendadores": 0,
+  "astro": 0,
+  "cloudflare": 0,
+  "colecoes": 0,
+  "dotnet": 4,
+  "electron": 0,
+  "firebase-functions": 0,
+  "firebase-rules": 0,
+  "flutter": 0,
+  "http-servidor": 0,
+  "nextjs": 0,
+  "python": 0,
+  "segredos": 0,
+  "sql": 0,
+  "supabase": 0,
+  "tauri": 0,
+  "telas": 0
+ },
+ "total": 4,
+ "por_tipo": {
+  "entrada": 1,
+  "tela": 3
+ },
+ "por_feature": {
+  "vazante": 4
+ },
+ "itens": [
+  {
+   "tipo": "entrada",
+   "nome": "src/Vazante.App/Program.cs",
+   "arquivo": "src/Vazante.App/Program.cs",
+   "linha": 12,
+   "stack": "dotnet",
+   "detalhe": "Main",
+   "chaves": [
+    [
+     "src/Vazante.App/Program.cs",
+     "trecho"
+    ],
+    [
+     "Program.cs",
+     "trecho"
+    ]
+   ],
+   "feature": "vazante",
+   "feature_como": "pasta"
+  },
+  {
+   "tipo": "tela",
+   "nome": "Notify",
+   "arquivo": "src/Vazante.App/Crash.cs",
+   "linha": 57,
+   "stack": "dotnet",
+   "detalhe": "Window",
+   "chaves": [
+    [
+     "Notify",
+     "palavra"
+    ],
+    [
+     "src/Vazante.App/Crash.cs",
+     "trecho"
+    ]
+   ],
+   "feature": "vazante",
+   "feature_como": "pasta"
+  },
+  {
+   "tipo": "tela",
+   "nome": "SetupWindow",
+   "arquivo": "src/Vazante.App/SetupWindow.cs",
+   "linha": 14,
+   "stack": "dotnet",
+   "detalhe": "Window",
+   "chaves": [
+    [
+     "SetupWindow",
+     "palavra"
+    ],
+    [
+     "src/Vazante.App/SetupWindow.cs",
+     "trecho"
+    ]
+   ],
+   "feature": "vazante",
+   "feature_como": "pasta"
+  },
+  {
+   "tipo": "tela",
+   "nome": "Shell",
+   "arquivo": "src/Vazante.App/Shell.cs",
+   "linha": 19,
+   "stack": "dotnet",
+   "detalhe": "Window",
+   "chaves": [
+    [
+     "Shell",
+     "palavra"
+    ],
+    [
+     "src/Vazante.App/Shell.cs",
+     "trecho"
+    ]
+   ],
+   "feature": "vazante",
+   "feature_como": "pasta"
+  }
+ ]
+}

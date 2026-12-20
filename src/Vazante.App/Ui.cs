@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -11,23 +12,50 @@ using System.Windows.Shapes;
 
 namespace Vazante.App;
 
+/// <summary>Tamanho de exibicao de icones estilo Windows Explorer (Lista compacta, Medio, Grade de icones grandes).</summary>
+internal enum IconViewSize { Compact, Medium, Large }
+
 /// <summary>Linha de qualquer tabela (classe, para a selecao ser por referencia). Colunas na ordem dos campos.</summary>
-internal sealed class Row
+internal sealed class Row : INotifyPropertyChanged
 {
+    string val = "";
+    long? sortVal;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     public required string Title { get; init; }
     public ImageSource? Icon { get; init; }
+    public double IconWidth { get; init; } = 22;
+    public double IconHeight { get; init; } = 22;
     public Visibility IconVis => Icon is null ? Visibility.Collapsed : Visibility.Visible;
     public string Detail { get; init; } = "";
     public string Info { get; init; } = "";
     public string Extra { get; init; } = "";
-    public string Value { get; init; } = "";
+    public string Value
+    {
+        get => val;
+        init => val = value;
+    }
     public object? Tag { get; init; }
     public Brush InfoForeground { get; init; } = Ui.Brush("Texto2");
     public FontWeight InfoWeight { get; init; } = FontWeights.Normal;
     public FontFamily InfoFont { get; init; } = Ui.Sans;
     public long? SortInfo { get; init; }
     public long? SortExtra { get; init; }
-    public long? SortValue { get; init; }
+    public long? SortValue
+    {
+        get => sortVal;
+        init => sortVal = value;
+    }
+
+    internal void SetValue(string text, long? sort = null)
+    {
+        if (val == text && sortVal == sort) return;
+        val = text;
+        sortVal = sort;
+        PropertyChanged?.Invoke(this, new(nameof(Value)));
+    }
+
     /// <summary>Nome de automacao do item.</summary>
     public override string ToString() => string.Join(", ", new[] { Title, Named(0, Detail), Named(1, Info), Named(2, Extra), Named(3, Value) }.Where(s => s.Length > 0));
     /// <summary>Cabecalhos da tabela: o leitor de tela nao ouve numero solto.</summary>
@@ -35,12 +63,17 @@ internal sealed class Row
     string Named(int column, string value) => value.Length == 0 || Heads is null || Heads[column].Length == 0 ? value : Heads[column] + " " + value;
 }
 
-/// <summary>Colunas de uma tabela: chave do cabecalho e largura (0 = divide a sobra). Sem chave, a coluna nao existe.</summary>
+/// <summary>Colunas de uma tabela: chave do cabecalho e largura (0 = divide a sobra). Suporta redimensionamento arrastavel estilo Windows Explorer.</summary>
 internal sealed class Cols : INotifyPropertyChanged
 {
+    const double MinColPx = 64, MaxColPx = 560, MinStar = 0.25;
+
     readonly string? title;
     readonly (string Key, double Width) detail, info, extra, value;
     readonly bool checks;
+    readonly bool detailStarMode;
+    double titleStar = 1.0, detailStar = 1.0;
+    double detailPx, infoPx, extraPx, valuePx;
     ListBox? list;
     int sortColumn = -1;
     bool descending;
@@ -49,6 +82,11 @@ internal sealed class Cols : INotifyPropertyChanged
         (string Key, double Width) extra = default, (string Key, double Width) value = default, bool checks = false)
     {
         (this.title, this.detail, this.info, this.extra, this.value, this.checks) = (title, detail, info, extra, value, checks);
+        detailStarMode = detail.Key is not null && detail.Width == 0;
+        detailPx = detail.Width;
+        infoPx = info.Width;
+        extraPx = extra.Width;
+        valuePx = value.Width;
         SortCommand = new SortCmd(Sort);
     }
 
@@ -56,7 +94,6 @@ internal sealed class Cols : INotifyPropertyChanged
     public ICommand SortCommand { get; }
 
     static string Head(string? key) => key is null ? "" : Loc.T(key);
-    static GridLength Width((string Key, double Width) c) => c.Key is null ? new(0) : c.Width == 0 ? new(1, GridUnitType.Star) : new(c.Width);
     static Visibility Vis(string? key) => key is null ? Visibility.Collapsed : Visibility.Visible;
     static string SortName(string? key) => key is null ? "" : Loc.T("sort.by", Head(key));
     Visibility SortVis(int index) => sortColumn == index ? Visibility.Visible : Visibility.Collapsed;
@@ -92,16 +129,104 @@ internal sealed class Cols : INotifyPropertyChanged
     public Visibility InfoVis => Vis(info.Key);
     public Visibility ExtraVis => Vis(extra.Key);
     public Visibility ValueVis => Vis(value.Key);
-    public GridLength DetailWidth => Width(detail);
-    public GridLength InfoWidth => Width(info);
-    public GridLength ExtraWidth => Width(extra);
-    public GridLength ValueWidth => Width(value);
+    public GridLength TitleWidth => new(titleStar, GridUnitType.Star);
+    public GridLength DetailWidth => detail.Key is null ? new(0) : detailStarMode ? new(detailStar, GridUnitType.Star) : new(detailPx);
+    public GridLength InfoWidth => info.Key is null ? new(0) : new(infoPx);
+    public GridLength ExtraWidth => extra.Key is null ? new(0) : new(extraPx);
+    public GridLength ValueWidth => value.Key is null ? new(0) : new(valuePx);
+    public Visibility Split0Vis => title is not null && (detail.Key is not null || info.Key is not null || extra.Key is not null || value.Key is not null) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility Split1Vis => detail.Key is not null && (info.Key is not null || extra.Key is not null || value.Key is not null) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility Split2Vis => info.Key is not null && (extra.Key is not null || value.Key is not null) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility Split3Vis => extra.Key is not null && value.Key is not null ? Visibility.Visible : Visibility.Collapsed;
     public bool Checks => checks;
     public Visibility Header => title is null ? Visibility.Collapsed : Visibility.Visible;
     // Recuo igual ao das linhas (e da caixa de marcar), com a calha da rolagem a direita.
     public Thickness HeaderMargin => new(checks ? 52 : 12, 0, 32, 8);
 
     internal void Attach(ListBox target) => list = target;
+
+    bool HasCol(int col) => col switch
+    {
+        0 => title is not null,
+        1 => detail.Key is not null,
+        2 => info.Key is not null,
+        3 => extra.Key is not null,
+        4 => value.Key is not null,
+        _ => false,
+    };
+
+    double FixedTotal() => (detail.Key is not null && !detailStarMode ? detailPx : 0)
+        + (info.Key is not null ? infoPx : 0)
+        + (extra.Key is not null ? extraPx : 0)
+        + (value.Key is not null ? valuePx : 0);
+
+    double GetPx(int col) => col switch { 1 => detailPx, 2 => infoPx, 3 => extraPx, 4 => valuePx, _ => 0 };
+
+    void SetPx(int col, double px)
+    {
+        switch (col)
+        {
+            case 1: detailPx = px; break;
+            case 2: infoPx = px; break;
+            case 3: extraPx = px; break;
+            case 4: valuePx = px; break;
+        }
+    }
+
+    internal void ResizeColumn(int leftCol, double delta, double headerWidth)
+    {
+        if (Math.Abs(delta) < 0.2) return;
+        var rightCol = -1;
+        for (var c = leftCol + 1; c <= 4; c++)
+            if (HasCol(c)) { rightCol = c; break; }
+        if (rightCol < 0) return;
+
+        var totalW = Math.Max(320, headerWidth);
+        if (leftCol == 0 && rightCol == 1 && detailStarMode)
+        {
+            var starTotal = titleStar + detailStar;
+            var avail = Math.Max(180, totalW - FixedTotal());
+            var dStar = (delta / avail) * starTotal;
+            var nextTitle = Math.Clamp(titleStar + dStar, MinStar, starTotal - MinStar);
+            titleStar = nextTitle;
+            detailStar = starTotal - nextTitle;
+        }
+        else if (leftCol == 0 || (leftCol == 1 && detailStarMode))
+        {
+            // Coluna esquerda e elastica (Star) e direita e fixa: arrastar para direita encolhe a direita e alarga a esquerda.
+            var curRight = GetPx(rightCol);
+            var maxRight = Math.Min(MaxColPx, Math.Max(MinColPx, totalW - FixedTotal() + curRight - 140));
+            SetPx(rightCol, Math.Clamp(curRight - delta, MinColPx, maxRight));
+        }
+        else
+        {
+            // Ambas fixas: transfere largura entre vizinhas mantendo a soma total constante.
+            var curLeft = GetPx(leftCol);
+            var curRight = GetPx(rightCol);
+            var nextLeft = Math.Clamp(curLeft + delta, MinColPx, Math.Min(MaxColPx, curLeft + curRight - MinColPx));
+            var applied = nextLeft - curLeft;
+            SetPx(leftCol, nextLeft);
+            SetPx(rightCol, Math.Clamp(curRight - applied, MinColPx, MaxColPx));
+        }
+        NotifyWidths();
+    }
+
+    internal void ResetWidths()
+    {
+        titleStar = 1.0;
+        detailStar = 1.0;
+        detailPx = detail.Width;
+        infoPx = info.Width;
+        extraPx = extra.Width;
+        valuePx = value.Width;
+        NotifyWidths();
+    }
+
+    void NotifyWidths()
+    {
+        foreach (var prop in new[] { nameof(TitleWidth), nameof(DetailWidth), nameof(InfoWidth), nameof(ExtraWidth), nameof(ValueWidth) })
+            PropertyChanged?.Invoke(this, new(prop));
+    }
 
     void Sort(int column)
     {
@@ -150,8 +275,61 @@ internal static class Ui
     public const double Small = 16, Body = 16, Lead = 18, Block = 20, Title = 26;
 
     // A dica que so repete o texto visivel nao abre: ela existe para o que foi cortado.
-    static Ui() => EventManager.RegisterClassHandler(typeof(TextBlock), FrameworkElement.ToolTipOpeningEvent,
-        new ToolTipEventHandler((s, e) => { if (s is TextBlock t && t.ToolTip as string == t.Text && !Trimmed(t)) e.Handled = true; }));
+    // Divisores de coluna no cabecalho da tabela (DivisorColuna) redimensionam ao arrastar e restauram no duplo clique.
+    static Ui()
+    {
+        EventManager.RegisterClassHandler(typeof(TextBlock), FrameworkElement.ToolTipOpeningEvent,
+            new ToolTipEventHandler((s, e) => { if (s is TextBlock t && t.ToolTip as string == t.Text && !Trimmed(t)) e.Handled = true; }));
+        EventManager.RegisterClassHandler(typeof(Thumb), Thumb.DragDeltaEvent,
+            new DragDeltaEventHandler((s, e) =>
+            {
+                if (s is not Thumb thumb || thumb.Tag is not string raw || !int.TryParse(raw, out var col)) return;
+                if (FindColsHost(thumb) is not { } host) return;
+                host.Cols.ResizeColumn(col, e.HorizontalChange, host.HeaderWidth);
+            }));
+        EventManager.RegisterClassHandler(typeof(Thumb), Control.MouseDoubleClickEvent,
+            new MouseButtonEventHandler((s, ev) =>
+            {
+                if (s is not Thumb thumb || thumb.Tag is not string raw || !int.TryParse(raw, out _)) return;
+                if (FindColsHost(thumb) is not { } host) return;
+                host.Cols.ResetWidths();
+            }));
+        // Rolagem controlada em pixels (~1 linha por clique da rodinha) em todas as listas.
+        EventManager.RegisterClassHandler(typeof(ListBox), UIElement.PreviewMouseWheelEvent,
+            new MouseWheelEventHandler((s, e) =>
+            {
+                if (e.Handled || s is not ListBox lb || FindScrollViewer(lb) is not { ScrollableHeight: > 0 } sv) return;
+                var delta = -e.Delta * 0.34;
+                var next = Math.Clamp(sv.VerticalOffset + delta, 0, sv.ScrollableHeight);
+                if (Math.Abs(next - sv.VerticalOffset) > 0.1)
+                {
+                    sv.ScrollToVerticalOffset(next);
+                    e.Handled = true;
+                }
+            }));
+    }
+
+    static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer sv) return sv;
+            if (FindScrollViewer(child) is { } found) return found;
+        }
+        return null;
+    }
+
+    static (Cols Cols, double HeaderWidth)? FindColsHost(DependencyObject node)
+    {
+        double headerW = 0;
+        for (var cur = VisualTreeHelper.GetParent(node); cur is not null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (headerW <= 0 && cur is Grid g && g.Name == "cabecalho") headerW = g.ActualWidth;
+            if (cur is ListBox { Tag: Cols cols } lb) return (cols, headerW > 0 ? headerW : lb.ActualWidth);
+        }
+        return null;
+    }
 
     internal static bool Trimmed(TextBlock t)
     {
@@ -250,11 +428,12 @@ internal static class Ui
         return tab;
     }
 
-    public static ListBox List(string name, IReadOnlyList<Row> rows, Cols columns)
+    public static ListBox List(string name, IReadOnlyList<Row> rows, Cols columns, bool multiSelect = false)
     {
         string[] heads = [columns.RawDetailHead, columns.RawInfoHead, columns.RawExtraHead, columns.RawValueHead];
         foreach (var row in rows) row.Heads = heads;
-        var list = new ListBox { ItemsSource = rows.ToList(), SelectionMode = columns.Checks ? SelectionMode.Multiple : SelectionMode.Single, Tag = columns };
+        var mode = columns.Checks ? SelectionMode.Multiple : multiSelect ? SelectionMode.Extended : SelectionMode.Single;
+        var list = new ListBox { ItemsSource = rows.ToList(), SelectionMode = mode, Tag = columns };
         columns.Attach(list);
         if (columns.Checks) list.ItemContainerStyle = Style("Marcavel");
         AutomationProperties.SetAutomationId(list, "list");
@@ -274,6 +453,61 @@ internal static class Ui
     {
         if (data.Sandbox is null && folder is not null)
             System.Diagnostics.Process.Start(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{folder}\"");
+    }
+
+    /// <summary>Abre o Explorer selecionando o arquivo ou abrindo a pasta; desligado no modo de teste.</summary>
+    public static void ExploreSelect(Data data, string? path, bool isDirectory)
+    {
+        if (data.Sandbox is not null || string.IsNullOrWhiteSpace(path)) return;
+        var exe = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        var args = isDirectory ? $"\"{path}\"" : $"/select,\"{path}\"";
+        System.Diagnostics.Process.Start(exe, args);
+    }
+
+    public static MenuItem MenuAction(string label, Action click, bool enabled = true, bool danger = false)
+    {
+        var item = new MenuItem { Header = label, IsEnabled = enabled };
+        if (danger && enabled) item.Foreground = Brush("RecBad");
+        AutomationProperties.SetName(item, label);
+        item.Click += (_, _) => click();
+        return item;
+    }
+
+    /// <summary>Seleciona a linha sob o ponteiro ao clicar com o botao direito e abre o menu de contexto estilo Explorer.</summary>
+    public static void AttachContextMenu(ListBox list, Func<Row?, ContextMenu?> build)
+    {
+        list.PreviewMouseRightButtonDown += (_, e) =>
+        {
+            var dep = e.OriginalSource as DependencyObject;
+            while (dep is not null && dep is not ListBoxItem)
+                dep = VisualTreeHelper.GetParent(dep);
+            if (dep is ListBoxItem item && item.DataContext is Row row)
+            {
+                if (list.SelectionMode == SelectionMode.Single) list.SelectedItem = row;
+                else if (list.SelectionMode == SelectionMode.Extended)
+                {
+                    if (!list.SelectedItems.Contains(row))
+                    {
+                        list.SelectedItems.Clear();
+                        list.SelectedItem = row;
+                    }
+                }
+                else if (!list.SelectedItems.Contains(row)) list.SelectedItem = row;
+                item.Focus();
+            }
+        };
+        list.ContextMenuOpening += (_, e) =>
+        {
+            var row = list.SelectedItem as Row;
+            var menu = build(row);
+            if (menu is null || menu.Items.Count == 0)
+            {
+                list.ContextMenu = null;
+                e.Handled = true;
+                return;
+            }
+            list.ContextMenu = menu;
+        };
     }
 
     public static string DiskLabel(Core.Disk d)
@@ -339,6 +573,23 @@ internal static class Ui
         AutomationProperties.SetName(button, accessible);
         button.ToolTip = accessible;
         button.Width = 40;
+        return button;
+    }
+
+    /// <summary>Botao de Configuracoes na barra de titulo (fora do trilho de navegacao principal).</summary>
+    public static Button SettingsToggle(Action open, bool active)
+    {
+        var label = Loc.T("nav.settings");
+        var button = Button("app.settings", label, open, "Janela");
+        button.Content = Icon("Icon.settings", 18, 1.6);
+        AutomationProperties.SetName(button, label);
+        button.ToolTip = label;
+        button.Width = 40;
+        if (active)
+        {
+            button.Background = Brush("Realce");
+            button.Foreground = Brush("Ambar");
+        }
         return button;
     }
 
@@ -412,6 +663,82 @@ internal static class Ui
     {
         DockPanel.SetDock(element, side);
         return element;
+    }
+
+    public static Button IconButton(string id, string iconKey, string label, Action click, bool enabled = true)
+    {
+        var btn = new Button
+        {
+            Content = Icon(iconKey, 16, 1.8),
+            IsEnabled = enabled,
+            Padding = new(8, 4, 8, 4),
+            MinWidth = 38,
+            MinHeight = 36,
+            Margin = new(0, 0, 4, 0),
+            ToolTip = label,
+        };
+        AutomationProperties.SetAutomationId(btn, id);
+        AutomationProperties.SetName(btn, label);
+        btn.Click += (_, _) => click();
+        return btn;
+    }
+
+    public static (double Width, double Height) IconDimensions(IconViewSize size, bool wideBadge, bool squareApp = false) => (size, wideBadge, squareApp) switch
+    {
+        (IconViewSize.Compact, true, _) => (FileIcons.BadgeWidth, 22),
+        (IconViewSize.Compact, false, true) => (22, 22),
+        (IconViewSize.Compact, false, false) => (FileIcons.FolderWidth, 22),
+        (IconViewSize.Medium, true, _) => (66, 30),
+        (IconViewSize.Medium, false, true) => (34, 34),
+        (IconViewSize.Medium, false, false) => (36, 32),
+        (IconViewSize.Large, true, _) => (84, 38),
+        (IconViewSize.Large, false, true) => (48, 48),
+        _ => (52, 46),
+    };
+
+    public static void ApplyIconView(ListBox list, IconViewSize size)
+    {
+        if (size == IconViewSize.Large)
+        {
+            list.Style = Style("ListaGrade");
+            list.ItemTemplate = (DataTemplate)Application.Current.Resources["CartaoGrade"];
+            list.ItemContainerStyle = Style("ItemGrade");
+        }
+        else if (size == IconViewSize.Medium)
+        {
+            list.ItemContainerStyle = Style("LinhaMedia");
+        }
+    }
+
+    public static Button BuildViewSizeMenu(string id, IconViewSize current, Action<IconViewSize> select)
+    {
+        var menu = new ContextMenu();
+        foreach (var size in new[] { IconViewSize.Compact, IconViewSize.Medium, IconViewSize.Large })
+        {
+            var item = new MenuItem { Header = Loc.T("view." + size), Tag = size };
+            item.Click += (_, _) => select(size);
+            menu.Items.Add(item);
+        }
+        var label = Loc.T("view.size", Loc.T("view." + current));
+        Button? btn = null;
+        btn = Button(id, label, () =>
+        {
+            menu.PlacementTarget = btn;
+            menu.IsOpen = true;
+        });
+        btn.ContextMenu = menu;
+        return btn;
+    }
+
+    public static bool TryCopyText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        try
+        {
+            Clipboard.SetDataObject(text, true);
+            return true;
+        }
+        catch (Exception) { return false; }
     }
 
     public static DockPanel Fill(params UIElement[] children)

@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ALVA: Fluxo Vivo</title>
+<style>
+:root{--fundo:#F4F4F6;--ponto:#CFCFD6;--painel:#FFFFFF;--texto:#1B1B22;--t2:#5E5E6B;--linha:#E3E3E8;--cartao:#FFFFFF;--borda:#D9D9E0;
+--aresta:#9B9BA8;--hover:#F1F1F5;--sel:#FF6D5A;--busca:#2563EB;--faixa:rgba(255,255,255,.55);--faixab:#CACAD3;--codigo:#F0EFF4;--codt:#6A2B13;
+--c1:#E5484D;--c2:#EF8A2F;--c3:#C7961A;--c4:#2E9E68;--c5:#0E95A8;--c6:#8A4FC4;--c0:#5B6476;--cx:#C43B3F;--cl:#3B7BE0;--ch:#2B2B36;--cm:#4A5568}
+[data-tema=escuro]{--fundo:#18181D;--ponto:#33333D;--painel:#202027;--texto:#ECECF1;--t2:#A3A3B2;--linha:#30303A;--cartao:#26262E;--borda:#3A3A46;
+--aresta:#7C7C8C;--hover:#2C2C35;--faixa:rgba(40,40,48,.55);--faixab:#44444F;--codigo:#33333D;--codt:#F3B38C;--ch:#4A4A58}
+*{box-sizing:border-box}html,body{margin:0;height:100%;font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--texto);background:var(--fundo)}
+button{font:inherit;color:inherit}
+#app{display:grid;grid-template-columns:300px 1fr;height:100%}
+aside{background:var(--painel);border-right:1px solid var(--linha);display:flex;flex-direction:column;min-height:0;z-index:7}
+.marca{padding:14px 16px 12px;border-bottom:1px solid var(--linha)}
+.marca b{display:block;font-size:16px;letter-spacing:-.01em}.marca small{color:var(--t2);display:block;margin-top:2px;font-size:12px}
+.selo{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:var(--sel);color:#fff;font-size:12px;font-weight:700;margin-right:8px;vertical-align:-4px}
+.busca{padding:10px 12px;border-bottom:1px solid var(--linha)}
+.busca input{width:100%;padding:9px 11px;border:1px solid var(--linha);border-radius:8px;font:inherit;background:var(--fundo);color:var(--texto);outline:none}
+.busca input:focus{border-color:var(--sel)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chip{border:1px solid var(--linha);background:var(--painel);border-radius:999px;padding:4px 10px;font-size:12.5px;cursor:pointer}
+.chip.on{background:var(--sel);border-color:var(--sel);color:#fff}
+.resultados{max-height:40vh;overflow:auto;border-bottom:1px solid var(--linha);display:none;padding:4px 6px}
+.resultados.on{display:block}.res{padding:7px 9px;border-radius:7px;cursor:pointer;font-size:12.5px}.res:hover{background:var(--hover)}
+.res b{display:block;font-size:11.5px;color:var(--t2);font-weight:600}
+.lista{overflow:auto;flex:1;padding:6px 6px 12px}
+.lista h4{margin:12px 10px 4px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--t2)}
+.lista button{all:unset;box-sizing:border-box;display:flex;justify-content:space-between;gap:8px;width:100%;padding:7px 10px;border-radius:8px;cursor:pointer;font-size:13px}
+.lista button:hover{background:var(--hover)}.lista button.ativo{background:color-mix(in srgb,var(--sel) 14%,transparent);font-weight:600}
+.qtd{color:var(--t2);font-variant-numeric:tabular-nums;font-size:12px}.qtd.f{color:var(--c1);font-weight:700}
+.legenda{border-top:1px solid var(--linha);padding:10px 14px;font-size:11.5px;color:var(--t2);display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}
+.legenda i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+main{position:relative;overflow:hidden;min-width:0}
+#palco{position:absolute;inset:0;cursor:grab;background-color:var(--fundo);background-image:radial-gradient(var(--ponto) 1.1px,transparent 1.2px);touch-action:none}
+#palco.arrastando{cursor:grabbing}
+#mundo{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;contain:layout style}
+#mundo.longe .no{box-shadow:none}
+#svg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.faixa{position:absolute;border:1.5px dashed var(--faixab);border-radius:16px;background:var(--faixa)}
+.faixa .ft{position:absolute;left:18px;top:10px;font-weight:700;font-size:max(16px, calc(13px / var(--k, 1)));color:var(--t2);white-space:nowrap;transform-origin:0 0}
+.faixa.exc{border-color:color-mix(in srgb,var(--c1) 55%,transparent);background:color-mix(in srgb,var(--c1) 6%,transparent)}.faixa.exc .ft{color:var(--cx)}
+.faixa.lig{border-color:color-mix(in srgb,var(--cl) 45%,transparent)}.faixa.lig .ft{color:var(--cl)}
+.no{position:absolute;background:var(--cartao);border:1.5px solid var(--borda);border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.08);cursor:pointer;display:flex;flex-direction:column}
+.no:hover{border-color:color-mix(in srgb,var(--cor) 70%,var(--borda));box-shadow:0 4px 14px rgba(0,0,0,.12)}
+.no.sel{border-color:var(--sel);box-shadow:0 0 0 3px color-mix(in srgb,var(--sel) 30%,transparent)}
+.no.achado{border-color:var(--busca);box-shadow:0 0 0 4px color-mix(in srgb,var(--busca) 35%,transparent)}
+.no.furo{border-color:var(--c1);background:color-mix(in srgb,var(--c1) 5%,var(--cartao))}
+.no.apagado{opacity:.16}
+.cab{height:32px;flex:none;border-radius:8px 8px 0 0;background:var(--cor);color:#fff;display:flex;align-items:center;gap:7px;padding:0 10px;font-size:max(11.5px, calc(9.5px / var(--k, 1)));font-weight:700;letter-spacing:.04em;text-transform:uppercase;overflow:hidden}
+.cab svg{width:16px;height:16px;flex:none}.cab .tf{margin-left:auto;background:rgba(255,255,255,.24);border-radius:999px;padding:1px 7px;text-transform:none;letter-spacing:0}
+.corpo{padding:9px 13px 10px;overflow:hidden;flex:1;min-height:0;position:relative}
+.tit{font-weight:700;font-size:max(16px, calc(12.5px / var(--k, 1)));line-height:1.25;color:var(--texto);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.res2{margin-top:5px;font-size:max(12.5px, calc(10px / var(--k, 1)));line-height:1.38;color:var(--t2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.rod{display:flex;gap:6px;padding:0 13px 9px;font-size:max(11px, calc(9.5px / var(--k, 1)));color:var(--t2);flex:none;flex-wrap:nowrap;overflow:hidden}
+.rod span{background:var(--codigo);border-radius:5px;padding:1px 6px;white-space:nowrap}.rod span.f{background:color-mix(in srgb,var(--c1) 16%,transparent);color:var(--cx);font-weight:700}
+.porta{position:absolute;top:50%;width:12px;height:12px;margin-top:-6px;border-radius:50%;background:var(--cartao);border:2px solid var(--aresta)}
+.porta.e{left:-7px}.porta.s{right:-7px}
+.orig .corpo{padding-top:8px}.orig .md{font-size:13px;line-height:1.4;color:var(--texto)}
+.md h1,.md h2,.md h3{margin:0 0 4px;font-size:14.5px}.md h1{font-size:17px}.md p{margin:0 0 4px}.md ul{margin:2px 0 4px;padding-left:18px}
+.md code,.painel code{background:var(--codigo);border-radius:4px;padding:0 4px;font:12px ui-monospace,Consolas,monospace;color:var(--codt)}
+.md table,.painel table{border-collapse:collapse;font-size:12px;margin:4px 0}.md td,.painel td{border:1px solid var(--linha);padding:2px 5px}
+.md a,.painel a{color:var(--cl);cursor:pointer;text-decoration:none}
+.fade{position:absolute;left:0;right:0;bottom:0;height:26px;background:linear-gradient(transparent,var(--cartao))}
+.rot{position:absolute;transform:translate(-50%,-50%);background:var(--cartao);border:1px solid var(--borda);border-radius:999px;padding:.15em .8em;font-size:max(12px, calc(10.5px / var(--k, 1)));color:var(--t2);white-space:nowrap;max-width:190px;overflow:hidden;text-overflow:ellipsis;pointer-events:auto}
+.aresta{fill:none;stroke:var(--aresta);stroke-width:2}.aresta.mm{opacity:.38}.aresta.forte{stroke:var(--sel);stroke-width:3;opacity:1}
+.aresta.c1{stroke:var(--c1)}.pv{fill:var(--cartao);stroke:var(--aresta);stroke-width:2}.ponta{fill:var(--aresta)}
+#mundo.longe .res2,#mundo.longe .rod,#mundo.longe .rot,#mundo.longe .md,#mundo.longe .fade{display:none}
+#mundo.longe .cab span.tl{display:none}
+#mundo.longe .tit{font-size:calc(14px / var(--k));-webkit-line-clamp:4;line-height:1.15}
+#mundo.longe .orig .corpo .tit{display:-webkit-box}
+#mundo.longe .faixa .ft{font-size:min(calc(15px / var(--k)), 40px)}
+#mundo .orig .tit{display:none}
+.topo{position:absolute;left:12px;top:10px;right:12px;display:flex;gap:8px;align-items:center;pointer-events:none;z-index:5}
+.topo h1{font-size:15px;margin:0;background:var(--painel);border:1px solid var(--linha);border-radius:10px;padding:7px 12px;pointer-events:auto;max-width:46vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.esp{flex:1}.btn{pointer-events:auto;background:var(--painel);border:1px solid var(--linha);border-radius:9px;padding:7px 11px;font-size:13px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--t2)}.btn.on{background:var(--texto);color:var(--painel)}
+.grupo-btn{display:flex;pointer-events:auto}.grupo-btn .btn{border-radius:0}.grupo-btn .btn:first-child{border-radius:9px 0 0 9px}.grupo-btn .btn:last-child{border-radius:0 9px 9px 0;border-left:0}
+#painel{position:absolute;right:12px;top:56px;bottom:12px;width:440px;max-width:calc(100% - 24px);background:var(--painel);border:1px solid var(--linha);border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.16);display:none;flex-direction:column;z-index:8}
+#painel.on{display:flex}#painel header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--linha)}
+#painel header b{font-size:14px}#pc{overflow:auto;padding:12px 16px 18px}
+.painel h1,.painel h2,.painel h3{font-size:15px;margin:10px 0 6px}.painel ul{padding-left:18px;margin:4px 0}
+.tipo{display:inline-flex;align-items:center;gap:6px;color:#fff;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.tipo svg{width:13px;height:13px}
+.cit{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:3px 0}.cit button{border:1px solid var(--linha);background:none;border-radius:6px;font-size:11px;cursor:pointer;padding:1px 6px}
+.cartao-furo{border:1px solid color-mix(in srgb,var(--c1) 45%,transparent);background:color-mix(in srgb,var(--c1) 6%,var(--painel));border-radius:10px;padding:10px 12px;margin:10px 0}
+.cartao-furo>b{color:var(--cx)}.tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 8px;margin-left:6px;background:color-mix(in srgb,var(--c1) 16%,transparent);color:var(--cx)}
+.tag.media{background:color-mix(in srgb,var(--c2) 20%,transparent);color:#9A5B00}.tag.baixa{background:var(--codigo);color:var(--t2)}
+.lig a{display:inline-block;margin:2px 6px 2px 0}
+#mini{position:absolute;right:12px;bottom:12px;width:220px;height:150px;background:var(--painel);border:1px solid var(--linha);border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.08);z-index:4;cursor:crosshair}
+.dica{position:absolute;left:12px;bottom:12px;font-size:12px;color:var(--t2);background:var(--painel);border:1px solid var(--linha);padding:5px 9px;border-radius:8px;z-index:4}
+.vazio{position:absolute;inset:0;display:grid;place-items:center;color:var(--t2)}
+@media (max-width:860px){#app{grid-template-columns:1fr}aside{display:none}#mini{display:none}}
+</style>
+</head>
+<body>
+<div id="app">
+<aside>
+  <div class="marca"><b><span class="selo">F</span><span id="nomeProj"></span></b><small id="sub"></small><small id="sub2"></small></div>
+  <div class="busca"><input id="q" placeholder="Buscar em todos os mapas (/)" autocomplete="off">
+    <div class="chips"><button class="chip" id="cFuros">Só furos</button><button class="chip" id="cTema">Tema escuro</button></div></div>
+  <div class="resultados" id="res"></div>
+  <div class="lista" id="lista"></div>
+  <div class="legenda" id="legenda"></div>
+</aside>
+<main>
+  <div id="palco"><div id="mundo"><svg id="svg"></svg><div id="camada"></div></div></div>
+  <div class="topo"><h1 id="titulo"></h1><span class="esp"></span>
+    <div class="grupo-btn"><button class="btn" id="bAuto" title="Colunas da esquerda para a direita pelas setas">Automático</button><button class="btn" id="bOrig" title="Posições do .canvas (Obsidian)">Original</button></div>
+    <button class="btn" id="bMM">Mapa dos mapas</button><button class="btn" id="bFit" title="Enquadrar (F)">Enquadrar</button>
+    <button class="btn" id="bMenos" title="Diminuir (-)">-</button><button class="btn" id="bMais" title="Aumentar (+)">+</button></div>
+  <div id="painel"><header><b id="pt"></b><button class="btn" id="px">Fechar</button></header><div class="painel" id="pc"></div></div>
+  <canvas id="mini" width="440" height="300"></canvas>
+  <div class="dica" id="dica">Arraste para mover, roda do mouse para zoom, clique no cartão para ver a evidência. F enquadra, Esc fecha.</div>
+</main>
+</div>
+<script type="application/json" id="dados">{"projeto": "ALVA", "mapas": [{"nome": "00 Feature vazante", "nodes": [{"id": "23a88200a84c4223", "type": "group", "x": -40, "y": 2630, "width": 1520, "height": 220, "label": "Ligações"}, {"id": "d76dff43547d42f2", "type": "group", "x": -40, "y": 2200, "width": 1520, "height": 280, "label": "Furos", "color": "1"}, {"id": "ca0858bd71914df6", "type": "group", "x": -40, "y": 1770, "width": 1520, "height": 280, "label": "Exceções", "color": "1"}, {"id": "7d27c9a57b964b7b", "type": "group", "x": -40, "y": 1340, "width": 1520, "height": 280, "label": "Saída", "color": "4"}, {"id": "7944359d6c264f18", "type": "group", "x": -40, "y": 910, "width": 1520, "height": 280, "label": "Passos"}, {"id": "69de0e4516114e96", "type": "group", "x": -40, "y": 250, "width": 1520, "height": 510, "label": "Entrada", "color": "6"}, {"id": "91fb4d9e911840e2", "type": "text", "x": 0, "y": 0, "width": 1440, "height": 170, "text": "# 00 Feature vazante\nFeature: vazante\nO que responde: Aplicativo desktop WPF (.NET 8) de limpeza segura com quarentena reversivel, gestao de programas, controle de processos e recuperacao forense de dados (NTFS, exFAT, FAT32, RAW/formatado, VSS).\nFonte: código contra **767a5cc** (4 itens do inventário)."}, {"id": "9d5df566863c43d0", "type": "text", "x": 0, "y": 320, "width": 440, "height": 170, "text": "### entrada: src/Vazante.App/Program.cs\n`src/Vazante.App/Program.cs:12`\nPonto de entrada STAThread. Decide fluxo de instalacao (`--install`/`--uninstall`), auxiliares elevados (`--limpar-sobras`, `--excluir-admin`), sandbox (`VAZANTE_SANDBOX`), trava unica `OpLock` e modo elevado (`Startup.Decide`).", "color": "6"}, {"id": "221d97455dd24815", "type": "text", "x": 500, "y": 320, "width": 440, "height": 170, "text": "### tela: Notify\n`src/Vazante.App/Crash.cs:57`\nJanela modal propria sem borda usada por `CrashLog.Hook` em falhas inesperadas e por `Program.Main` quando ja ha outra instancia aberta.", "color": "6"}, {"id": "8b0ee7564dc64de4", "type": "text", "x": 1000, "y": 320, "width": 440, "height": 170, "text": "### tela: SetupWindow\n`src/Vazante.App/SetupWindow.cs:14`\nInstalador e desinstalador grafico proprio. Aciona `Installer.Install` e `Installer.Uninstall` com acoes injetaveis para testes fora do perfil real.", "color": "6"}, {"id": "5099ad51bdeb44d9", "type": "text", "x": 0, "y": 550, "width": 440, "height": 170, "text": "### tela: Shell\n`src/Vazante.App/Shell.cs:19`, `src/Vazante.App/Shell.Dialogs.cs:187`, `src/Vazante.App/SettingsScreen.cs:11`, `src/Vazante.App/AppTheme.cs:17`\nJanela principal com marca 4.0 de 3 HDs empilhados, trilho de 10 areas, 5 temas WCAG AA (Obsidiana Cobalto padrao), idioma, menus de contexto e seletor Escolher pasta estilo Windows Explorer (Acesso rapido, Unidades, breadcrumb/endereco editavel, filtro e Nova pasta).", "color": "6"}, {"id": "e2472a3211f74d3a", "type": "text", "x": 0, "y": 980, "width": 440, "height": 170, "text": "### Motor seguro de limpeza, armazenamento, programas, processos e atualizacao\n`src/Vazante.Core/Journal.cs:7`, `src/Vazante.Core/Batches.cs:18`, `src/Vazante.Core/FileOps.cs:27`, `src/Vazante.Core/SmartCleanup.cs:8`, `src/Vazante.Core/StorageAdvisor.cs:42`, `src/Vazante.Core/DeepUninstall.cs:20`, `src/Vazante.Core/ProcessControl.cs:15`, `src/Vazante.Core/AppUpdater.cs:31`\nRegistra diario antes de mover para quarentena, executa operacoes Explorer seguras (Mover, Renomear, Lixeira), descobre caches inteligentes de apps/sites/GPU/Dev, classifica importancia no Armazenamento, limpa sobras com elevacao UAC opcional e backup `.reg` (`src/Vazante.Core/RegBackup.cs:10`), gerencia processos com guarda anti-BSOD e verifica atualizacoes sob demanda via GitHub Releases com SHA-256."}, {"id": "a1b2c3d4e5f60708", "type": "text", "x": 500, "y": 980, "width": 440, "height": 170, "text": "### Motor forense de recuperacao e RAW\n`src/Vazante.Core/Recovery.cs:5`, `src/Vazante.Core/FileCarver.cs:7`, `src/Vazante.Core/FormatRemnants.cs:11`, `src/Vazante.Core/ShadowCopies.cs:11`\nLe volumes em modo somente leitura (`src/Vazante.Core/Native.cs:13`), executa NTFS/exFAT/FAT32, carving 512 B em blocos de 4 MB, remanescentes MFT, deteccao TRIM e copias de sombra VSS."}, {"id": "21e6016ea2e84d6d", "type": "text", "x": 0, "y": 1410, "width": 440, "height": 170, "text": "### Quarentena reversivel, diario e historico\n`src/Vazante.Core/Activity.cs:7`, `src/Vazante.Core/RecycleBin.cs:11`, `src/Vazante.Core/Organizer.cs:7`\nPersiste lotes reversiveis no `DataDir` do usuario, exporta auditoria CSV sem formula injection e grava arquivos recuperados sempre em volume diferente da origem.", "color": "4"}, {"id": "b1ca8499fd7142f6", "type": "text", "x": 0, "y": 1840, "width": 440, "height": 170, "text": "## Exceções\n- `src/Vazante.Core/OpLock.cs:3`: `BusyException` impede duas operacoes destrutivas simultaneas.\n- `src/Vazante.Core/Journal.cs:14`: `JournalException` aborta o lote se o diario falhar antes de mover.\n- `src/Vazante.Core/Native.cs:11`: `LinkException` bloqueia destino com symlink/reparse point.\n- `src/Vazante.App/Crash.cs:17`: `CrashLog.Scrub` mascara caminhos e usuario antes de gravar `vazante.log`.", "color": "1"}, {"id": "042a8bf98b3f4240", "type": "text", "x": 0, "y": 2270, "width": 440, "height": 170, "text": "### Furos desta feature\nNenhum furo aberto em [[FUROS]]. Validado por 91 testes unitarios (`Vazante.Tests`) e 1.413 verificacoes de UI (`Vazante.UiTests`).", "color": "1"}, {"id": "ddd7ccabbe124825", "type": "text", "x": 0, "y": 2700, "width": 1440, "height": 110, "text": "### Ligações\nVizinhos: [[FUROS]] · [[Home dos Mapas]]"}], "edges": [{"id": "9a1c4e7b2d5f8011", "fromNode": "9d5df566863c43d0", "toNode": "5099ad51bdeb44d9", "toEnd": "arrow", "label": "abre janela principal"}, {"id": "9a1c4e7b2d5f8012", "fromNode": "9d5df566863c43d0", "toNode": "8b0ee7564dc64de4", "toEnd": "arrow", "label": "install ou uninstall"}, {"id": "9a1c4e7b2d5f8013", "fromNode": "9d5df566863c43d0", "toNode": "221d97455dd24815", "toEnd": "arrow", "label": "outra instancia ou erro"}, {"id": "4bf7ddf421254e7b", "fromNode": "5099ad51bdeb44d9", "toNode": "e2472a3211f74d3a", "toEnd": "arrow", "label": "limpeza, programas e processos"}, {"id": "4bf7ddf421254e7c", "fromNode": "5099ad51bdeb44d9", "toNode": "a1b2c3d4e5f60708", "toEnd": "arrow", "label": "recuperacao elevada"}, {"id": "61e8f9c2a6b946fa", "fromNode": "e2472a3211f74d3a", "toNode": "21e6016ea2e84d6d", "toEnd": "arrow", "label": "diario e quarentena"}, {"id": "61e8f9c2a6b946fb", "fromNode": "a1b2c3d4e5f60708", "toNode": "21e6016ea2e84d6d", "toEnd": "arrow", "label": "restaura em outro volume"}], "links": []}], "furos": {}, "commit": "951163e", "cobertura": {"pct": 100.0, "itens": 4, "cobertos": 4, "commit": "951163e", "faltas": [], "fantasmas": [{"mapa": "00 Feature vazante", "citacao": "src/Vazante.App/SettingsScreen.cs", "motivo": "caminho não existe no commit"}, {"mapa": "00 Feature vazante", "citacao": "src/Vazante.Core/FileOps.cs", "motivo": "caminho não existe no commit"}, {"mapa": "00 Feature vazante", "citacao": "src/Vazante.Core/SmartCleanup.cs", "motivo": "caminho não existe no commit"}, {"mapa": "00 Feature vazante", "citacao": "src/Vazante.Core/StorageAdvisor.cs", "motivo": "caminho não existe no commit"}, {"mapa": "00 Feature vazante", "citacao": "src/Vazante.Core/AppUpdater.cs", "motivo": "caminho não existe no commit"}, {"mapa": "00 Feature vazante", "citacao": "src/Vazante.Core/FormatRemnants.cs", "motivo": "caminho não existe no commit"}], "justificadas": 0, "por_tipo": {"entrada": {"total": 1, "cobertos": 1, "faltas": 0, "justificadas": 0}, "tela": {"total": 3, "cobertos": 3, "faltas": 0, "justificadas": 0}}}, "processos": [], "gerado": "20/12/2026 16:15"}</script>
+<script>
+'use strict';
+const D = JSON.parse(document.getElementById('dados').textContent);
+const $ = (id) => document.getElementById(id);
+const NS = 'http://www.w3.org/2000/svg';
+const palco = $('palco'), mundo = $('mundo'), svg = $('svg'), camada = $('camada');
+const TIPOS = {
+  furo:{r:'Furo', c:'--c1', i:'M12 3 2 21h20L12 3zm0 6v6m0 2.5v.5'},
+  segredo:{r:'Segredo', c:'--c1', i:'M15 7a4 4 0 1 1-3.9 5H3v3h3v3h3v-3h2.1A4 4 0 0 1 15 7z'},
+  externo:{r:'Externo', c:'--c2', i:'M7 18a5 5 0 0 1-.6-10A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9H7z'},
+  rotina:{r:'Rotina', c:'--c3', i:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3.5 2'},
+  banco:{r:'Banco / dado', c:'--c4', i:'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'},
+  arquivo:{r:'Arquivo / backup', c:'--c5', i:'M6 2h8l6 6v14H6V2zm8 0v6h6'},
+  tela:{r:'Tela / papel', c:'--c6', i:'M3 4h18v12H3V4zm6 16h6m-3-4v4'},
+  funcao:{r:'Função', c:'--c0', i:'M9 4C6 4 7 11 4 12c3 1 2 8 5 8M15 4c3 0 2 7 5 8-3 1-2 8-5 8'},
+  excecao:{r:'Exceção', c:'--cx', i:'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5v6m0 3v.5'},
+  ligacoes:{r:'Ligações', c:'--cl', i:'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'},
+  cabecalho:{r:'Sobre o mapa', c:'--ch', i:'M4 5h16M4 10h16M4 15h10M4 20h7'},
+  mapa:{r:'Mapa', c:'--cm', i:'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6zm6-3v15m6-12v15'},
+  link:{r:'Link', c:'--c2', i:'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1'},
+  inicio:{r:'Início', c:'--c3', i:'M6 4l14 8-14 8V4z'},
+  passo:{r:'Passo', c:'--c0', i:'M4 12h12m-5-5 5 5-5 5M20 5v14'},
+  efeito:{r:'Efeito no portal', c:'--c5', i:'M3 12h4l3-8 4 16 3-8h4'},
+  invariante:{r:'Invariante', c:'--c6', i:'M5 9h14M5 15h14'},
+  fimp:{r:'Fim', c:'--ch', i:'M5 3v18M5 4h12l-2 4 2 4H5'},
+};
+const COR_ST = {verde:'#2E9E68', vermelho:'#E5484D', cinza:'#8B93A1'};
+const ROT_ST = {verde:'teste verde', vermelho:'teste VERMELHO', cinza:'sem teste'};
+const COR_TIPO = {'1':'furo','2':'externo','3':'rotina','4':'banco','5':'arquivo','6':'tela'};
+const CW = 300, CH = 152, GX = 120, GY = 44, PAD_T = 66, PAD_L = 34, PAD_B = 34, LANE_GAP = 70;
+const LONGE = 0.55;
+let atual = null, vista = {x:0, y:0, k:1}, sel = null, layoutAtual = null, soFuros = false;
+let modo = localStorage.getItem('fluxo.modo') || 'auto';
+const porNome = Object.fromEntries(D.mapas.map(m => [m.nome, m]));
+const FUROS = D.furos || {};
+const ABERTOS = Object.values(FUROS).filter(f => f.aberto);
+
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function icone(t){ return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${TIPOS[t].i}"/></svg>`; }
+function corVar(t){ return `var(${TIPOS[t].c})`; }
+function limpo(s){ return String(s || '').replace(/\[\[([^\]|]+?)(?:\\?\|([^\]]+))?\]\]/g, (m, a, b) => (b || a).replace(/\.canvas$/, ''))
+  .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_`>#]/g, '').replace(/\s+/g, ' ').trim(); }
+function inline(s){
+  return s.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/\[\[([^\]|]+?)(?:\\?\|([^\]]+))?\]\]/g, (m, alvo, ap) => { const nome = alvo.replace(/\.canvas$/, '').trim();
+      if (porNome[nome]) return `<a data-mapa="${esc(nome)}">${ap || nome}</a>`;
+      if (/^FUROS/.test(alvo)) return `<a data-furos="1">${ap || 'FUROS'}</a>`;
+      return `<span>${ap || alvo}</span>`; })
+    .replace(/\b(F\d{2,3})\b/g, m => FUROS[m] ? `<a data-furo="${m}" style="color:var(--cx);font-weight:700">${m}</a>` : m);
+}
+function md(t){
+  const L = esc(t || '').split('\n'); let out = '', lista = false, tab = false;
+  for (const l of L){
+    const h = /^(#{1,4}) (.*)$/.exec(l), li = /^\s*[-*] (.*)$/.exec(l), tr = /^\s*\|(.*)\|\s*$/.exec(l);
+    if (tr){ if (/^[\s|:\-]+$/.test(tr[1])) continue; if (!tab){ out += '<table>'; tab = true; } out += '<tr>' + tr[1].split('|').map(c => `<td>${inline(c.trim())}</td>`).join('') + '</tr>'; continue; }
+    if (tab){ out += '</table>'; tab = false; }
+    if (li){ if (!lista){ out += '<ul>'; lista = true; } out += `<li>${inline(li[1])}</li>`; continue; }
+    if (lista){ out += '</ul>'; lista = false; }
+    if (h) out += `<h${Math.min(3, h[1].length)}>${inline(h[2])}</h${Math.min(3, h[1].length)}>`; else if (l.trim()) out += `<p>${inline(l)}</p>`;
+  }
+  return out + (lista ? '</ul>' : '') + (tab ? '</table>' : '');
+}
+function furosDoTexto(t){ return [...new Set((t || '').match(/\bF\d{2,3}\b/g) || [])].filter(f => FUROS[f]); }
+function citacoes(t){ return [...new Set(((t || '').match(/`[^`\n]+:\d[\d,\-]*`/g) || []).map(c => c.slice(1, -1)))]; }
+
+// ------------------------------------------------------------------ preparo dos mapas
+function dentro(n, g){ const cx = n.x + n.width / 2, cy = n.y + n.height / 2; return cx >= g.x && cx <= g.x + g.width && cy >= g.y && cy <= g.y + g.height; }
+function preparar(m){
+  if (m._p) return m._p;
+  const grupos = m.nodes.filter(n => n.type === 'group').sort((a, b) => a.y - b.y || a.x - b.x);
+  const folhas = m.nodes.filter(n => n.type !== 'group');
+  const info = {};
+  for (const n of folhas){
+    const g = grupos.filter(g => dentro(n, g)).sort((a, b) => a.width * a.height - b.width * b.height)[0] || null;
+    const t = n.text || (n.file ? 'Arquivo: ' + n.file : n.url ? 'Link: ' + n.url : '');
+    const linhas = t.split('\n').filter(l => l.trim());
+    let iT = linhas.findIndex(l => /^#{1,4} /.test(l)); if (iT < 0) iT = 0;
+    let titulo = limpo(linhas[iT] || '(sem texto)');
+    let resto = linhas.filter((l, i) => i !== iT).map(limpo).filter(Boolean).join(' · ');
+    if (!n.text && n.file){ titulo = n.file.split('/').pop().replace(/\.(md|canvas)$/, ''); resto = n.file; }
+    if (!n.text && n.url){ titulo = n.url.replace(/^https?:\/\//, '').split('/')[0]; resto = n.url; }
+    const fs = furosDoTexto(t), gl = (g && g.label) || '';
+    let tipo = n.type === 'file' ? 'arquivo' : n.type === 'link' ? 'link' : (COR_TIPO[n.color] || 'funcao');
+    if (n.color === '1' && !/⚠|\bF\d{2,3}\b/.test(linhas[iT] || '') && !/furo/i.test(gl)) tipo = 'segredo';
+    if (/exce[çc][õo]es/i.test(gl) && tipo !== 'furo') tipo = 'excecao';
+    if (/liga[çc][õo]es/i.test(gl)) tipo = 'ligacoes';
+    if (/^# /.test(linhas[0] || '') && !g && n.width >= 700) tipo = 'cabecalho';
+    info[n.id] = {n, g, tipo, titulo, resumo: resto.slice(0, 260), furos: fs, cits: citacoes(t), ehFuro: tipo === 'furo' || (n.color === '1' && /⚠/.test(t))};
+  }
+  const ids = new Set(folhas.map(n => n.id));
+  const arestas = m.edges.filter(e => ids.has(e.fromNode) && ids.has(e.toNode) && e.fromNode !== e.toNode);
+  return m._p = {grupos, folhas, info, arestas};
+}
+
+// ------------------------------------------------------------------ layout automático (camadas pelas setas)
+function camadas(folhas, arestas){
+  const ord = [...folhas].sort((a, b) => a.y - b.y || a.x - b.x), out = {}, estado = {}, dag = [];
+  for (const n of folhas) out[n.id] = [];
+  for (const e of arestas) out[e.fromNode].push(e);
+  const visitar = (id) => { estado[id] = 1; for (const e of out[id]){ if (estado[e.toNode] === 1) continue; dag.push(e); if (!estado[e.toNode]) visitar(e.toNode); } estado[id] = 2; };
+  for (const n of ord) if (!estado[n.id]) visitar(n.id);
+  const ind = {}, filhos = {}, nivel = {};
+  for (const n of folhas){ ind[n.id] = 0; filhos[n.id] = []; nivel[n.id] = 0; }
+  for (const e of dag){ ind[e.toNode]++; filhos[e.fromNode].push(e.toNode); }
+  const fila = ord.filter(n => !ind[n.id]).map(n => n.id);
+  while (fila.length){ const u = fila.shift(); for (const v of filhos[u]){ nivel[v] = Math.max(nivel[v], nivel[u] + 1); if (--ind[v] === 0) fila.push(v); } }
+  return nivel;
+}
+function layoutAuto(m, aspecto){
+  // Cada faixa do canvas vira uma raia. Dentro da raia: colunas da esquerda para a direita pelas setas internas
+  // (camadas); nós sem seta interna ocupam as células livres. Setas entre raias descem (porta de baixo para a de cima).
+  const P = preparar(m), {folhas, arestas, grupos, info} = P;
+  const raias = new Map();
+  for (const n of folhas){ const k = info[n.id].g ? info[n.id].g.id : '_'; if (!raias.has(k)) raias.set(k, []); raias.get(k).push(n); }
+  const ordemRaia = [...raias.keys()].sort((a, b) => {
+    const ya = a === '_' ? Math.min(...raias.get(a).map(n => n.y)) : grupos.find(g => g.id === a).y;
+    const yb = b === '_' ? Math.min(...raias.get(b).map(n => n.y)) : grupos.find(g => g.id === b).y; return ya - yb; });
+  const raiaDe = {}; for (const [k, ns] of raias) for (const n of ns) raiaDe[n.id] = k;
+  const blocos = {};
+  for (const k of ordemRaia){
+    const nos = raias.get(k), ids = new Set(nos.map(n => n.id));
+    const internas = arestas.filter(e => ids.has(e.fromNode) && ids.has(e.toNode));
+    const lig = new Set(); internas.forEach(e => { lig.add(e.fromNode); lig.add(e.toNode); });
+    const nivel = camadas(nos, internas);
+    const cel = {}, pos = {}; let cols = 0;
+    const conLig = nos.filter(n => lig.has(n.id)).sort((a, b) => nivel[a.id] - nivel[b.id] || a.y - b.y || a.x - b.x);
+    // camada com muitos nós (árvore larga) quebra em várias colunas para não virar uma torre
+    const porNivel = {}; for (const n of conLig) (porNivel[nivel[n.id]] = porNivel[nivel[n.id]] || []).push(n);
+    const niveis = Object.keys(porNivel).map(Number).sort((a, b) => a - b), maxCnt = Math.max(0, ...niveis.map(l => porNivel[l].length));
+    let R = maxCnt;
+    if (maxCnt > 6){ const alvo = (aspecto.W / aspecto.H); let melhor = 1e9;
+      for (let r = 3; r <= maxCnt; r++){ const c = niveis.reduce((s, l) => s + Math.ceil(porNivel[l].length / r), 0);
+        const nota = Math.abs(Math.log((c * (CW + GX)) / (r * (CH + GY)) / alvo)); if (nota < melhor){ melhor = nota; R = r; } } }
+    let off = 0;
+    for (const l of niveis){ const lst = porNivel[l], w = Math.max(1, Math.ceil(lst.length / R));
+      lst.forEach((n, i) => { const c = off + Math.floor(i / R), r = i % R; cel[r + ',' + c] = 1; pos[n.id] = [r, c]; cols = Math.max(cols, c + 1); });
+      off += w; }
+    blocos[k] = {nos, conLig, sol: nos.filter(n => !lig.has(n.id)).sort((a, b) => a.y - b.y || a.x - b.x), cel, pos, minCols: cols};
+  }
+  const montar = (C) => {
+    const pos = {}, faixas = []; let y = 0, largura = 0;
+    for (const k of ordemRaia){
+      const B = blocos[k], cel = Object.assign({}, B.cel), lp = Object.assign({}, B.pos), Ck = Math.max(C, B.minCols);
+      let r = 0, c = 0;
+      for (const n of B.sol){ while (cel[r + ',' + c]){ c++; if (c >= Ck){ c = 0; r++; } } cel[r + ',' + c] = 1; lp[n.id] = [r, c]; c++; if (c >= Ck){ c = 0; r++; } }
+      let linhas = 0, colsUsadas = 0;
+      for (const id in lp){ linhas = Math.max(linhas, lp[id][0] + 1); colsUsadas = Math.max(colsUsadas, lp[id][1] + 1); }
+      for (const id in lp) pos[id] = {x: PAD_L + lp[id][1] * (CW + GX), y: y + PAD_T + lp[id][0] * (CH + GY), w: CW, h: CH, raia: k};
+      const h = PAD_T + linhas * (CH + GY) - GY + PAD_B, g = k === '_' ? null : grupos.find(g => g.id === k);
+      faixas.push({id: k, label: g ? (g.label || '') : '', x: 0, y, w: 0, h, color: g && g.color, sem: !g});
+      largura = Math.max(largura, PAD_L * 2 + colsUsadas * (CW + GX) - GX);
+      y += h + LANE_GAP;
+    }
+    for (const f of faixas) f.w = largura;
+    return {pos, faixas, auto: true, larg: largura, alt: y - LANE_GAP, raiaDe};
+  };
+  // Escolha do nº de colunas: se o mapa inteiro cabe com zoom legível (>= 0.55), o maior zoom possível;
+  // senão, a largura que deixa o zoom >= 0.6 (o mapa enche a tela de lado a lado e rola para baixo).
+  const {W, H} = aspecto, cands = [];
+  for (let C = 2; C <= 8; C++){ const L = montar(C); L.kTudo = Math.min(W / L.larg, H / L.alt); L.kLarg = W / L.larg; cands.push(L); }
+  const cabem = cands.filter(L => L.kTudo >= 0.55);
+  if (cabem.length) return cabem.sort((a, b) => b.kTudo - a.kTudo)[0];
+  const largos = cands.filter(L => L.kLarg >= 0.6);
+  if (largos.length) return largos.sort((a, b) => a.kLarg - b.kLarg)[0];
+  return cands.sort((a, b) => b.kLarg - a.kLarg)[0];
+}
+function layoutOrig(m){
+  const P = preparar(m), pos = {};
+  for (const n of P.folhas) pos[n.id] = {x: n.x, y: n.y, w: n.width, h: n.height};
+  const faixas = P.grupos.map(g => ({id: g.id, label: g.label || '', x: g.x, y: g.y, w: g.width, h: g.height, color: g.color}));
+  return {pos, faixas, auto: false};
+}
+
+// ------------------------------------------------------------------ desenho
+function ehExc(l){ return /exce[çc][õo]es|furos/i.test(l || ''); }
+function caminho(a, b, e, auto){
+  const ac = {x: a.x + a.w / 2, y: a.y + a.h / 2}, bc = {x: b.x + b.w / 2, y: b.y + b.h / 2};
+  const lado = (r, s) => ({right: {x: r.x + r.w, y: r.y + r.h / 2, d: [1, 0]}, left: {x: r.x, y: r.y + r.h / 2, d: [-1, 0]},
+    top: {x: r.x + r.w / 2, y: r.y, d: [0, -1]}, bottom: {x: r.x + r.w / 2, y: r.y + r.h, d: [0, 1]}})[s];
+  let p, q;
+  if (!auto && e.fromSide && e.toSide){ p = lado(a, e.fromSide); q = lado(b, e.toSide); }
+  else if (auto && a.raia !== b.raia){ const desce = b.y > a.y; p = lado(a, desce ? 'bottom' : 'top'); q = lado(b, desce ? 'top' : 'bottom'); }
+  else if (b.x >= a.x + a.w - 10 || auto && b.x > a.x){ p = lado(a, 'right'); q = lado(b, 'left'); }
+  else if (!auto && b.x + b.w <= a.x + 10){ p = lado(a, 'left'); q = lado(b, 'right'); }
+  else if (!auto){ p = bc.y > ac.y ? lado(a, 'bottom') : lado(a, 'top'); q = bc.y > ac.y ? lado(b, 'top') : lado(b, 'bottom'); }
+  else { // volta (laço para trás): passa por baixo, como no n8n
+    p = lado(a, 'right'); q = lado(b, 'left'); const yb = Math.max(a.y + a.h, b.y + b.h) + 28;
+    const d = `M${p.x},${p.y} C${p.x + 70},${p.y} ${p.x + 70},${yb} ${p.x},${yb} L${q.x},${yb} C${q.x - 70},${yb} ${q.x - 70},${q.y} ${q.x},${q.y}`;
+    return {d, mx: (p.x + q.x) / 2, my: yb, p, q};
+  }
+  const k = Math.max(50, Math.hypot(q.x - p.x, q.y - p.y) * 0.42);
+  const c1 = {x: p.x + p.d[0] * k, y: p.y + p.d[1] * k}, c2 = {x: q.x + q.d[0] * k, y: q.y + q.d[1] * k};
+  return {d: `M${p.x},${p.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${q.x},${q.y}`, mx: (p.x + 3 * c1.x + 3 * c2.x + q.x) / 8, my: (p.y + 3 * c1.y + 3 * c2.y + q.y) / 8, p, q};
+}
+function desenhar(m, L, mm){
+  layoutAtual = L; camada.innerHTML = ''; svg.innerHTML = '';
+  const P = mm ? null : preparar(m);
+  const fr = document.createDocumentFragment();
+  for (const f of L.faixas){ if (f.sem) continue; const d = document.createElement('div');
+    d.className = 'faixa' + (/exce[çc][õo]es/i.test(f.label) || f.color === '1' ? ' exc' : /liga[çc][õo]es/i.test(f.label) ? ' lig' : '');
+    Object.assign(d.style, {left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px'});
+    d.innerHTML = `<div class="ft">${esc(f.label)}</div>`; fr.appendChild(d); }
+  let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+  for (const r of [...Object.values(L.pos), ...L.faixas.map(f => ({x: f.x, y: f.y, w: f.w, h: f.h}))]){
+    minX = Math.min(minX, r.x); minY = Math.min(minY, r.y); maxX = Math.max(maxX, r.x + r.w); maxY = Math.max(maxY, r.y + r.h); }
+  L.box = {x: minX, y: minY, w: maxX - minX, h: maxY - minY};
+  mundo.style.width = Math.max(1, maxX) + 'px'; mundo.style.height = Math.max(1, maxY) + 'px';
+  svg.setAttribute('width', 10); svg.setAttribute('height', 10);
+  const defs = document.createElementNS(NS, 'defs');
+  defs.innerHTML = '<marker id="ponta-seta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ponta"/></marker>';
+  svg.appendChild(defs);
+  const arestas = mm ? L.arestas : P.arestas;
+  L.paths = [];
+  for (const e of arestas){
+    const a = L.pos[e.fromNode], b = L.pos[e.toNode]; if (!a || !b) continue;
+    const c = caminho(a, b, e, L.auto);
+    const path = document.createElementNS(NS, 'path'); path.setAttribute('d', c.d);
+    path.setAttribute('class', 'aresta' + (mm && !L.proc ? ' mm' : '') + (e.color === '1' ? ' c1' : '')); path.setAttribute('marker-end', 'url(#ponta-seta)');
+    path.dataset.de = e.fromNode; path.dataset.para = e.toNode; svg.appendChild(path); L.paths.push(path);
+    if (c.p && c.p.d && c.p.d[1] !== 0) for (const pt of [c.p, c.q]){ const ci = document.createElementNS(NS, 'circle');
+      ci.setAttribute('cx', pt.x); ci.setAttribute('cy', pt.y); ci.setAttribute('r', 5); ci.setAttribute('class', 'pv'); svg.appendChild(ci); }
+    if (e.label && (!mm || L.proc)){ const r = document.createElement('div'); r.className = 'rot'; r.textContent = e.label; r.title = e.label;
+      r.style.left = c.mx + 'px'; r.style.top = c.my + 'px'; fr.appendChild(r); }
+  }
+  const ids = mm ? L.nos : P.folhas.map(n => n.id);
+  for (const id of ids){
+    const r = L.pos[id]; if (!r) continue;
+    const I = mm ? L.info[id] : P.info[id];
+    const d = document.createElement('div'); d.className = 'no' + (L.auto || mm ? '' : ' orig') + (I.ehFuro ? ' furo' : '');
+    d.dataset.id = id; d.style.cssText = `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;--cor:${I.cor || corVar(I.tipo)}`;
+    const fs = I.furos.length ? `<span class="tf">${I.furos.slice(0, 3).join(' ')}${I.furos.length > 3 ? '…' : ''}</span>` : '';
+    const rod = [];
+    if (I.cits && I.cits.length) rod.push(`<span>${I.cits.length} arquivo:linha</span>`);
+    if (I.extra) rod.push(I.extra);
+    const corpo = (L.auto || mm) ? `<div class="tit">${esc(I.titulo)}</div><div class="res2">${esc(I.resumo)}</div>`
+      : `<div class="tit">${esc(I.titulo)}</div><div class="md">${md(I.n.text || I.titulo)}</div><div class="fade"></div>`;
+    d.innerHTML = `<div class="cab">${icone(I.tipo)}<span class="tl">${esc(I.rotulo || TIPOS[I.tipo].r)}</span>${fs}</div><div class="corpo">${corpo}</div>`
+      + ((L.auto || mm) && rod.length ? `<div class="rod">${rod.join('')}</div>` : '') + '<i class="porta e"></i><i class="porta s"></i>';
+    fr.appendChild(d);
+  }
+  camada.appendChild(fr);
+  marcarFuros();
+}
+function aplicar(){
+  $('mini').style.display = layoutAtual && layoutAtual.proc ? 'none' : '';
+  mundo.style.transform = `translate(${vista.x}px,${vista.y}px) scale(${vista.k})`;
+  mundo.style.setProperty('--k', vista.k);
+  mundo.classList.toggle('longe', vista.k < LONGE);
+  palco.style.backgroundSize = `${20 * vista.k}px ${20 * vista.k}px`; palco.style.backgroundPosition = `${vista.x}px ${vista.y}px`;
+  pedirMini();
+}
+function enquadrar(){
+  if (!layoutAtual) return; const b = layoutAtual.box, r = palco.getBoundingClientRect(), m = 28, topo = 56;
+  const W = r.width - m * 2, H = r.height - topo - m;
+  let k = Math.min(W / b.w, H / b.h, 1.5), alto = false;
+  if (k < 0.45 && b.h / b.w > H / W && !layoutAtual.proc){ k = Math.min(W / b.w, 1); alto = true; }  // muito alto: enche a largura e rola
+  vista.k = Math.max(0.12, k);
+  vista.x = m + (W - b.w * vista.k) / 2 - b.x * vista.k;
+  vista.y = alto ? topo - b.y * vista.k : topo + (H - b.h * vista.k) / 2 - b.y * vista.k;
+  aplicar();
+}
+function zoomEm(f, cx, cy){ const r = palco.getBoundingClientRect(); cx = cx ?? r.width / 2; cy = cy ?? r.height / 2;
+  const k2 = Math.min(2.4, Math.max(0.08, vista.k * f)); vista.x = cx - (cx - vista.x) * k2 / vista.k; vista.y = cy - (cy - vista.y) * k2 / vista.k; vista.k = k2; aplicar(); }
+function aspecto(){ const r = palco.getBoundingClientRect(); return {W: Math.max(300, r.width - 56), H: Math.max(200, r.height - 84)}; }
+function proporcao(){ const a = aspecto(); return Math.max(0.6, a.W / a.H); }
+
+// ------------------------------------------------------------------ navegação
+function abrirMapa(nome, noId){
+  const m = porNome[nome]; if (!m) return; atual = m; fecharPainel();
+  $('titulo').textContent = m.nome; $('dica').textContent = DICA_PADRAO;
+  const L = modo === 'orig' ? layoutOrig(m) : layoutAuto(m, aspecto());
+  desenhar(m, L, false); enquadrar(); marcarLista();
+  history.replaceState(null, '', '#m=' + encodeURIComponent(nome) + (noId ? '&n=' + noId : ''));
+  if (noId) focar(noId);
+}
+function mapaDosMapas(){
+  atual = null; fecharPainel(); $('titulo').textContent = 'Mapa dos mapas: como os processos se ligam'; $('dica').textContent = DICA_PADRAO;
+  const ms = D.mapas, pos = {}, info = {}, nos = [], arestas = [];
+  const hub = ms.findIndex(m => /^0?0\b|vis[ãa]o geral/i.test(m.nome)), resto = ms.map((m, i) => i).filter(i => i !== hub);
+  const C = Math.max(2, Math.min(7, Math.round(Math.sqrt(resto.length * proporcao() * (CH + GY) / (CW + GX)))));
+  const hubX = PAD_L, x0 = hub >= 0 ? PAD_L + CW + GX * 1.6 : PAD_L;
+  resto.forEach((i, j) => { pos['m' + i] = {x: x0 + (j % C) * (CW + GX), y: PAD_T + Math.floor(j / C) * (CH + GY), w: CW, h: CH}; });
+  const linhas = Math.ceil(resto.length / C);
+  if (hub >= 0) pos['m' + hub] = {x: hubX, y: PAD_T + Math.max(0, (linhas * (CH + GY) - GY - CH) / 2), w: CW, h: CH};
+  ms.forEach((m, i) => {
+    const fs = Object.values(FUROS).filter(f => f.aberto && (f.mapas.includes(m.nome) || m.nodes.some(n => new RegExp('\\b' + f.id + '\\b').test(n.text || ''))));
+    const altas = fs.filter(f => /^al|^cr/i.test(f.prio)).length;
+    const nn = m.nodes.filter(n => n.type !== 'group').length;
+    info['m' + i] = {n: {text: ''}, tipo: 'mapa', titulo: m.nome, resumo: `${nn} nós, ${m.edges.length} setas. ` + (fs.length ? `${fs.length} furo(s) aberto(s): ${fs.map(f => f.id).join(', ')}` : 'Sem furo aberto.'),
+      furos: fs.map(f => f.id), cits: [], ehFuro: altas > 0, extra: `<span>${nn} nós</span>` + (fs.length ? `<span class="f">${fs.length} furo(s)</span>` : ''), mapa: m.nome};
+    nos.push('m' + i);
+  });
+  const idx = Object.fromEntries(ms.map((m, i) => [m.nome, 'm' + i])), vistos = new Set();
+  ms.forEach((m, i) => m.links.forEach(l => { if (!idx[l]) return; const ch = [idx[m.nome], idx[l]].sort().join('-'); if (vistos.has(ch)) return; vistos.add(ch);
+    const a = pos[idx[m.nome]], b = pos[idx[l]]; const [de, para] = a.x <= b.x ? [idx[m.nome], idx[l]] : [idx[l], idx[m.nome]];
+    arestas.push({id: 'e' + ch, fromNode: de, toNode: para}); }));
+  const box = {x: 0, y: 0, w: 0, h: 0};
+  const L = {pos, info, nos, arestas, faixas: [{id: 'mm', label: 'Processos do projeto (clique para abrir)', x: 0, y: 0,
+    w: Math.max(...Object.values(pos).map(p => p.x + p.w)) + PAD_L, h: Math.max(...Object.values(pos).map(p => p.y + p.h)) + PAD_B}], auto: true, mm: true, box};
+  desenhar(null, L, true); enquadrar(); marcarLista(); history.replaceState(null, '', '#mapas');
+}
+// ------------------------------------------------------------------ modo Processo (raias por ator/portal)
+const PROCS = D.processos || [], GXP = 70;
+const DICA_PADRAO = 'Arraste para mover, roda do mouse para zoom, clique no cartão para ver a evidência. F enquadra, Esc fecha.';
+function abrirProcesso(nome){
+  const pr = PROCS.find(p => p.nome === nome); if (!pr) return; atual = null; fecharPainel();
+  const t = pr.teste || {};
+  $('titulo').textContent = `Processo: ${pr.nome} · ${t.verdes || 0}/${t.total || 0} verdes` + (t.vermelhos ? ` · ${t.vermelhos} vermelho(s)` : '') + (!t.existe ? ' · SEM TESTE' : '');
+  $('dica').innerHTML = `<b style="color:${COR_ST.verde}">■</b> teste verde &nbsp; <b style="color:${COR_ST.vermelho}">■</b> teste vermelho &nbsp; <b style="color:${COR_ST.cinza}">■</b> sem teste &nbsp;·&nbsp; raias = atores/portais; setas para baixo = efeito no portal`;
+  const lanes = pr.atores.map(a => ({id: a.id, label: a.nome + ' (' + a.id + ')'}));
+  const laneIdx = Object.fromEntries(lanes.map((l, i) => [l.id, i]));
+  const LR = lanes.length, LEXC = LR, LRES = LR + 1;  // raias extras: Exceções e Resultado final
+  const cel = {}, info = {}, nos = [], arestas = [], col = {};
+  const por = (lane, c, id) => { const k = lane + ',' + c; (cel[k] = cel[k] || []).push(id); };
+  const add = (id, lane, c, I) => { info[id] = Object.assign({furos: [], cits: [], n: {text: ''}}, I); nos.push(id); por(lane, c, id); };
+  const st = (s) => ({cor: COR_ST[s || 'cinza'], ehFuro: s === 'vermelho', status: s || 'cinza'});
+  const laneDe = (a) => laneIdx[a] ?? 0;
+  let c = 0;
+  if (pr.gatilho){ add('g', laneDe(pr.gatilho.ator), c, Object.assign({tipo: 'inicio', rotulo: 'Início · ' + ROT_ST[pr.gatilho.status], titulo: pr.gatilho.acao || 'gatilho',
+    resumo: (pr.gatilho.codigo || ''), dados: pr.gatilho}, st(pr.gatilho.status))); col.gatilho = c; c++; }
+  let ant = pr.gatilho ? 'g' : null;
+  pr.passos.forEach((p, i) => { const id = 'p' + i; col[p.id] = c;
+    add(id, laneDe(p.ator), c, Object.assign({tipo: 'passo', rotulo: `Passo ${i + 1} · ${ROT_ST[p.status]}`, titulo: p.acao || p.id,
+      resumo: `${p.codigo || ''}${p.grava && p.grava.length ? ' · grava ' + p.grava.join(', ') : ''}`, dados: p}, st(p.status)));
+    if (ant) arestas.push({id: 'a' + id, fromNode: ant, toNode: id}); ant = id; c++; });
+  const comEfeito = new Set(pr.efeitos.map(e => e.passo));
+  pr.excecoes.forEach(x => { if (comEfeito.has(x.id)) col[x.id] = c++; });  // exceção com efeito em portal: coluna própria
+  const cFim = c;
+  add('fim', LRES, cFim, Object.assign({tipo: 'fimp', rotulo: 'Fim · ' + ROT_ST[pr.fim.status], titulo: pr.fim.estado || 'fim', resumo: pr.resultado_final, dados: pr.fim}, st(pr.fim.status)));
+  if (ant) arestas.push({id: 'afim', fromNode: ant, toNode: 'fim'});
+  pr.invariantes.forEach((v, i) => add('v' + i, LRES, cFim + 1 + Math.floor(i / 2), Object.assign({tipo: 'invariante', rotulo: 'Invariante · ' + ROT_ST[v.status],
+    titulo: v.descricao || v.id, resumo: v.id, dados: v}, st(v.status))));
+  let livre = 0;
+  pr.excecoes.forEach((x, i) => { const cc = col[x.id] ?? (1 + (livre++ % Math.max(1, pr.passos.length))); col[x.id] = cc;
+    add('x' + i, LEXC, cc, Object.assign({tipo: 'excecao', rotulo: 'Exceção · ' + ROT_ST[x.status], titulo: x.quando || x.id,
+      resumo: `${x.esperado || ''}${x.codigo ? ' · ' + x.codigo : ''}`, dados: x}, st(x.status)));
+    const pi = pr.passos.findIndex(p => p.codigo && p.codigo === x.codigo); if (pi >= 0) arestas.push({id: 'ax' + i, fromNode: 'p' + pi, toNode: 'x' + i, label: x.id}); });
+  pr.efeitos.forEach((e, i) => { const id = 'e' + i, cc = col[e.passo] ?? cFim;
+    add(id, laneDe(e.portal), cc, Object.assign({tipo: 'efeito', rotulo: 'Efeito · ' + ROT_ST[e.status], titulo: e.esperado || e.id,
+      resumo: `${e.portal} lê ${e.dado} · depois de ${e.passo || '?'}`, dados: e}, st(e.status)));
+    const de = pr.passos.findIndex(p => p.id === e.passo); const xi = pr.excecoes.findIndex(x => x.id === e.passo);
+    const origem = de >= 0 ? 'p' + de : xi >= 0 ? 'x' + xi : null; if (origem) arestas.push({id: 'ae' + i, fromNode: origem, toNode: id, label: e.dado}); });
+  // posições: cada raia tem tantas linhas quanto a pilha mais alta das suas células
+  const todasLanes = [...lanes, {id: '_exc', label: 'Exceções (recusado, estorno, duplicado, sem permissão)'}, {id: '_res', label: 'Resultado final: fim e invariantes'}];
+  const pos = {}, faixas = []; let y = 0; let maxC = 0;
+  todasLanes.forEach((ln, li) => { let linhas = 1;
+    for (const k in cel){ const [l, cc] = k.split(',').map(Number); if (l === li){ linhas = Math.max(linhas, cel[k].length); maxC = Math.max(maxC, cc); } }
+    for (const k in cel){ const [l, cc] = k.split(',').map(Number); if (l !== li) continue;
+      cel[k].forEach((id, r) => { pos[id] = {x: PAD_L + 160 + cc * (CW + GXP), y: y + PAD_T + r * (CH + GY), w: CW, h: CH, raia: li + ':' + r}; }); }
+    const h = PAD_T + linhas * (CH + GY) - GY + PAD_B; faixas.push({id: 'l' + li, label: ln.label, x: 0, y, w: 0, h}); y += h + 28; });
+  const larg = PAD_L * 2 + 160 + (maxC + 1) * (CW + GXP) - GXP; faixas.forEach(f => f.w = larg);
+  const L = {pos, info, nos, arestas, faixas, auto: true, mm: true, proc: pr.nome, box: {x: 0, y: 0, w: 0, h: 0}};
+  desenhar(null, L, true); enquadrar(); marcarLista(); history.replaceState(null, '', '#p=' + encodeURIComponent(pr.nome));
+}
+function mostrarProc(id){
+  const I = layoutAtual.info[id]; if (!I) return; sel = id;
+  camada.querySelectorAll('.no').forEach(g => g.classList.toggle('sel', g.dataset.id === id)); L_destacar(id);
+  const d = I.dados || {}, rot = {ator: 'Ator', acao: 'Ação', codigo: 'Código', grava: 'Grava', portal: 'Portal', dado: 'Dado lido', passo: 'Depois de',
+    esperado: 'Esperado', quando: 'Quando', descricao: 'Descrição', estado: 'Estado', id: 'id'};
+  let h = `<span class="tipo" style="background:${I.cor}">${icone(I.tipo)}${esc(I.rotulo)}</span><h3>${esc(I.titulo)}</h3><table>`;
+  for (const [k, r] of Object.entries(rot)) if (d[k] != null && d[k] !== '' && !(Array.isArray(d[k]) && !d[k].length))
+    h += `<tr><td><b>${r}</b></td><td>${k === 'codigo' ? '<code>' + esc(d[k]) + '</code>' : esc(Array.isArray(d[k]) ? d[k].join(', ') : d[k])}</td></tr>`;
+  h += '</table>';
+  h += I.status === 'vermelho' ? '<p><b style="color:var(--cx)">O último teste de cenário deste item FALHOU.</b> Veja o relatório do teste.</p>'
+    : I.status === 'cinza' ? '<p>Sem resultado de teste para este item (bloco sem teste ou teste não rodado).</p>' : '<p>Último teste de cenário: verde.</p>';
+  abrirPainel('Processo ' + layoutAtual.proc, h);
+}
+function focar(id){
+  const r = layoutAtual && layoutAtual.pos[id]; if (!r) return; const p = palco.getBoundingClientRect();
+  vista.k = Math.max(vista.k, 0.95); vista.x = p.width / 2 - (r.x + r.w / 2) * vista.k - (window.innerWidth > 900 ? 150 : 0); vista.y = p.height / 2 - (r.y + r.h / 2) * vista.k; aplicar();
+  document.querySelectorAll('.no.achado').forEach(g => g.classList.remove('achado'));
+  const el = camada.querySelector(`.no[data-id="${id}"]`); if (el){ el.classList.add('achado'); setTimeout(() => el.classList.remove('achado'), 2600); }
+  if (atual) mostrar(id);
+}
+function marcarLista(){ const k = layoutAtual && layoutAtual.proc ? '#p:' + layoutAtual.proc : atual ? atual.nome : '#mm';
+  document.querySelectorAll('#lista button[data-m]').forEach(b => b.classList.toggle('ativo', b.dataset.m === k)); }
+function marcarFuros(){ camada.querySelectorAll('.no').forEach(el => { const I = (layoutAtual.mm ? layoutAtual.info : preparar(atual).info)[el.dataset.id];
+  el.classList.toggle('apagado', soFuros && !(I.ehFuro || I.furos.length)); }); }
+
+// ------------------------------------------------------------------ painel
+function mostrar(id){
+  const P = preparar(atual), I = P.info[id]; if (!I) return; sel = id;
+  camada.querySelectorAll('.no').forEach(g => g.classList.toggle('sel', g.dataset.id === id));
+  L_destacar(id);
+  let h = `<span class="tipo" style="background:${corVar(I.tipo)}">${icone(I.tipo)}${TIPOS[I.tipo].r}</span>`;
+  h += `<div class="md" style="margin-top:8px">${md(I.n.text || I.titulo)}</div>`;
+  if (I.cits.length) h += `<h3>Evidência (arquivo:linha)</h3>` + I.cits.map(c => `<div class="cit"><code>${esc(c)}</code><button data-copiar="${esc(c)}">copiar</button></div>`).join('');
+  if (I.furos.length) h += '<h3>Furos ligados</h3>' + I.furos.map(cartaoFuro).join('');
+  const ent = P.arestas.filter(e => e.toNode === id), sai = P.arestas.filter(e => e.fromNode === id);
+  const nomeNo = (x) => esc(P.info[x] ? P.info[x].titulo : x);
+  if (ent.length || sai.length){ h += '<h3>Conexões</h3><ul>';
+    for (const e of ent) h += `<li>vem de <a data-no="${e.fromNode}">${nomeNo(e.fromNode)}</a>${e.label ? ' (' + esc(e.label) + ')' : ''}</li>`;
+    for (const e of sai) h += `<li>vai para <a data-no="${e.toNode}">${nomeNo(e.toNode)}</a>${e.label ? ' (' + esc(e.label) + ')' : ''}</li>`;
+    h += '</ul>'; }
+  const links = [...new Set(((I.n.text || '').match(/\[\[([^\]|#]+?)\.canvas/g) || []).map(x => x.slice(2, -7).trim()))].filter(x => porNome[x] && x !== atual.nome);
+  if (links.length) h += '<h3>Outros mapas</h3><div class="lig">' + links.map(x => `<a data-mapa="${esc(x)}">${esc(x)}</a>`).join('') + '</div>';
+  abrirPainel(atual.nome, h);
+  history.replaceState(null, '', '#m=' + encodeURIComponent(atual.nome) + '&n=' + id);
+}
+function L_destacar(id){ if (!layoutAtual || !layoutAtual.paths) return; layoutAtual.paths.forEach(p => p.classList.toggle('forte', !!id && (p.dataset.de === id || p.dataset.para === id))); }
+function cartaoFuro(fid){ const f = FUROS[fid]; if (!f) return '';
+  const cls = /^al|^cr/i.test(f.prio) ? '' : /^m/i.test(f.prio) ? 'media' : 'baixa';
+  return `<div class="cartao-furo"><b>⚠ ${f.id}</b>${f.prio ? `<span class="tag ${cls}">${esc(f.prio)}</span>` : ''}<span class="tag baixa">${esc(f.status)}</span>
+  <p><b>${esc(f.titulo)}</b></p>${f.oque ? `<p>${inline(esc(f.oque))}</p>` : ''}${f.evid.length ? '<p><b>Evidência</b></p><ul>' + f.evid.map(e => `<li><code>${esc(e)}</code></li>`).join('') + '</ul>' : ''}
+  ${f.sug ? `<p><b>Sugestão (não aplicada):</b> ${inline(esc(f.sug))}</p>` : ''}${f.mapas.length ? '<p>Mapas: ' + f.mapas.map(m => porNome[m] ? `<a data-mapa="${esc(m)}">${esc(m)}</a>` : esc(m)).join(', ') + '</p>' : ''}</div>`; }
+function listaFuros(){ const ab = [...ABERTOS].sort((a, b) => ordemPrio(a.prio) - ordemPrio(b.prio)); const res = Object.values(FUROS).filter(f => !f.aberto);
+  abrirPainel(`Furos: ${ab.length} abertos, ${res.length} resolvidos`, `<p>Registrados, nunca corrigidos por quem mapeia. Abertos primeiro, por prioridade.</p>` + ab.map(f => cartaoFuro(f.id)).join('')
+    + (res.length ? `<h3>Resolvidos (${res.length})</h3>` + res.map(f => `<p><a data-furo="${f.id}">${f.id}</a> ${esc(f.titulo)}</p>`).join('') : '')); }
+function ordemPrio(p){ p = (p || '').toLowerCase(); return /^al|^cr/.test(p) ? 0 : /^m/.test(p) ? 1 : /^b/.test(p) ? 2 : 3; }
+function naoMapeado(){ const c = D.cobertura; if (!c) return;
+  const grupos = {}; for (const f of c.faltas) (grupos[f.tipo] = grupos[f.tipo] || []).push(f);
+  let h = `<p><b>${c.cobertos} de ${c.itens}</b> pontos do código aparecem em algum mapa (<b>${c.pct}%</b> contando ${c.justificadas} justificados), commit <code>${esc(c.commit)}</code>.</p>`;
+  h += `<p>Abaixo, o que existe no código e nenhum mapa desenhou (${c.faltas.length}).</p>`;
+  for (const [t, l] of Object.entries(grupos).sort((a, b) => b[1].length - a[1].length))
+    h += `<h3>${esc(t)} (${l.length})</h3><ul>` + l.map(f => `<li>${esc(f.nome)} <code>${esc(f.arquivo)}:${f.linha}</code></li>`).join('') + '</ul>';
+  if (c.fantasmas.length) h += `<h3>Mapa cita o que não existe mais (${c.fantasmas.length})</h3><ul>` + c.fantasmas.map(f => `<li><a data-mapa="${esc(f.mapa)}">${esc(f.mapa)}</a>: <code>${esc(f.citacao)}</code></li>`).join('') + '</ul>';
+  abrirPainel('Não mapeado', h); }
+function abrirPainel(t, h){ $('pt').textContent = t; $('pc').innerHTML = h; ligarLinks($('pc')); $('painel').classList.add('on'); }
+function ligarLinks(raiz){
+  raiz.querySelectorAll('a[data-mapa]').forEach(a => a.onclick = (ev) => { ev.stopPropagation(); abrirMapa(a.dataset.mapa); });
+  raiz.querySelectorAll('a[data-furo]').forEach(a => a.onclick = (ev) => { ev.stopPropagation(); abrirPainel(a.dataset.furo, cartaoFuro(a.dataset.furo)); });
+  raiz.querySelectorAll('a[data-furos]').forEach(a => a.onclick = (ev) => { ev.stopPropagation(); listaFuros(); });
+  raiz.querySelectorAll('a[data-no]').forEach(a => a.onclick = () => focar(a.dataset.no));
+  raiz.querySelectorAll('button[data-copiar]').forEach(b => b.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(b.dataset.copiar); b.textContent = 'copiado'; });
+}
+function fecharPainel(){ $('painel').classList.remove('on'); sel = null; camada.querySelectorAll('.no.sel').forEach(g => g.classList.remove('sel')); L_destacar(null); }
+
+// ------------------------------------------------------------------ lateral, busca, minimapa
+function montarLista(){
+  const l = $('lista'); l.innerHTML = '';
+  const bt = (rot, qtd, cls, fn, m) => { const b = document.createElement('button'); b.innerHTML = `<span>${esc(rot)}</span><span class="qtd ${cls || ''}">${qtd}</span>`; b.onclick = fn; if (m) b.dataset.m = m; l.appendChild(b); };
+  const h = (t) => { const e = document.createElement('h4'); e.textContent = t; l.appendChild(e); };
+  h('Visão');
+  bt('Mapa dos mapas', D.mapas.length, '', mapaDosMapas, '#mm');
+  bt('Furos (lista)', ABERTOS.length + ' abertos', ABERTOS.length ? 'f' : '', listaFuros);
+  if (D.cobertura) bt('Não mapeado (cobertura)', D.cobertura.pct + '%', D.cobertura.faltas.length ? 'f' : '', naoMapeado);
+  if (PROCS.length){ h('Processos (início, meio e fim)');
+    for (const p of PROCS){ const t = p.teste || {}; const ruim = t.vermelhos || !t.existe;
+      bt(p.nome, !t.existe ? 'sem teste' : `${t.verdes}/${t.total}`, ruim ? 'f' : '', () => abrirProcesso(p.nome), '#p:' + p.nome); } }
+  h('Mapas');
+  for (const m of D.mapas){ const fs = ABERTOS.filter(f => f.mapas.includes(m.nome) || m.nodes.some(n => (n.text || '').includes(f.id))).length;
+    if (soFuros && !fs) continue;
+    bt(m.nome, fs ? fs + ' F' : m.nodes.filter(n => n.type !== 'group').length, fs ? 'f' : '', () => abrirMapa(m.nome), m.nome); }
+  marcarLista();
+}
+function buscar(){
+  const q = $('q').value.trim().toLowerCase(), r = $('res');
+  if (!q){ r.classList.remove('on'); r.innerHTML = ''; return; }
+  const ach = [];
+  for (const m of D.mapas) for (const n of m.nodes){ if (n.type === 'group') continue; const t = (n.text || n.file || '');
+    if (t.toLowerCase().includes(q) || m.nome.toLowerCase().includes(q)) ach.push([m, n]); if (ach.length > 200) break; }
+  r.innerHTML = ach.slice(0, 80).map(([m, n], i) => `<div class="res" data-i="${i}"><b>${esc(m.nome)}</b>${esc(limpo(n.text || n.file).slice(0, 120))}</div>`).join('') || '<div class="res">Nada encontrado.</div>';
+  r.classList.add('on');
+  r.querySelectorAll('.res[data-i]').forEach(d => d.onclick = () => { const [m, n] = ach[+d.dataset.i]; abrirMapa(m.nome, n.id); });
+  r._ach = ach;
+}
+let miniPedido = false;
+function pedirMini(){ if (!miniPedido){ miniPedido = true; requestAnimationFrame(() => { miniPedido = false; desenharMini(); }); } }
+function desenharMini(){
+  const cv = $('mini'), ctx = cv.getContext('2d'), L = layoutAtual; ctx.clearRect(0, 0, cv.width, cv.height); if (!L || !L.box) return;
+  const b = L.box, s = Math.min((cv.width - 20) / b.w, (cv.height - 20) / b.h), ox = (cv.width - b.w * s) / 2 - b.x * s, oy = (cv.height - b.h * s) / 2 - b.y * s;
+  L.mini = {s, ox, oy}; const cs = getComputedStyle(document.documentElement);
+  ctx.strokeStyle = cs.getPropertyValue('--faixab'); ctx.lineWidth = 1;
+  for (const f of L.faixas) if (!f.sem) ctx.strokeRect(ox + f.x * s, oy + f.y * s, f.w * s, f.h * s);
+  const info = L.mm ? L.info : preparar(atual).info;
+  for (const [id, r] of Object.entries(L.pos)){ const I = info[id]; ctx.fillStyle = I.cor || cs.getPropertyValue(TIPOS[I.tipo].c).trim() || '#888';
+    ctx.globalAlpha = soFuros && !(I.ehFuro || I.furos.length) ? .2 : .9; ctx.fillRect(ox + r.x * s, oy + r.y * s, Math.max(2, r.w * s), Math.max(2, r.h * s)); }
+  ctx.globalAlpha = 1; const p = palco.getBoundingClientRect();
+  ctx.strokeStyle = cs.getPropertyValue('--sel'); ctx.lineWidth = 2;
+  ctx.strokeRect(ox + (-vista.x / vista.k) * s, oy + (-vista.y / vista.k) * s, p.width / vista.k * s, p.height / vista.k * s);
+}
+function miniIr(ev){ const L = layoutAtual; if (!L || !L.mini) return; const cv = $('mini'), r = cv.getBoundingClientRect();
+  const mx = (ev.clientX - r.left) * cv.width / r.width, my = (ev.clientY - r.top) * cv.height / r.height;
+  const wx = (mx - L.mini.ox) / L.mini.s, wy = (my - L.mini.oy) / L.mini.s, p = palco.getBoundingClientRect();
+  vista.x = p.width / 2 - wx * vista.k; vista.y = p.height / 2 - wy * vista.k; aplicar(); }
+
+// ------------------------------------------------------------------ eventos
+let arr = null;
+palco.addEventListener('pointerdown', e => { if (e.button !== 0) return; arr = {x: e.clientX, y: e.clientY, vx: vista.x, vy: vista.y, moveu: false}; });
+addEventListener('pointermove', e => { if (!arr) return; const dx = e.clientX - arr.x, dy = e.clientY - arr.y;
+  if (!arr.moveu && Math.abs(dx) + Math.abs(dy) > 4){ arr.moveu = true; palco.classList.add('arrastando'); }
+  if (arr.moveu){ vista.x = arr.vx + dx; vista.y = arr.vy + dy; aplicar(); } });
+addEventListener('pointerup', e => { const a = arr; arr = null; palco.classList.remove('arrastando'); if (!a || a.moveu) return;
+  const no = e.target.closest && e.target.closest('.no'); const lk = e.target.closest && e.target.closest('a[data-mapa]');
+  if (lk && palco.contains(lk)){ abrirMapa(lk.dataset.mapa); return; }
+  if (no){ if (layoutAtual.proc) mostrarProc(no.dataset.id); else if (layoutAtual.mm) abrirMapa(layoutAtual.info[no.dataset.id].mapa); else mostrar(no.dataset.id); }
+  else if (palco.contains(e.target)) fecharPainel(); });
+palco.addEventListener('wheel', e => { e.preventDefault(); const r = palco.getBoundingClientRect();
+  if (e.ctrlKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) zoomEm(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX - r.left, e.clientY - r.top);
+  else { vista.x -= e.deltaX; aplicar(); } }, {passive: false});
+camada.addEventListener('mouseover', e => { const no = e.target.closest('.no'); if (no && !sel) L_destacar(no.dataset.id); });
+camada.addEventListener('mouseout', e => { if (!sel) L_destacar(null); });
+const mini = $('mini'); let miniArr = false;
+mini.addEventListener('pointerdown', e => { miniArr = true; miniIr(e); e.stopPropagation(); });
+addEventListener('pointermove', e => { if (miniArr) miniIr(e); }); addEventListener('pointerup', () => miniArr = false);
+$('bMais').onclick = () => zoomEm(1.25); $('bMenos').onclick = () => zoomEm(0.8); $('bMM').onclick = mapaDosMapas; $('bFit').onclick = enquadrar; $('px').onclick = fecharPainel;
+function trocarModo(m){ modo = m; localStorage.setItem('fluxo.modo', m); $('bAuto').classList.toggle('on', m === 'auto'); $('bOrig').classList.toggle('on', m === 'orig'); if (atual) abrirMapa(atual.nome); }
+$('bAuto').onclick = () => trocarModo('auto'); $('bOrig').onclick = () => trocarModo('orig');
+$('q').addEventListener('input', buscar);
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter' && $('res')._ach && $('res')._ach[0]){ const [m, n] = $('res')._ach[0]; abrirMapa(m.nome, n.id); } });
+$('cFuros').onclick = () => { soFuros = !soFuros; $('cFuros').classList.toggle('on', soFuros); montarLista(); if (layoutAtual) { marcarFuros(); pedirMini(); } if (soFuros) listaFuros(); };
+function tema(t){ document.documentElement.dataset.tema = t; localStorage.setItem('fluxo.tema', t); $('cTema').classList.toggle('on', t === 'escuro'); pedirMini(); }
+$('cTema').onclick = () => tema(document.documentElement.dataset.tema === 'escuro' ? 'claro' : 'escuro');
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT'){ if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === 'Escape') fecharPainel(); else if (e.key === 'f' || e.key === 'F') enquadrar(); else if (e.key === '+' || e.key === '=') zoomEm(1.25);
+  else if (e.key === '-') zoomEm(0.8); else if (e.key === '/'){ e.preventDefault(); $('q').focus(); } });
+let rsz = null; addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if (atual && modo === 'auto') abrirMapa(atual.nome, sel); else if (layoutAtual && layoutAtual.proc) abrirProcesso(layoutAtual.proc); else enquadrar(); }, 150); });
+
+// ------------------------------------------------------------------ início
+$('nomeProj').textContent = D.projeto;
+const nNos = D.mapas.reduce((s, m) => s + m.nodes.filter(n => n.type !== 'group').length, 0);
+$('sub').textContent = `${D.mapas.length} mapas · ${nNos} nós · ${ABERTOS.length} furos abertos`;
+$('sub2').textContent = `commit ${D.commit || '?'} · gerado ${D.gerado}` + (D.cobertura ? ` · cobertura ${D.cobertura.pct}%` : '');
+$('legenda').innerHTML = [['furo','furo ou segredo'],['externo','externo, aviso'],['rotina','rotina, script'],['banco','banco, público'],['arquivo','arquivo, backup'],['tela','tela ou papel'],['funcao','função, infra'],['excecao','exceção']]
+  .map(([t, r]) => `<span><i style="background:${corVar(t)}"></i>${r}</span>`).join('');
+tema(localStorage.getItem('fluxo.tema') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'escuro' : 'claro'));
+$('bAuto').classList.toggle('on', modo === 'auto'); $('bOrig').classList.toggle('on', modo === 'orig');
+montarLista();
+function rotaInicial(){ const h = new URLSearchParams(location.hash.slice(1));
+  const pp = h.get('p'); if (pp && PROCS.some(p => p.nome === pp)){ abrirProcesso(pp); return; }
+  if (!D.mapas.length){ if (PROCS.length){ abrirProcesso(PROCS[0].nome); return; } camada.innerHTML = '<div class="vazio">Nenhum .canvas nesta pasta.</div>'; return; }
+  const m = h.get('m'); if (m && porNome[m]) abrirMapa(m, h.get('n')); else mapaDosMapas(); }
+rotaInicial();
+window.FLUXO = {abrirMapa, mapaDosMapas, abrirProcesso, enquadrar, vista, trocarModo, focar, layout: () => layoutAtual};
+</script>
+</body>
+</html>

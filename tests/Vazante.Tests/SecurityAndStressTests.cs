@@ -235,7 +235,299 @@ internal static class SecurityAndStressTests
             var userFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Videos", "video-grande.mp4");
             Assert.True(KnownLocations.IsProtectedSystemPath(winFile), "bloqueia Windows");
             Assert.True(KnownLocations.IsProtectedSystemPath(pfFile), "bloqueia Program Files");
+            Assert.True(KnownLocations.IsProtectedSystemPath(@"C:\pagefile.sys"), "bloqueia pagefile.sys");
+            Assert.True(KnownLocations.IsProtectedSystemPath(@"C:\hiberfil.sys"), "bloqueia hiberfil.sys");
+            Assert.True(KnownLocations.IsProtectedSystemPath(@"D:\System Volume Information\tracking.log"), "bloqueia SVI");
             Assert.True(!KnownLocations.IsProtectedSystemPath(userFile), "permite arquivo comum do usuario");
+        });
+
+        test("StorageAdvisor: classifica sistema, programas, WSL/Docker, caches, build, downloads, nuvem e midia", _ =>
+        {
+            var winSys = StorageAdvisor.Evaluate(@"C:\Windows\System32\kernel32.dll");
+            Assert.Equal(FileImportance.CriticalSystem, winSys.Importance, "Windows/System32 e critico");
+            Assert.Equal(AdviceReason.WindowsSystem, winSys.Reason);
+            Assert.True(!winSys.CanDirectQuarantine);
+
+            var pagefile = StorageAdvisor.Evaluate(@"C:\pagefile.sys");
+            Assert.Equal(FileImportance.CriticalSystem, pagefile.Importance, "pagefile e critico");
+            Assert.Equal(AdviceReason.WindowsCoreFile, pagefile.Reason);
+            Assert.True(!pagefile.CanDirectQuarantine);
+
+            var prog = StorageAdvisor.Evaluate(@"C:\Program Files\Git\usr\bin\git.exe");
+            Assert.Equal(FileImportance.AppOrProgram, prog.Importance, "Program Files/bin nao e artefato de build");
+            Assert.Equal(AdviceReason.InstalledProgram, prog.Reason);
+            Assert.True(!prog.CanDirectQuarantine);
+
+            var game = StorageAdvisor.Evaluate(@"D:\SteamLibrary\steamapps\common\Game\pack.pak");
+            Assert.Equal(FileImportance.AppOrProgram, game.Importance, "SteamLibrary e jogo");
+            Assert.Equal(AdviceReason.GameFiles, game.Reason);
+
+            var wsl = StorageAdvisor.Evaluate(@"C:\Users\teste\AppData\Local\Packages\Canonical\LocalState\ext4.vhdx");
+            Assert.Equal(FileImportance.AppOrProgram, wsl.Importance, "WSL ext4.vhdx nao deve ser apagado a mao");
+            Assert.Equal(AdviceReason.WslOrDockerDisk, wsl.Reason);
+
+            var appDataCfg = StorageAdvisor.Evaluate(@"C:\Users\teste\AppData\Roaming\Code\User\settings.json");
+            Assert.Equal(FileImportance.AppOrProgram, appDataCfg.Importance, "AppData config e programa");
+            Assert.Equal(AdviceReason.AppDataConfig, appDataCfg.Reason);
+
+            var appCache = StorageAdvisor.Evaluate(@"C:\Users\teste\AppData\Local\Google\Chrome\User Data\Default\Cache\f_0001");
+            Assert.Equal(FileImportance.SafeToClean, appCache.Importance, "Cache de navegador e seguro");
+            Assert.Equal(AdviceReason.KnownCache, appCache.Reason);
+
+            var nodeMods = StorageAdvisor.Evaluate(@"D:\Projetos\meu-app\node_modules", isDirectory: true);
+            Assert.Equal(FileImportance.SafeToClean, nodeMods.Importance, "node_modules e artefato de build");
+            Assert.Equal(AdviceReason.BuildArtifact, nodeMods.Reason);
+            Assert.True(nodeMods.CanDirectQuarantine);
+
+            var dump = StorageAdvisor.Evaluate(@"D:\Projetos\crash.dmp");
+            Assert.Equal(FileImportance.SafeToClean, dump.Importance, ".dmp e temporario/despejo");
+            Assert.Equal(AdviceReason.TempOrDump, dump.Reason);
+            Assert.True(dump.CanDirectQuarantine);
+
+            var dlSetup = StorageAdvisor.Evaluate(@"C:\Users\teste\Downloads\Setup-App-2.0.exe");
+            Assert.Equal(FileImportance.SafeToClean, dlSetup.Importance, "instalador em Downloads e seguro limpar");
+            Assert.Equal(AdviceReason.DownloadedInstaller, dlSetup.Reason);
+
+            var cloud = StorageAdvisor.Evaluate(@"C:\Users\teste\OneDrive\Planilha.xlsx");
+            Assert.Equal(FileImportance.ReviewPersonal, cloud.Importance, "OneDrive exige revisao");
+            Assert.Equal(AdviceReason.CloudSyncFolder, cloud.Reason);
+
+            var video = StorageAdvisor.Evaluate(@"D:\Filmes\ferias.mp4");
+            Assert.Equal(FileImportance.ReviewPersonal, video.Importance, "video pessoal exige revisao");
+            Assert.Equal(AdviceReason.PersonalMedia, video.Reason);
+            Assert.True(video.CanDirectQuarantine);
+
+            var mediaInBuild = StorageAdvisor.Evaluate(@"D:\Videos\build\casamento.mp4");
+            Assert.Equal(FileImportance.ReviewPersonal, mediaInBuild.Importance, "midia pessoal dentro de pasta build nunca e marcada como Seguro limpar");
+            Assert.Equal(AdviceReason.PersonalMedia, mediaInBuild.Reason);
+
+            var mediaInArtifacts = StorageAdvisor.Evaluate(@"D:\Projetos\artifacts\demo.mp4");
+            Assert.Equal(FileImportance.ReviewPersonal, mediaInArtifacts.Importance, "midia pessoal dentro de pasta artifacts exige revisao");
+
+            var q = StorageAdvisor.Evaluate(@"D:\_VAZANTE-QUARENTENA\lote1\x.tmp");
+            Assert.Equal(FileImportance.CriticalSystem, q.Importance, "quarentena do Vazante gerida pela aba Limpeza");
+            Assert.Equal(AdviceReason.VazanteQuarantine, q.Reason);
+            Assert.True(!q.CanDirectQuarantine);
+        });
+
+        test("StorageAdvisor.InspectDetails: le bytes exatos, datas, atributos e contagem direta sem erro", s =>
+        {
+            var dir = s.Dir("detalhes");
+            Directory.CreateDirectory(Path.Combine(dir, "sub"));
+            var f = s.File(@"detalhes\doc.txt", "conteudo-teste");
+            File.SetAttributes(f, FileAttributes.ReadOnly);
+
+            var fDet = StorageAdvisor.InspectDetails(f, isDirectory: false);
+            Assert.Equal((long?)"conteudo-teste".Length, fDet.ExactBytes, "bytes exatos do arquivo");
+            Assert.True(fDet.CreatedUtc is not null && fDet.ModifiedUtc is not null, "datas preenchidas");
+            Assert.True((fDet.Attributes & FileAttributes.ReadOnly) != 0, "atributo ReadOnly lido");
+
+            var dDet = StorageAdvisor.InspectDetails(dir, isDirectory: true);
+            Assert.Equal((int?)1, dDet.DirectSubdirs, "1 subpasta");
+            Assert.Equal((int?)1, dDet.DirectFiles, "1 arquivo direto");
+
+            var missing = StorageAdvisor.InspectDetails(Path.Combine(dir, "nao-existe.bin"), isDirectory: false);
+            Assert.True(missing.ExactBytes is null, "caminho inexistente nao lanca excecao");
+        });
+
+        test("AppUpdater: compara versoes, valida allowlist HTTPS, confere SHA-256 e bloqueia Zip Slip", s =>
+        {
+            const string json = """
+                {
+                  "tag_name": "v3.9.0",
+                  "html_url": "https://github.com/Paulothedeveloper/vazante/releases/tag/v3.9.0",
+                  "body": "Melhorias de teste",
+                  "assets": [
+                    {
+                      "name": "Vazante-3.9.0-win-x64.zip",
+                      "browser_download_url": "https://github.com/Paulothedeveloper/vazante/releases/download/v3.9.0/Vazante-3.9.0-win-x64.zip"
+                    },
+                    {
+                      "name": "SHA256SUMS.txt",
+                      "browser_download_url": "https://github.com/Paulothedeveloper/vazante/releases/download/v3.9.0/SHA256SUMS.txt"
+                    }
+                  ]
+                }
+                """;
+            var avail = AppUpdater.ParseReleaseJson(json, "3.8.0");
+            Assert.Equal(UpdateStatus.Available, avail.Status, "detecta versao mais nova");
+            Assert.Equal("3.9.0", avail.Release?.Version);
+            Assert.True(avail.Release?.ZipUrl is not null && avail.Release?.ChecksumsUrl is not null);
+
+            var same = AppUpdater.ParseReleaseJson(json, "3.9.0");
+            Assert.Equal(UpdateStatus.UpToDate, same.Status, "versao igual fica atualizada");
+
+            Assert.True(AppUpdater.IsAllowedUrl("https://github.com/Paulothedeveloper/vazante/releases/tag/v3.9.0"), "aceita repo oficial");
+            Assert.True(!AppUpdater.IsAllowedUrl("http://github.com/Paulothedeveloper/vazante/releases/tag/v3.9.0"), "bloqueia HTTP");
+            Assert.True(!AppUpdater.IsAllowedUrl("https://evil.example.com/Vazante.zip"), "bloqueia dominio externo");
+            Assert.True(!AppUpdater.IsAllowedUrl("https://github.com/outro-dono/vazante/releases/tag/v9.0.0"), "bloqueia outro dono");
+
+            // SHA-256 + extracao segura + bloqueio de Zip Slip
+            var zipOk = Path.Combine(s.Vol, "ok.zip");
+            using (var za = System.IO.Compression.ZipFile.Open(zipOk, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                var e = za.CreateEntry("Vazante.exe");
+                using var w = new StreamWriter(e.Open());
+                w.Write("MZ-fake");
+            }
+            var expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(zipOk))).ToLowerInvariant();
+            Assert.Equal(expectedHash, AppUpdater.ParseSha256ForZip($"{expectedHash}  Vazante-3.9.0-win-x64.zip"));
+            Assert.True(AppUpdater.VerifySha256(zipOk, expectedHash), "SHA-256 confere");
+            Assert.True(!AppUpdater.VerifySha256(zipOk, new string('0', 64)), "SHA-256 errado falha");
+
+            var stageOk = s.Dir("stage-ok");
+            var resOk = AppUpdater.ExtractSafe(zipOk, Path.Combine(stageOk, "app"), stageOk);
+            Assert.True(resOk.Ok && File.Exists(resOk.StagedExePath!), "extrai ZIP legitimo");
+
+            var zipBad = Path.Combine(s.Vol, "slip.zip");
+            using (var za = System.IO.Compression.ZipFile.Open(zipBad, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                var e = za.CreateEntry(@"..\fora.exe");
+                using var w = new StreamWriter(e.Open());
+                w.Write("evil");
+            }
+            var stageBad = s.Dir("stage-bad");
+            var resBad = AppUpdater.ExtractSafe(zipBad, Path.Combine(stageBad, "app"), stageBad);
+            Assert.True(!resBad.Ok && resBad.Error == UpdateError.ZipUnsafe, "bloqueia Zip Slip");
+            Assert.True(!File.Exists(Path.Combine(stageBad, "fora.exe")), "nenhum arquivo escapou da extracao");
+        });
+
+        test("FileOps: move, renomeia, envia para lixeira no sandbox e bloqueia nomes invalidos/mover para si mesmo", s =>
+        {
+            var srcDir = s.Dir("origem");
+            var dstDir = s.Dir("destino");
+            var file = s.File(@"origem\nota.txt", "ola mundo");
+
+            var renBad = FileOps.RenameAsync(s.Env, file, "CON.txt", s.Vol).GetAwaiter().GetResult();
+            Assert.True(!renBad.Ok && renBad.Error == FileOpError.InvalidName, "bloqueia nome reservado CON");
+
+            var renOk = FileOps.RenameAsync(s.Env, file, "nota-nova.txt", s.Vol).GetAwaiter().GetResult();
+            Assert.True(renOk.Ok && File.Exists(renOk.ResultPath!), "renomeia com sucesso");
+
+            var movOk = FileOps.MoveAsync(s.Env, renOk.ResultPath!, dstDir, s.Vol).GetAwaiter().GetResult();
+            Assert.True(movOk.Ok && File.Exists(Path.Combine(dstDir, "nota-nova.txt")), "move para destino");
+
+            var sub = s.Dir(@"origem\filho");
+            var intoSelf = FileOps.MoveAsync(s.Env, srcDir, sub, s.Vol).GetAwaiter().GetResult();
+            Assert.True(!intoSelf.Ok && intoSelf.Error == FileOpError.IntoSelf, "bloqueia mover pasta para dentro dela mesma");
+
+            var outside = FileOps.MoveAsync(s.Env, movOk.ResultPath!, Path.GetTempPath(), s.Vol).GetAwaiter().GetResult();
+            Assert.True(!outside.Ok && outside.Error == FileOpError.OutsideSandbox, "bloqueia escape de sandbox");
+
+            var recOk = FileOps.SendToRecycleBinAsync(s.Env, movOk.ResultPath!, s.Vol).GetAwaiter().GetResult();
+            Assert.True(recOk.Ok && !File.Exists(movOk.ResultPath!), "envia para quarentena no modo sandbox");
+        });
+
+        test("SmartCleanup: descobre caches de navegadores/sites, apps Electron, Adobe, GPU e DevTools com risco correto", s =>
+        {
+            var local = s.Dir("sim-local");
+            var roaming = s.Dir("sim-roaming");
+            var tmp = s.Dir("sim-temp");
+            s.File(@"sim-local\Google\Chrome\User Data\Default\Service Worker\CacheStorage\sw1.bin", "123456");
+            s.File(@"sim-local\Google\Chrome\User Data\Default\Cache\f_0001", "abcdef");
+            s.File(@"sim-roaming\MeuAppElectron\GPUCache\data_0", "xyz");
+            s.File(@"sim-roaming\Adobe\Common\Media Cache Files\clip.pek", "1234");
+            s.File(@"sim-local\D3DSCache\shader.bin", "999");
+            s.File(@"sim-local\npm-cache\_cacache\pkg.tgz", "888");
+
+            var defs = SmartCleanup.Discover(local, roaming, tmp);
+            Assert.True(defs.Any(d => d.Category == CleanupCategory.BrowsersAndSites && d.Dir.Contains("CacheStorage", StringComparison.OrdinalIgnoreCase)), "descobre Service Worker CacheStorage");
+            Assert.True(defs.Any(d => d.Category == CleanupCategory.AppsAndSoftware && d.AppName == "MeuAppElectron"), "auto-descobre app Electron");
+            Assert.True(defs.Any(d => d.Category == CleanupCategory.AppsAndSoftware && d.AppName == "Adobe"), "descobre Adobe Media Cache");
+            Assert.True(defs.Any(d => d.Category == CleanupCategory.GamesAndGpu && d.Id == "d3d"), "descobre D3DSCache");
+            var npm = defs.Single(d => d.Id == "npm");
+            Assert.Equal(CleanupCategory.DevTools, npm.Category);
+            Assert.Equal(CleanupRisk.Review, npm.Risk, "DevTools marcado como Review");
+        });
+
+        test("DeepUninstall: detecta pasta protegida do Windows/Edge (AppxSignature) e necessidade de Administrador", s =>
+        {
+            var edgeSim = s.Dir("edge-sim");
+            s.File(@"edge-sim\AppxSignature.p7x", "sig");
+            Assert.True(DeepUninstall.IsWindowsProtectedFolder(edgeSim), "detecta AppxSignature.p7x");
+            Assert.True(DeepUninstall.IsWindowsProtectedFolder(@"C:\Program Files (x86)\Microsoft\Edge\Application"), "detecta Edge Application");
+            Assert.True(DeepUninstall.NeedsAdminForFolder(@"C:\Program Files (x86)\QualquerApp"), "Program Files (x86) requer Admin");
+
+            // 4.5.0: Remocao forcada acha pasta raiz curta (ex.: GBA) via UninstallString mesmo sem InstallLocation
+            var gbaDir = s.Dir(@"123\GBA");
+            var uninstExe = s.File(@"123\GBA\unins000.exe", "MZ");
+            s.File(@"123\GBA\mGBA.exe", "MZ-app");
+            var prog = new InstalledProgram("mGBA 0.10.5", "0.10.5", "Jeffrey Pfau", 50_000, null, $"\"{uninstExe}\"", "HKCU\\Uninstall\\mGBA");
+            var items = DeepUninstall.ScanAsync(prog, new DeepScanRoots([], [], IncludeRegistry: false)).GetAwaiter().GetResult();
+            Assert.True(items.Any(i => i.Kind == LeftoverKind.Folder && i.Path.Equals(PathUtil.Normalize(gbaDir), StringComparison.OrdinalIgnoreCase)),
+                "Remoção forçada inclui pasta raiz curta GBA via UninstallString");
+        });
+
+        test("FileOps.IsFatalSystemPath: protege nucleo do Windows/DriverStore e permite subpastas de Program Files via UAC", s =>
+        {
+            Assert.True(FileOps.IsFatalSystemPath(@"C:\"), "bloqueia raiz de unidade");
+            Assert.True(FileOps.IsFatalSystemPath(@"C:\Windows"), "bloqueia Windows");
+            Assert.True(FileOps.IsFatalSystemPath(@"C:\Windows\System32\DriverStore\FileRepository\nv.inf"), "bloqueia DriverStore");
+            Assert.True(FileOps.IsFatalSystemPath(@"C:\Program Files"), "bloqueia raiz Program Files inteira");
+            Assert.True(FileOps.IsFatalSystemPath(@"C:\pagefile.sys"), "bloqueia pagefile.sys");
+            Assert.True(!FileOps.IsFatalSystemPath(@"C:\Program Files\AppAntigo"), "permite subpasta de Program Files via UAC");
+            Assert.True(!FileOps.IsFatalSystemPath(@"C:\Program Files (x86)\VelhoSoftware"), "permite subpasta de Program Files (x86) via UAC");
+            Assert.True(!FileOps.IsFatalSystemPath(@"C:\ProgramData\SobrasApp"), "permite subpasta de ProgramData via UAC");
+            Assert.True(!FileOps.IsFatalSystemPath(@"C:\Windows\Temp\lixo.tmp"), "permite item em Windows\\Temp via UAC");
+        });
+
+        test("VersionAndStaleScanner: detecta projetos duplicados de IA, package.json igual, instaladores antigos, builds inativos e arquivos velhos", s =>
+        {
+            var ws = s.Dir("dev-workspace");
+            var oldTime = DateTime.UtcNow.AddDays(-90);
+            var recentTime = DateTime.UtcNow.AddDays(-1);
+
+            // 1. Projeto duplicado por sufixo de backup/versao de IA
+            var pNew = s.File(@"dev-workspace\AppStudio\package.json", """{"name":"app-studio-unique"}""");
+            var pSrc = s.File(@"dev-workspace\AppStudio\index.ts", new string('a', 4096));
+            File.SetLastWriteTimeUtc(pNew, recentTime);
+            File.SetLastWriteTimeUtc(pSrc, recentTime);
+
+            var pBak = s.File(@"dev-workspace\AppStudio-backup\index.ts", new string('b', 4096));
+            var pOld = s.File(@"dev-workspace\AppStudio-v1\index.ts", new string('c', 4096));
+            File.SetLastWriteTimeUtc(pBak, oldTime);
+            File.SetLastWriteTimeUtc(pOld, oldTime.AddDays(-10));
+            Directory.SetLastWriteTimeUtc(Path.Combine(ws, "AppStudio-backup"), oldTime);
+            Directory.SetLastWriteTimeUtc(Path.Combine(ws, "AppStudio-v1"), oldTime.AddDays(-10));
+
+            // 2. Projeto duplicado com nomes diferentes mas mesmo package.json "name"
+            var pkgA = s.File(@"dev-workspace\ClienteNovo\package.json", """{"name":"saas-vendas"}""");
+            var pkgB = s.File(@"dev-workspace\CopiaPastaSolta\package.json", """{"name":"saas-vendas"}""");
+            File.SetLastWriteTimeUtc(pkgA, recentTime);
+            File.SetLastWriteTimeUtc(pkgB, oldTime);
+            Directory.SetLastWriteTimeUtc(Path.Combine(ws, "CopiaPastaSolta"), oldTime);
+
+            // 3. Instaladores duplicados (mantem 4.5.0, sinaliza 4.2.0)
+            var instOld = s.File(@"dev-workspace\Vazante-4.2.0-win-x64.zip", new string('z', 2048));
+            var instNew = s.File(@"dev-workspace\Vazante-4.5.0-win-x64.zip", new string('z', 2048));
+            File.SetLastWriteTimeUtc(instOld, oldTime);
+            File.SetLastWriteTimeUtc(instNew, recentTime);
+
+            // 4. Build inativo (node_modules em projeto parado) vs projeto ativo
+            var nmOld = s.File(@"dev-workspace\ProjetoParado\node_modules\pkg\bundle.js", new string('x', 8192));
+            var ppPkg = s.File(@"dev-workspace\ProjetoParado\package.json", """{"name":"projeto-parado"}""");
+            File.SetLastWriteTimeUtc(nmOld, oldTime);
+            File.SetLastWriteTimeUtc(ppPkg, oldTime);
+            Directory.SetLastWriteTimeUtc(Path.Combine(ws, "ProjetoParado"), oldTime);
+
+            var nmActive = s.File(@"dev-workspace\AppStudio\node_modules\pkg\bundle.js", new string('x', 8192));
+            File.SetLastWriteTimeUtc(nmActive, recentTime);
+
+            // 5. Arquivo pesado antigo (.bak)
+            var staleBak = s.File(@"dev-workspace\dump-antigo.bak", new string('d', 4096));
+            File.SetLastWriteTimeUtc(staleBak, oldTime);
+
+            var opts = new StaleScanOptions(StaleDays: 30, MinStaleFileBytes: 2_048, MinBuildBytes: 2_048, MinInstallerBytes: 1_024);
+            var findings = VersionAndStaleScanner.ScanAsync(ws, opts, null, CancellationToken.None).GetAwaiter().GetResult();
+
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.DuplicateProject && f.Name == "AppStudio-backup" && f.NewerSiblingName == "AppStudio"), "detecta AppStudio-backup mantendo AppStudio");
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.DuplicateProject && f.Name == "AppStudio-v1" && f.NewerSiblingName == "AppStudio"), "detecta AppStudio-v1 mantendo AppStudio");
+            Assert.True(!findings.Any(f => f.Kind == StaleFindingKind.DuplicateProject && f.Name == "AppStudio"), "nao marca a versao mais recente AppStudio");
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.DuplicateProject && f.Name == "CopiaPastaSolta" && f.NewerSiblingName == "ClienteNovo"), "detecta duplicata por package.json name");
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.DuplicateInstaller && f.Name == "Vazante-4.2.0-win-x64.zip" && f.NewerSiblingName == "Vazante-4.5.0-win-x64.zip"), "detecta instalador antigo 4.2.0 mantendo 4.5.0");
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.StaleBuildArtifact && f.Path.Contains("ProjetoParado") && f.Path.EndsWith("node_modules")), "detecta node_modules de projeto inativo");
+            Assert.True(!findings.Any(f => f.Kind == StaleFindingKind.StaleBuildArtifact && f.Path.Contains("AppStudio")), "ignora node_modules de projeto ativo");
+            Assert.True(findings.Any(f => f.Kind == StaleFindingKind.StaleFile && f.Name == "dump-antigo.bak"), "detecta arquivo antigo .bak");
         });
     }
 }

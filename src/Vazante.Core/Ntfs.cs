@@ -9,23 +9,45 @@ public readonly record struct Run(long Lcn, long Clusters);
 
 public enum Recoverability { Good, Partial, Lost }
 
-public enum RecoverySource { Ntfs, Carved, Fat32, ExFat, ShadowCopy }
+public enum RecoverySource { Ntfs, Carved, Fat32, ExFat, ShadowCopy, Formatted }
 
 public sealed record DeletedFile(long Record, string Name, string Folder, long Size, long Initialized, DateTime? ModifiedUtc,
     byte[]? Resident, IReadOnlyList<Run> Runs, Recoverability State,
-    bool TrimZeroed = false, RecoverySource SourceKind = RecoverySource.Ntfs, string? DirectPath = null);
+    bool TrimZeroed = false, RecoverySource SourceKind = RecoverySource.Ntfs, string? DirectPath = null, long? ByteOffset = null);
 
-/// <summary>Leitura alinhada em setor (exigencia do volume bruto) sobre qualquer stream.</summary>
-public sealed class AlignedStream(Stream inner, int sector = 4096) : Stream
+/// <summary>Leitura alinhada em setor (exigencia do volume bruto) sobre qualquer stream ou volume Win32.</summary>
+public sealed class AlignedStream(Stream inner, int sector = 4096, long? knownLength = null) : Stream
 {
     long position;
 
     public override int Read(byte[] buffer, int offset, int count)
     {
         if (count <= 0 || position < 0) return 0;
+        if (knownLength is > 0 && position >= knownLength.Value) return 0;
+        var effCount = knownLength is > 0 ? (int)Math.Min(count, knownLength.Value - position) : count;
         var start = position / sector * sector;
-        var length = (int)((position + count + sector - 1) / sector * sector - start);
+        var end = (position + effCount + sector - 1) / sector * sector;
+        if (knownLength is > 0 && end > knownLength.Value)
+        {
+            // Alinha ao setor fisico de 512 B quando o fim da particao nao e multiplo de 4096 B.
+            var end512 = (knownLength.Value / 512) * 512;
+            if (end512 > start) end = end512;
+        }
+        var length = (int)(end - start);
         if (length <= 0) return 0;
+        // Caminho rapido zero-copy: quando posicao e tamanho ja estao alinhados ao setor (ex.: blocos de 8 MB do FileCarver).
+        if (start == position && length == effCount)
+        {
+            inner.Position = start;
+            var directGot = 0;
+            while (directGot < length && inner.Read(buffer, offset + directGot, length - directGot) is var n and > 0)
+            {
+                directGot += n;
+                if (n % 512 != 0) break;
+            }
+            position += directGot;
+            return directGot;
+        }
         var block = ArrayPool<byte>.Shared.Rent(length);
         try
         {
@@ -35,10 +57,10 @@ public sealed class AlignedStream(Stream inner, int sector = 4096) : Stream
             while (got < length && inner.Read(block, got, length - got) is var n and > 0)
             {
                 got += n;
-                if (n % sector != 0) break;
+                if (n % 512 != 0) break;
             }
             var skip = (int)(position - start);
-            var usable = Math.Clamp(got - skip, 0, count);
+            var usable = Math.Clamp(got - skip, 0, effCount);
             Array.Copy(block, skip, buffer, offset, usable);
             position += usable;
             return usable;
@@ -50,7 +72,15 @@ public sealed class AlignedStream(Stream inner, int sector = 4096) : Stream
     public override bool CanRead => true;
     public override bool CanSeek => true;
     public override bool CanWrite => false;
-    public override long Length => inner.Length;
+    public override long Length
+    {
+        get
+        {
+            if (knownLength is > 0) return knownLength.Value;
+            try { return inner.Length; }
+            catch (Exception e) when (e is IOException or NotSupportedException) { return 0; }
+        }
+    }
     public override long Seek(long offset, SeekOrigin origin) => origin switch
     {
         SeekOrigin.Begin => position = offset,
@@ -86,6 +116,18 @@ public sealed class NtfsParser : IVolumeParser
 
     public int ClusterSize { get; }
     public long TotalClusters => totalClusters;
+    public bool? IsByteAllocated(long byteOffset) => byteOffset < 0 ? null : IsAllocated(byteOffset / ClusterSize);
+    public long ClusterToByteOffset(long lcn) => lcn < 0 ? -1L : lcn * ClusterSize;
+
+    public long SkipAllocatedBytes(long byteOffset, long limit)
+    {
+        if (byteOffset < 0 || byteOffset >= limit) return Math.Min(limit, Math.Max(0, byteOffset));
+        var lcn = byteOffset / ClusterSize;
+        var maxLcn = Math.Min(totalClusters, (limit + ClusterSize - 1) / ClusterSize);
+        if (lcn >= maxLcn || IsAllocated(lcn) != true) return byteOffset;
+        while (lcn < maxLcn && IsAllocated(lcn) == true) lcn++;
+        return Math.Min(limit, lcn * ClusterSize);
+    }
 
     public static bool IsNtfsBoot(ReadOnlySpan<byte> boot) =>
         boot.Length >= 11 && boot[3] == (byte)'N' && boot[4] == (byte)'T' && boot[5] == (byte)'F' && boot[6] == (byte)'S'
@@ -168,13 +210,18 @@ public sealed class NtfsParser : IVolumeParser
         return (page[offset - start] & (1 << (int)(lcn % 8))) != 0;
     }
 
-    public bool ReadCluster(long lcn, byte[] buffer)
+    public bool ReadCluster(long lcn, byte[] buffer) => ReadClusters(lcn, 1, buffer);
+
+    public bool ReadClusters(long startLcn, int count, byte[] buffer)
     {
-        if (lcn < 0 || lcn >= totalClusters) return false;
+        if (count <= 0) return true;
+        if (startLcn < 0 || startLcn + count > totalClusters) return false;
+        var total = count * ClusterSize;
+        if (buffer.Length < total) return false;
         try
         {
-            volume.Position = lcn * ClusterSize;
-            return volume.ReadAtLeast(buffer, ClusterSize, throwOnEndOfStream: false) == ClusterSize;
+            volume.Position = startLcn * ClusterSize;
+            return volume.ReadAtLeast(buffer.AsSpan(0, total), total, throwOnEndOfStream: false) == total;
         }
         catch (Exception e) when (e is IOException or ArgumentException) { return false; }
     }

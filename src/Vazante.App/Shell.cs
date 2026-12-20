@@ -36,6 +36,8 @@ internal sealed partial class Shell : Window
     readonly Grid overlay = new() { Visibility = Visibility.Collapsed };
     readonly Border side = new();
     readonly StackPanel rail = new();
+    readonly ContentControl sideFooter = new() { Focusable = false };
+    readonly ContentControl settingsBtn = new() { Focusable = false };
     readonly ContentControl theme = new() { Focusable = false };
     readonly ContentControl language = new() { Focusable = false };
     readonly StackPanel banner = new();
@@ -53,7 +55,7 @@ internal sealed partial class Shell : Window
         Screens = new Screen[]
         {
             new OverviewScreen(this), new StorageScreen(this), new CleanupScreen(this), new OrganizeScreen(this), new ProgramsScreen(this),
-            new RecycleScreen(this), new RecoveryScreen(this), new PerformanceScreen(this), new ActivityScreen(this),
+            new RecycleScreen(this), new RecoveryScreen(this), new PerformanceScreen(this), new ActivityScreen(this), new SettingsScreen(this),
         }.ToDictionary(s => s.Id);
         Current = Screens[mode == StartMode.Normal ? "overview" : "recovery"];
 
@@ -102,7 +104,7 @@ internal sealed partial class Shell : Window
         side.BorderBrush = Ui.Brush("Borda");
         side.BorderThickness = new(0, 0, 1, 0);
         side.SnapsToDevicePixels = true;
-        side.Child = Ui.Fill(mark.Dock(Dock.Top), navScroll);
+        side.Child = Ui.Fill(mark.Dock(Dock.Top), sideFooter.Dock(Dock.Bottom), navScroll);
         if (mode != StartMode.Normal) side.Visibility = Visibility.Collapsed;
         body.Children.Add(side);
         Grid.SetColumn(host, 1);
@@ -135,8 +137,24 @@ internal sealed partial class Shell : Window
         };
         StateChanged += (_, _) => FitMaximized();
         StateChanged += (_, _) => captions["win.max"].Content = Icon_(WindowState == WindowState.Maximized ? "M3,1 H9 V7 M1,3 H7 V9 H1 Z" : "M1,1 H9 V9 H1 Z");
+        SourceInitialized += (_, _) => ApplyRoundedWindowCorners();
 
         Rebuild();
+    }
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    void ApplyRoundedWindowCorners()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            var pref = 2; // DWMWCP_ROUND (cantos arredondados nativos estilo macOS / Windows 11)
+            _ = DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref pref, sizeof(int));
+        }
+        catch (Exception) { }
     }
 
     void SetLanguage(string language)
@@ -151,13 +169,33 @@ internal sealed partial class Shell : Window
         });
     }
 
+    internal void SelectLanguage(string language) => SetLanguage(language);
+
+    internal void SelectTheme(AppThemeId themeId)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            AppTheme.Apply(themeId);
+            Settings.SaveThemeId(Data.Env, themeId);
+        });
+    }
+
+    internal void ApplyPrefsChanged()
+    {
+        if (Screens.TryGetValue("storage", out var st) && st is StorageScreen storage) storage.ApplySavedPrefs();
+        if (Screens.TryGetValue("programs", out var pg) && pg is ProgramsScreen progs) progs.ApplySavedPrefs();
+        if (Screens.TryGetValue("performance", out var pf) && pf is PerformanceScreen perf) perf.ApplySavedPrefs();
+        if (Screens.TryGetValue("activity", out var ac) && ac is ActivityScreen act) act.ApplySavedPrefs();
+        if (Screens.TryGetValue("recovery", out var rc) && rc is RecoveryScreen rec) rec.ApplySavedPrefs();
+    }
+
     void ToggleTheme()
     {
         Dispatcher.BeginInvoke(() =>
         {
-            var next = !AppTheme.IsLight;
+            var next = AppTheme.IsLight ? AppThemeId.Dark : AppThemeId.Light;
             AppTheme.Apply(next);
-            Settings.SaveTheme(Data.Env, next);
+            Settings.SaveThemeId(Data.Env, next);
             Focus("theme");
         });
     }
@@ -168,7 +206,11 @@ internal sealed partial class Shell : Window
         var changed = Current.Id != area;
         Current = Screens[area];
         foreach (var tab in rail.Children.OfType<RadioButton>())
-            if (AutomationProperties.GetAutomationId(tab) == "nav." + area && tab.IsChecked != true) tab.IsChecked = true;
+        {
+            var match = AutomationProperties.GetAutomationId(tab) == "nav." + area;
+            if (tab.IsChecked != match) tab.IsChecked = match;
+        }
+        UpdateSettingsButtonState();
         Current.Render();
         host.Content = Current.View;
         Current.Shown();
@@ -252,6 +294,11 @@ internal sealed partial class Shell : Window
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is >= Key.D1 and <= Key.D9)
         {
             Go(Areas[e.Key - Key.D1]);
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.OemComma)
+        {
+            Go("settings");
             e.Handled = true;
         }
     }

@@ -8,7 +8,7 @@ public enum StartMode { Normal, Recovery, ElevationFailed, ElevatedWarning }
 
 public static class Startup
 {
-    public const string RecoveryArg = "--recuperacao", ElevatedArg = "--ja-elevado";
+    public const string RecoveryArg = "--recuperacao", ElevatedArg = "--ja-elevado", FullAdminArg = "--modo-completo";
 
     public static bool IsElevated()
     {
@@ -28,7 +28,10 @@ public static class Startup
     }
 
     public static StartMode Decide(bool elevated, IReadOnlyList<string> args) =>
-        elevated ? args.Contains(RecoveryArg) ? StartMode.Recovery : StartMode.ElevatedWarning
+        elevated
+            ? args.Contains(FullAdminArg) ? StartMode.Normal
+            : args.Contains(RecoveryArg) ? StartMode.Recovery
+            : StartMode.ElevatedWarning
         : args.Contains(ElevatedArg) ? StartMode.ElevationFailed
         : StartMode.Normal;
 
@@ -36,4 +39,9 @@ public static class Startup
     public static ProcessStartInfo? ElevationRequest(string exe, IReadOnlyList<string> args) =>
         args.Contains(ElevatedArg) ? null
         : new ProcessStartInfo(exe, $"{RecoveryArg} {ElevatedArg}") { UseShellExecute = true, Verb = "runas" };
+
+    /// <summary>Pedido unico de UAC para abrir o Vazante completo ja como Administrador (sem segunda janela nem botao de elevar).</summary>
+    public static ProcessStartInfo? FullAdminElevationRequest(string exe, IReadOnlyList<string> args) =>
+        args.Contains(ElevatedArg) || args.Contains(RecoveryArg) ? null
+        : new ProcessStartInfo(exe, $"{FullAdminArg} {ElevatedArg}") { UseShellExecute = true, Verb = "runas" };
 }

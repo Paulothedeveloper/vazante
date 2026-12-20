@@ -308,6 +308,8 @@ static class Program
         await FiltersAndDeepUninstallChecks(temp);
         await RecoveryV32UiChecks(temp);
         await PerformanceAndActivityV33Checks(temp);
+        await VersionsAndStaleV46Checks(temp);
+        await RecoveryDrivesV47Checks(temp);
         await Crashes(temp); // por ultimo: o gancho do app fica instalado
         Check("nenhuma chave de texto ausente", Loc.Missing.Count == 0, string.Join(", ", Loc.Missing));
     }
@@ -575,7 +577,8 @@ static class Program
             new(1, "relatorio-trim.pdf", @"Documentos\2026", 120_000, 120_000, now, null, [], Recoverability.Good, TrimZeroed: true, SourceKind: RecoverySource.Ntfs),
             new(2, "instalador-app.exe", @"_assinaturas\Programas", 14_500_000, 14_500_000, null, null, [], Recoverability.Good, SourceKind: RecoverySource.Carved),
             new(3, "contrato-vss.txt", @"_copia-de-sombra\HarddiskVolumeShadowCopy1\Docs", 48, 48, now, "Conteudo recuperado com seguranca na memoria."u8.ToArray(), [], Recoverability.Good, SourceKind: RecoverySource.ShadowCopy),
-            new(4, "foto-ferias.jpg", @"Fotos\2026", 3_800_000, 3_800_000, now, null, [], Recoverability.Partial, SourceKind: RecoverySource.Ntfs),
+            new(4, "foto-ferias.cr3", @"_formatado-ntfs\DCIM\100CANON", 32_800_000, 32_800_000, now, null, [], Recoverability.Good, SourceKind: RecoverySource.Formatted),
+            new(5, "video-drone.mp4", @"Fotos\2026", 3_800_000, 3_800_000, now, null, [], Recoverability.Partial, SourceKind: RecoverySource.Ntfs),
         ];
         recScreen.Render();
         await Idle();
@@ -584,6 +587,10 @@ static class Program
         var rows = rcList.Items.Cast<Row>().ToList();
         Check("3.2.0 recuperacao: mostra TRIM zerado", rows.Any(r => r.Info == Loc.T("rc.trimzero")));
         Check("3.2.0 recuperacao: mostra assinatura e copia de sombra", rows.Any(r => r.Info == Loc.T("rc.carved")) && rows.Any(r => r.Info == Loc.T("rc.shadow")));
+        Check("3.5.0 recuperacao: mostra reconstruido e menu Modos de varredura com Midia formatada / RAW",
+            rows.Any(r => r.Info == Loc.T("rc.rebuilt"))
+            && Find(rec, "rc.modes") is Button { IsEnabled: true, ContextMenu: { } modesMenu }
+            && modesMenu.Items.OfType<MenuItem>().Any(m => (m.Header?.ToString() ?? "") == Loc.T("rc.formatted")));
         Check("3.2.0 recuperacao: mostra data modificado", rows.Any(r => r.Extra.Length > 0));
         Measured(rec, "3.2.0 recuperacao completa");
         Shot(rec, "v320-recuperacao-completa");
@@ -606,6 +613,55 @@ static class Program
         Shot(rec, "v320-recuperacao-previa");
         await Click(rec, "keep");
         await prevTask;
+
+        // 4.3.0 / 4.5.0: Recuperacao forense limpa (Unidade, Modos de varredura, Pasta, Origem, Validar integridade e Icones)
+        Check("4.5.0 recuperacao: barra enxuta com Unidade, Modos, Pasta, Origem, Validar integridade e Icones",
+            Find(rec, "rc.drive") is Button { IsEnabled: true }
+            && Find(rec, "rc.modes") is Button { IsEnabled: true, ContextMenu: { } rm } && rm.Items.Count == 4
+            && Find(rec, "rc.folder") is Button { IsEnabled: true }
+            && Find(rec, "rc.source") is Button { IsEnabled: true }
+            && Find(rec, "rc.verify") is Button { IsEnabled: true }
+            && Find(rec, "rc.view") is Button { IsEnabled: true });
+        await Click(rec, "rc.verify");
+        await Until(() => rec.Current.Notice is not null, "verificar integridade");
+        Check("4.3.0 recuperacao: validar integridade marca texto residente como Verificado",
+            MainList(rec).Items.Cast<Row>().Any(r => r.Title == "contrato-vss.txt" && r.Info == Loc.T("rc.int.verified")));
+        var rcCtx = recScreen.BuildContextMenu(MainList(rec).Items.Cast<Row>().First());
+        var rcCtxHeaders = rcCtx?.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList() ?? [];
+        Check("4.3.0 recuperacao: menu de contexto forense completo",
+            rcCtxHeaders.Contains(Loc.T("rc.preview")) && rcCtxHeaders.Contains(Loc.T("rc.recover.flat")) && rcCtxHeaders.Contains(Loc.T("rc.copy.path")),
+            string.Join(" | ", rcCtxHeaders));
+        recScreen.SetIconSize(IconViewSize.Large);
+        await Idle();
+        Measured(rec, "v430 recuperacao galeria");
+        Shot(rec, "v430-recuperacao-galeria");
+        recScreen.SetIconSize(IconViewSize.Compact);
+        await Idle();
+
+        // 5.2.0: Aba Reparar corrompidos (sem botoes duplicados no estado vazio + lista + menu de contexto)
+        recScreen.SetRepairMode(true);
+        await Idle();
+        Check("5.2.0 reparar estado vazio: sem botoes duplicados na barra superior",
+            Shell.Find((DependencyObject)rec.Content, "rc.rep.folder") is null
+            && Find(rec, "rc.rep.folder.cta") is Button { IsEnabled: true }
+            && Find(rec, "rc.rep.pick.cta") is Button { IsEnabled: true });
+        Measured(rec, "v520 reparar vazio");
+
+        var repDir = Path.Combine(temp, "v520-rep-ui");
+        Directory.CreateDirectory(repDir);
+        File.WriteAllBytes(Path.Combine(repDir, "foto_quebrada.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46, 0xFF, 0xDA, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA]);
+        await recScreen.OpenFolderInRepairAsync(repDir);
+        await Settle(rec);
+        var repRows = MainList(rec).Items.Cast<Row>().ToList();
+        Check("5.2.0 reparar pasta: lista arquivo corrompido detectado e barra completa",
+            repRows.Count == 1 && repRows[0].Title == "foto_quebrada.jpg"
+            && Find(rec, "rc.rep.folder") is Button { IsEnabled: true });
+        var repCtx = recScreen.BuildRepairContextMenu(repRows[0]);
+        var repCtxHeaders = repCtx.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList();
+        Check("5.2.0 reparar menu de contexto: exibe acao Reparar 1 e Abrir pasta",
+            repCtxHeaders.Contains(Loc.T("rc.rep.run", Loc.Number(1))) && repCtxHeaders.Contains(Loc.T("rc.rep.openfolder")),
+            string.Join(" | ", repCtxHeaders));
+        Measured(rec, "v520 reparar lista");
         rec.Close();
 
         // 2. Quarentena: exibe backup de registro de desinstalacao profunda
@@ -713,16 +769,276 @@ static class Program
         await Settle(shell);
         Check("3.3.0 atividade: limpar esvazia historico", cleared && MainListOrNull(shell) is null);
 
-        // 3. Armazenamento -> Maiores arquivos: mover arquivo gigante direto para a Quarentena reversivel
+        // 3. Armazenamento -> Pastas e Maiores arquivos: icone de pasta, selo de extensao, veredito de importancia, filtro, modal "Posso apagar?" e Quarentena reversivel
+        var subDir = Path.Combine(data.Sandbox!, "Projetos");
+        Directory.CreateDirectory(subDir);
+        File.WriteAllText(Path.Combine(subDir, "notas.txt"), "abc");
         var bigFile = Path.Combine(data.Sandbox!, "video-gigante.mp4");
         File.WriteAllText(bigFile, new string('X', 2048));
+        var dumpFile = Path.Combine(data.Sandbox!, "erro-antigo.dmp");
+        File.WriteAllText(dumpFile, new string('D', 1536));
         await Go(shell, "storage");
         await ((StorageScreen)shell.Current).Scan(data.Sandbox!);
         await Settle(shell);
+        var treeList = MainList(shell);
+        var folderRow = treeList.Items.Cast<Row>().Single(r => r.Title == "Projetos");
+        Check("3.6.1 armazenamento: pasta exibe icone vetorial de pasta",
+            folderRow.Icon is not null && folderRow.IconWidth == FileIcons.BadgeWidth);
+        Check("3.7.0 armazenamento: Pastas lista arquivos soltos da pasta com selo de extensao",
+            treeList.Items.Cast<Row>().Any(r => r.Title == "video-gigante.mp4" && r.Icon is not null));
+        Check("3.7.0 armazenamento: barra Explorer presente (Voltar, Avancar, Subir, Editar, Copiar)",
+            Find(shell, "st.copy") is Button { IsEnabled: true }
+            && Find(shell, "st.editpath") is Button { IsEnabled: true });
+
+        // Trocar tamanho do icone para Grande (grade Explorer) e medir layout/contraste
+        var storageScreen = (StorageScreen)shell.Current;
+        storageScreen.SetIconSize(IconViewSize.Large);
+        await Idle();
+        Measured(shell, "v370 armazenamento grande");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v370-armazenamento-grande.png"));
+        storageScreen.SetIconSize(IconViewSize.Compact);
+        await Idle();
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v361-armazenamento-pastas.png"));
+
+        // Navegar para dentro de Projetos e testar Voltar / Avancar
+        MainList(shell).SelectedItem = MainList(shell).Items.Cast<Row>().Single(r => r.Title == "Projetos");
+        await Idle();
+        await Click(shell, "st.enter");
+        await Idle();
+        Check("3.7.0 armazenamento: Voltar habilitado apos entrar em pasta", Find(shell, "st.back") is Button { IsEnabled: true });
+        await Click(shell, "st.back");
+        await Idle();
+        Check("3.7.0 armazenamento: Avancar habilitado apos Voltar", Find(shell, "st.forward") is Button { IsEnabled: true });
+        await Click(shell, "st.forward");
+        await Idle();
+        await Click(shell, "st.up");
+        await Idle();
+
         await Click(shell, "st.largest");
         await Idle();
         var stList = MainList(shell);
-        stList.SelectedItem = stList.Items.Cast<Row>().Single(r => r.Title == "video-gigante.mp4");
+        var videoRow = stList.Items.Cast<Row>().Single(r => r.Title == "video-gigante.mp4");
+        var dumpRow = stList.Items.Cast<Row>().Single(r => r.Title == "erro-antigo.dmp");
+        Check("3.6.1 armazenamento: arquivos exibem selo vetorial com extensao",
+            videoRow.Icon is not null && videoRow.IconWidth == FileIcons.BadgeWidth
+            && dumpRow.Icon is not null && dumpRow.IconWidth == FileIcons.BadgeWidth);
+        Check("3.6.0 armazenamento: classifica .dmp como Seguro limpar e .mp4 como Revisar",
+            dumpRow.Info == Loc.T("st.imp.SafeToClean") && videoRow.Info == Loc.T("st.imp.ReviewPersonal"),
+            $"dmp={dumpRow.Info}, mp4={videoRow.Info}");
+        var totalLargest = stList.Items.Count;
+        storageScreen.SetSafetyFilter(FileImportance.SafeToClean);
+        await Idle();
+        var safeOnlyCount = stList.Items.Count;
+        Check("3.6.0 armazenamento: filtro Seguro limpar isola arquivos seguros", safeOnlyCount >= 1 && safeOnlyCount < totalLargest && stList.Items.Cast<Row>().Any(r => r.Title == "erro-antigo.dmp"), $"{safeOnlyCount}/{totalLargest}");
+        storageScreen.SetSafetyFilter(null);
+        await Idle();
+
+        stList.SelectedItem = dumpRow;
+        await Idle();
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v360-armazenamento-importancia.png"));
+        Check("3.6.0 armazenamento: botao Posso apagar? habilitado", Find(shell, "st.details") is Button { IsEnabled: true });
+        await Click(shell, "st.details");
+        await Until(() => shell.DialogOpen, "modal posso apagar");
+        var detTexts = string.Join(" | ", Texts((DependencyObject)shell.Content));
+        Check("3.6.0 armazenamento: modal Posso apagar? exibe veredito, bytes e copiar caminho",
+            detTexts.Contains(Loc.T("st.verdict.SafeToClean")) && Find(shell, "st.det.copy") is Button { IsEnabled: true }, detTexts);
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v360-armazenamento-posso-apagar.png"));
+        await Click(shell, "keep");
+        await Until(() => !shell.DialogOpen, "fechar modal posso apagar");
+
+        // Programas (Desinstalador): barra de caminho, detalhes e modo Icones Grandes
+        data.Programs = () => Task.FromResult<IReadOnlyList<InstalledProgram>>(
+        [
+            new("Editor Grafico Pro", "2027.1", "Fabricante Exemplo", 5L << 30, @"C:\Program Files\Editor Grafico Pro", @"C:\Program Files\Editor Grafico Pro\uninstall.exe", @"HKLM\Software\Uninstall\Editor"),
+            new("Ferramenta Leve", "1.4", "Outra Empresa", 42L << 20, @"C:\Program Files\Ferramenta Leve", null, @"HKCU\Software\Uninstall\Leve"),
+        ]);
+        await Go(shell, "programs");
+        await Settle(shell);
+        var pgScreen = (ProgramsScreen)shell.Current;
+        var pgList = MainList(shell);
+        pgList.SelectedIndex = 0;
+        await Idle();
+        Check("3.7.0 programas: barra de caminho com Copiar caminho e Detalhes habilitados",
+            Find(shell, "pg.copy") is Button { IsEnabled: true } && Find(shell, "pg.details") is Button { IsEnabled: true });
+        await Click(shell, "pg.details");
+        await Until(() => shell.DialogOpen, "detalhes de programa");
+        Check("3.7.0 programas: modal Detalhes mostra copiar caminho", Find(shell, "pg.det.copy") is Button { IsEnabled: true });
+        await Click(shell, "keep");
+        await Until(() => !shell.DialogOpen, "fechar detalhes programa");
+        pgScreen.SetIconSize(IconViewSize.Large);
+        await Idle();
+        Measured(shell, "v370 programas grande");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v370-programas-grande.png"));
+        pgScreen.SetIconSize(IconViewSize.Compact);
+        await Idle();
+
+        // Versao na barra lateral + verificacao de atualizacao (Atualizado e Nova versao disponivel, 100% offline)
+        Check("3.8.0 barra lateral exibe versao e botao Atualizar",
+            Find(shell, "app.version") is TextBlock tb && tb.Text.StartsWith("v" + SetupWindow.Version, StringComparison.Ordinal)
+            && Find(shell, "app.update") is Button { IsEnabled: true });
+        await Click(shell, "app.update");
+        await Until(() => shell.DialogOpen, "modal atualizado");
+        Check("3.8.0 atualizacao: informa versao mais recente", string.Join(" | ", Texts((DependencyObject)shell.Content)).Contains(SetupWindow.Version));
+        await Click(shell, "keep");
+        await Until(() => !shell.DialogOpen, "fechar modal atualizado");
+
+        data.CheckUpdate = (v, _) => Task.FromResult(new UpdateCheckResult(UpdateStatus.Available, v,
+            new ReleaseInfo("9.9.9", AppUpdater.ReleasesPageUrl, null, null, "Novidades da versao de teste.")));
+        await Click(shell, "app.update");
+        await Until(() => shell.DialogOpen, "modal nova versao");
+        var updTexts = string.Join(" | ", Texts((DependencyObject)shell.Content));
+        Check("3.8.0 atualizacao: modal mostra nova versao disponivel e notas", updTexts.Contains("9.9.9") && updTexts.Contains("Novidades da versao de teste."), updTexts);
+        Measured(shell, "v380 modal atualizacao");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v380-atualizacao.png"));
+        await Click(shell, "keep");
+        await Until(() => !shell.DialogOpen, "fechar modal nova versao");
+
+        // 3.9.0 / 4.3.0: Configuracoes no topo (fora da navegacao) + 5 temas oficiais (WCAG AA + layout) + preferencias
+        Check("4.3.0 configuracoes fora da barra de navegacao (botao no topo)",
+            Shell.Find((DependencyObject)shell.Content, "nav.settings") is null
+            && Find(shell, "app.settings") is Button { IsEnabled: true });
+        await Click(shell, "app.settings");
+        await Settle(shell);
+        Check("4.3.0 clique no botao de configuracoes no topo abre Configuracoes", shell.Current.Id == "settings");
+        Measured(shell, "v390 configuracoes escuro");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v390-configuracoes.png"));
+        foreach (var themeId in new[] { AppThemeId.Ocean, AppThemeId.Paper, AppThemeId.Slate, AppThemeId.Light, AppThemeId.Dark })
+        {
+            await Click(shell, "set.theme." + themeId);
+            await Idle();
+            Check($"3.9.0 tema {themeId} aplicado e salvo", AppTheme.Current == themeId && Settings.LoadThemeId(data.Env) == themeId);
+            Measured(shell, "v390 tema " + themeId);
+        }
+        await Click(shell, "set.size.Medium");
+        await Idle();
+        Check("3.9.0 preferencias: tamanho padrao salvo", Settings.LoadPrefs(data.Env).DefaultIconSize == IconViewSize.Medium);
+        await Click(shell, "set.size.Compact");
+        await Idle();
+
+        // 4.3.0: Atividade com icones + seletor de icones + menu de contexto
+        data.Activity = () =>
+        [
+            new(DateTime.UtcNow, "lote", "quarentena", 4, 0, 12_500_000, null),
+            new(DateTime.UtcNow.AddMinutes(-5), "programas", "limpeza profunda: AppTeste", 12, 0, 8_400_000, null),
+            new(DateTime.UtcNow.AddMinutes(-10), "desempenho", "liberar ram: chrome", 1, 0, 240_000_000, null),
+        ];
+        await Go(shell, "activity");
+        await Settle(shell);
+        var acList43 = MainList(shell);
+        Check("4.3.0 atividade: todas as linhas tem icone vetorial e seletor de icones",
+            acList43.Items.Count > 0
+            && acList43.Items.Cast<Row>().All(r => r.Icon is not null)
+            && Find(shell, "ac.view") is Button { IsEnabled: true });
+        var acCtx = ((ActivityScreen)shell.Current).BuildContextMenu(acList43.Items.Cast<Row>().First());
+        var acCtxHeaders = acCtx?.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList() ?? [];
+        Check("4.3.0 atividade: menu de contexto tem Detalhes, Ir para area e Copiar resumo",
+            acCtxHeaders.Contains(Loc.T("ac.details")) && acCtxHeaders.Contains(Loc.T("ac.copy")),
+            string.Join(" | ", acCtxHeaders));
+        Measured(shell, "v430 atividade lista");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v430-atividade.png"));
+
+        // 4.3.0: Desempenho estilo Windows (Tipo + CPU + Icones + Multi-selecao + Menu de contexto)
+        await Go(shell, "performance");
+        await Settle(shell);
+        var pfList43 = MainList(shell);
+        Check("4.3.0 desempenho: multi-selecao, icones e seletor de tamanho",
+            pfList43.SelectionMode == SelectionMode.Extended
+            && pfList43.Items.Count > 0
+            && pfList43.Items.Cast<Row>().All(r => r.Icon is not null)
+            && Find(shell, "pf.view") is Button { IsEnabled: true });
+        var pfCtx = ((PerformanceScreen)shell.Current).BuildContextMenu(pfList43.Items.Cast<Row>().First());
+        var pfCtxHeaders = pfCtx?.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList() ?? [];
+        Check("4.3.0 desempenho: menu de contexto tem Detalhes e Liberar RAM",
+            pfCtxHeaders.Contains(Loc.T("pf.details")) && pfCtxHeaders.Contains(Loc.T("pf.trim")),
+            string.Join(" | ", pfCtxHeaders));
+        Measured(shell, "v430 desempenho lista");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v430-desempenho.png"));
+
+        // 4.4.0: Redimensionamento arrastavel de colunas (Cols.ResizeColumn e ResetWidths)
+        var testCols = new Cols("col.name", detail: ("col.folder", 0), info: ("col.importance", 136), extra: ("col.modified", 156), value: ("col.size", 112));
+        var beforeTitle = testCols.TitleWidth.Value;
+        var beforeInfo = testCols.InfoWidth.Value;
+        testCols.ResizeColumn(0, 120, 960);
+        testCols.ResizeColumn(1, -40, 960);
+        Check("4.4.0 colunas arrastaveis ajustam proporcao Nome/Pasta e colunas fixas",
+            testCols.TitleWidth.Value > beforeTitle && testCols.InfoWidth.Value > beforeInfo,
+            $"title={beforeTitle:0.00}->{testCols.TitleWidth.Value:0.00}, info={beforeInfo:0}->{testCols.InfoWidth.Value:0}");
+        testCols.ResetWidths();
+        Check("4.4.0 duplo clique no divisor restaura larguras originais",
+            Math.Abs(testCols.TitleWidth.Value - beforeTitle) < 0.01 && Math.Abs(testCols.InfoWidth.Value - beforeInfo) < 0.01);
+
+        // 4.5.0: Nenhum botao de navegacao na barra lateral pode vazar Geometry/SVG em ToolTip
+        var navProgs = Find(shell, "nav.programs");
+        Check("4.5.0 barra lateral sem ToolTip de Geometry SVG vazado", navProgs.ToolTip is null, navProgs.ToolTip?.ToString() ?? "");
+
+        // 3.9.0: Limpeza Inteligente (categorias + inspetor completo de arquivos)
+        var smartDir = Path.Combine(data.Sandbox!, "smart-browser");
+        Directory.CreateDirectory(smartDir);
+        File.WriteAllBytes(Path.Combine(smartDir, "site-bundle.js"), new byte[8192]);
+        File.WriteAllBytes(Path.Combine(smartDir, "video-thumb.webp"), new byte[4096]);
+        var devDir = Path.Combine(data.Sandbox!, "smart-dev");
+        Directory.CreateDirectory(devDir);
+        File.WriteAllBytes(Path.Combine(devDir, "pkg-cache.tgz"), new byte[2048]);
+        data.Caches = ct => Vazante.Core.Caches.AnalyzeAsync(
+        [
+            new("chrome-test", "Chrome: Service Worker (Default)", smartDir, default, CleanupCategory.BrowsersAndSites, CleanupRisk.Safe, "Chrome"),
+            new("npm-test", "Cache do npm", devDir, default, CleanupCategory.DevTools, CleanupRisk.Review, "npm"),
+        ], ct);
+        await Go(shell, "cleanup");
+        await Settle(shell);
+        var clScreen = (CleanupScreen)shell.Current;
+        var clList = MainList(shell);
+        Check("3.9.0 limpeza inteligente: Safe selecionado por padrao e Review desmarcado",
+            clList.SelectedItems.Count == 1 && ((CachePreview)((Row)clList.SelectedItems[0]!).Tag!).Def.Id == "chrome-test",
+            $"selected={clList.SelectedItems.Count}");
+        Measured(shell, "v390 limpeza inteligente");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v390-limpeza-inteligente.png"));
+        clScreen.SetCategoryFilter(CleanupCategory.DevTools);
+        await Idle();
+        Check("3.9.0 limpeza inteligente: filtro de categoria isola Ferramentas Dev", MainList(shell).Items.Count == 1);
+        clScreen.SetCategoryFilter(null);
+        await Idle();
+        await Click(shell, "cl.inspect");
+        await Until(() => shell.DialogOpen, "modal inspetor limpeza");
+        var inspTexts = string.Join(" | ", Texts((DependencyObject)shell.Content));
+        Check("3.9.0 limpeza inteligente: inspetor lista arquivos individuais", inspTexts.Contains("site-bundle.js") && inspTexts.Contains("video-thumb.webp"), inspTexts);
+        Measured(shell, "v390 inspetor limpeza");
+        Measure.Png((FrameworkElement)shell.Content, Path.Combine(shots, "v390-limpeza-inspetor.png"));
+        await Click(shell, "keep");
+        await Until(() => !shell.DialogOpen, "fechar inspetor limpeza");
+
+        // 3.9.0: Menu de contexto estilo Explorer no Armazenamento
+        await Go(shell, "storage");
+        await Click(shell, "st.largest");
+        await Idle();
+        stList = MainList(shell);
+        videoRow = stList.Items.Cast<Row>().Single(r => r.Title == "video-gigante.mp4");
+        var ctx = ((StorageScreen)shell.Current).BuildContextMenu(videoRow);
+        var ctxHeaders = ctx?.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList() ?? [];
+        Check("3.9.0 armazenamento: menu de contexto tem Mover, Renomear, Apagar e Detalhes",
+            ctxHeaders.Contains(Loc.T("ctx.move")) && ctxHeaders.Contains(Loc.T("ctx.rename"))
+            && ctxHeaders.Contains(Loc.T("ctx.delete")) && ctxHeaders.Contains(Loc.T("st.details")),
+            string.Join(" | ", ctxHeaders));
+
+        // 4.1.0: Multi-selecao estilo Explorer (2+ itens) + menu em lote + UAC Admin
+        var secondRow = stList.Items.Cast<Row>().First(r => !ReferenceEquals(r, videoRow) && r.Tag is FileEntry);
+        stList.SelectedItems.Clear();
+        stList.SelectedItems.Add(videoRow);
+        stList.SelectedItems.Add(secondRow);
+        await Idle();
+        var multiCtx = ((StorageScreen)shell.Current).BuildContextMenu(videoRow);
+        var multiHeaders = multiCtx?.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToList() ?? [];
+        Check("4.1.0 armazenamento: multi-selecao habilita menu em lote (Mover, Apagar, Admin UAC)",
+            stList.SelectionMode == SelectionMode.Extended && stList.SelectedItems.Count == 2
+            && multiHeaders.Contains(Loc.T("ctx.move.multi", "2"))
+            && multiHeaders.Contains(Loc.T("ctx.delete.multi", "2"))
+            && multiHeaders.Contains(Loc.T("ctx.admindel.multi", "2")),
+            string.Join(" | ", multiHeaders));
+        stList.SelectedItems.Clear();
+        stList.SelectedItem = videoRow;
+        await Idle();
+
+        stList.SelectedItem = videoRow;
         await Idle();
         Check("3.4.0 armazenamento: botao Quarentena visivel em Maiores arquivos", Find(shell, "st.quarantine") is Button { IsEnabled: true });
         await Click(shell, "st.quarantine");
@@ -1074,7 +1390,8 @@ static class Program
         await Click(shell, "map.videos");
         await Settle(shell);
         Check("bloco leva a Armazenamento", shell.Current.Id == "storage", shell.Current.Id);
-        Check("bloco comum nao abre a aba dos tipos", Find(shell, "st.tree") is RadioButton { IsChecked: true });
+        Check("bloco Videos abre Maiores arquivos filtrado por categoria",
+            Find(shell, "st.largest") is RadioButton { IsChecked: true } && Find(shell, "st.catclear") is Button);
         await Go(shell, "overview");
         await Click(shell, "map.other");
         await Settle(shell);
@@ -1089,9 +1406,9 @@ static class Program
         Measured(shell, "aba Outros");
         Shot(shell, "storage-outros-1280x800");
         await Go(shell, "overview");
-        await Click(shell, "map.videos");
+        await Click(shell, "map.programs");
         await Settle(shell);
-        Check("outro bloco depois volta para Pastas", Find(shell, "st.tree") is RadioButton { IsChecked: true });
+        Check("bloco Programas depois de Outros volta para Pastas", Find(shell, "st.tree") is RadioButton { IsChecked: true });
 
         // Analise em andamento: ocupado e livre na hora, progresso e cancelar.
         var gate = new TaskCompletionSource<ScanResult>();
@@ -1623,7 +1940,13 @@ static class Program
                 for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) Walk(VisualTreeHelper.GetChild(node, i));
             }
             Walk(root);
+            // Se focar a lista durante o TabWalk habilitou botoes contextuais na barra (ex.: Detalhes), valida uma segunda volta de Tab.
             var missing = expected.Where(e => e is ListBox l ? !reached.Any(r => r is ListBoxItem i && ItemsControl.ItemsControlFromItemContainer(i) == l) : !reached.Contains(e)).ToList();
+            if (missing.Count > 0)
+            {
+                foreach (var extra in TabWalk(shell)) if (!reached.Contains(extra)) reached.Add(extra);
+                missing = expected.Where(e => e is ListBox l ? !reached.Any(r => r is ListBoxItem i && ItemsControl.ItemsControlFromItemContainer(i) == l) : !reached.Contains(e)).ToList();
+            }
             Check($"teclado: Tab alcanca os {expected.Count} controles de {area}", missing.Count == 0, string.Join(", ", missing.Select(System.Windows.Automation.AutomationProperties.GetAutomationId)));
         }
         var style = (Style)Application.Current.Resources[typeof(Button)];
@@ -1919,4 +2242,162 @@ static class Program
     }
 
     static ListBox? MainListOrNull(Shell shell) => Shell.Find((DependencyObject)shell.Content, "list") as ListBox;
+
+    /// <summary>Regressao 4.6.0: Versoes duplicadas de projetos/softwares, backups de IA, comparacao e quarentena reversivel.</summary>
+    static async Task VersionsAndStaleV46Checks(string temp)
+    {
+        Loc.Set("pt-BR");
+        AppTheme.Apply(false);
+        var data = Fakes.Make(Path.Combine(temp, "versoes-v46"), "normal");
+        var ws = Path.Combine(data.Sandbox!, "projetos");
+        Directory.CreateDirectory(Path.Combine(ws, "VazanteApp"));
+        Directory.CreateDirectory(Path.Combine(ws, "VazanteApp-backup-antigo"));
+        var oldUtc = DateTime.UtcNow.AddDays(-90);
+        var newUtc = DateTime.UtcNow.AddDays(-1);
+        var keptFile = Path.Combine(ws, "VazanteApp", "app.ts");
+        var oldFile = Path.Combine(ws, "VazanteApp-backup-antigo", "app.ts");
+        File.WriteAllText(keptFile, new string('a', 4096));
+        File.WriteAllText(oldFile, new string('b', 4096));
+        File.SetLastWriteTimeUtc(keptFile, newUtc);
+        File.SetLastWriteTimeUtc(oldFile, oldUtc);
+        Directory.SetLastWriteTimeUtc(Path.Combine(ws, "VazanteApp-backup-antigo"), oldUtc);
+
+        var oldInst = Path.Combine(ws, "Editor-1.0.0.zip");
+        var newInst = Path.Combine(ws, "Editor-2.0.0.zip");
+        File.WriteAllText(oldInst, new string('x', 4096));
+        File.WriteAllText(newInst, new string('y', 4096));
+        File.SetLastWriteTimeUtc(oldInst, oldUtc);
+        File.SetLastWriteTimeUtc(newInst, newUtc);
+
+        var oldDump = Path.Combine(ws, "relatorio-velho.bak");
+        File.WriteAllText(oldDump, new string('d', 4096));
+        File.SetLastWriteTimeUtc(oldDump, oldUtc);
+
+        data.ScanStale = (root, opts, prog, ct) =>
+            VersionAndStaleScanner.ScanAsync(root, opts with { MinStaleFileBytes = 2_048, MinBuildBytes = 2_048, MinInstallerBytes = 1_024 }, prog, ct);
+
+        var shell = await Open(data);
+        await Go(shell, "cleanup");
+        await Click(shell, "cl.versions");
+        Check("versoes 4.6: exibe estado inicial com Escolher pasta", Shell.Find((DependencyObject)shell.Content, "cl.ver.pick") is Button);
+        Measured(shell, "4.6.0 versoes vazio");
+
+        var cl = (CleanupScreen)shell.Current;
+        await cl.ScanStaleFolderAsync(ws);
+        await Settle(shell);
+
+        var list = MainList(shell);
+        Check("versoes 4.6: encontra duplicata de projeto, instalador e arquivo velho", list.Items.Count == 3, list.Items.Count.ToString());
+        Check("versoes 4.6: nenhum item vem pre-marcado por seguranca", list.SelectedItems.Count == 0);
+        Measured(shell, "4.6.0 versoes lista pt-BR 1280x800");
+        Shot(shell, "v460-versoes-antigos");
+
+        // Valida layout em alemao 1024x640 (textos mais longos)
+        await Language(shell, "de");
+        await Resize(shell, 1024, 640);
+        Measured(shell, "4.6.0 versoes lista de 1024x640");
+        await Language(shell, "pt-BR");
+        await Resize(shell, 1280, 800);
+
+        // Abre modal Comparar no projeto duplicado e confirma que mostra a versao mantida
+        list = MainList(shell);
+        var dupRow = list.Items.Cast<Row>().Single(r => r.Title == "VazanteApp-backup-antigo");
+        list.SelectedItems.Add(dupRow);
+        await Idle();
+        var cmpTask = cl.InspectStaleFocusedAsync();
+        await Until(() => shell.DialogOpen, "modal comparar versoes");
+        var cmpTexts = Texts((DependencyObject)shell.Content).ToList();
+        Check("versoes 4.6: modal comparar exibe versao mantida intacta", cmpTexts.Any(t => t.Contains("VazanteApp")));
+        Measured(shell, "4.6.0 modal comparar versoes");
+        Shot(shell, "v460-comparar-modal");
+        await Click(shell, "keep");
+        await cmpTask;
+        await Idle();
+
+        // Envia copia antiga para Quarentena reversivel e valida que versao recente permanece intacta
+        list = MainList(shell);
+        list.UnselectAll();
+        list.SelectedItems.Add(list.Items.Cast<Row>().Single(r => r.Title == "VazanteApp-backup-antigo"));
+        await Idle();
+        await Click(shell, "cl.ver.move");
+        await Until(() => shell.DialogOpen, "confirmar quarentena versoes");
+        await Click(shell, "go");
+        await Until(() => !shell.Busy && !shell.DialogOpen, "concluir quarentena versoes");
+        await Settle(shell);
+        Check("versoes 4.6: quarentena remove copia antiga e preserva versao recente",
+            !Directory.Exists(Path.Combine(ws, "VazanteApp-backup-antigo")) && File.Exists(keptFile));
+
+        shell.Close();
+    }
+
+    /// <summary>Regressao 4.7.0: Cards modernos de unidades (SD Card primeiro), modos de varredura e retorno para Unidades.</summary>
+    static async Task RecoveryDrivesV47Checks(string temp)
+    {
+        Loc.Set("pt-BR");
+        AppTheme.Apply(false);
+        const long GB = 1L << 30;
+        var data = Fakes.Make(Path.Combine(temp, "rec-drives-v47"), "normal");
+        data.RecoveryDisks = () =>
+        [
+            new("C:\\", "Acer Nvme 1", "NTFS", DriveType.Fixed, 610 * GB, 110 * GB),
+            new("D:\\", "Acer Nvme 2", "NTFS", DriveType.Fixed, 341 * GB, 225 * GB),
+            new("K:\\", "", "exFAT", DriveType.Removable, 119 * GB, 113 * GB),
+            new(@"\\.\PhysicalDrive3", "SDXC Reader", "RAW", DriveType.Removable, 64 * GB, 0),
+        ];
+        data.MtpDevices = () => ["Galaxy S24 Ultra"];
+
+        var rec = await Open(data, StartMode.Recovery);
+        await Settle(rec);
+
+        Check("rec 4.7: barra de titulo elevada mostra tema e idioma",
+            Find(rec, "theme") is Button && Find(rec, "lang") is Button);
+        Check("rec 4.7: tela inicial mostra abas de modo, seletor de formatos, SD Card K:\\, PhysicalDrive3 e aviso MTP",
+            Find(rec, "rc.mode.auto") is RadioButton { IsChecked: true }
+            && Find(rec, "rc.mode.complete") is RadioButton
+            && Find(rec, "rc.fmtfilter") is Button
+            && Find(rec, "rc.refresh.drives") is Button
+            && Find(rec, "scan.K:\\") is Button
+            && Find(rec, @"scan.\\.\PhysicalDrive3") is Button
+            && Texts((DependencyObject)rec.Content).Any(t => t.Contains("Galaxy S24 Ultra")));
+        Measured(rec, "4.7.0 recuperacao cards unidades pt-BR 1280x800");
+        Shot(rec, "v470-recuperacao-unidades");
+
+        await Language(rec, "de");
+        await Resize(rec, 1024, 640);
+        Measured(rec, "4.7.0 recuperacao cards unidades de 1024x640");
+        await Language(rec, "pt-BR");
+        await Resize(rec, 1280, 800);
+
+        // 4.8.0 + 4.9.0: Resultados com chips ativos, filtros Data (De/Ate + sem data), Extensao real, Tamanho minimo e inspetor lateral
+        var screen = (RecoveryScreen)rec.Current;
+        screen.found = Fakes.Deleted(false);
+        screen.Render();
+        await Idle();
+        var list = MainList(rec);
+        list.SelectedIndex = 0;
+        await Idle();
+        Check("rec 4.9: exibe chips ativos, filtros Data/Extensao/Tamanho, resumo de precisao e inspetor lateral",
+            Find(rec, "rc.chip.all") is RadioButton
+            && Find(rec, "rc.datefilter") is Button
+            && Find(rec, "rc.extfilter") is Button
+            && Find(rec, "rc.sizefilter") is Button
+            && Find(rec, "rc.insp.recover") is Button
+            && Texts((DependencyObject)rec.Content).Any(t => t.Contains("% íntegros")));
+        Measured(rec, "4.9.0 recuperacao resultados com filtros e inspetor 1280x800");
+        Shot(rec, "v490-recuperacao-filtros-vivos");
+
+        // Quando resultados voltam vazios, oferece botao direto Varredura completa + Unidades
+        screen.found = [];
+        screen.Render();
+        await Idle();
+        Check("rec 4.7: estado vazio oferece Varredura completa e voltar para Unidades",
+            Find(rec, "rc.try.deep") is Button && Find(rec, "rc.back") is Button);
+        Measured(rec, "4.7.0 recuperacao vazio com acao completa");
+
+        await Click(rec, "rc.back");
+        Check("rec 4.7: botao Unidades volta para os cards de unidades",
+            Find(rec, "scan.K:\\") is Button && Find(rec, "rc.mode.auto") is RadioButton);
+
+        rec.Close();
+    }
 }

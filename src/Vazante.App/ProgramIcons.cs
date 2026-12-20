@@ -100,7 +100,7 @@ internal static class ProgramIcons
                 {
                     if (count > 0 && handle != IntPtr.Zero)
                     {
-                        var bmp = Imaging.CreateBitmapSourceFromHIcon(handle, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(24, 24));
+                        var bmp = Imaging.CreateBitmapSourceFromHIcon(handle, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(48, 48));
                         bmp.Freeze();
                         loaded = bmp;
                     }
@@ -131,12 +131,12 @@ internal static class ProgramIcons
         var group = new DrawingGroup();
         using (var dc = group.Open())
         {
-            var pen = new Pen(Ui.Brush("Borda"), 1);
+            var pen = new Pen(Ui.Brush("Borda"), 1.5);
             pen.Freeze();
-            dc.DrawRoundedRectangle(Ui.Brush("Realce"), pen, new Rect(0.5, 0.5, 23, 23), 5, 5);
+            dc.DrawRoundedRectangle(Ui.Brush("Realce"), pen, new Rect(1, 1, 46, 46), 10, 10);
             var ft = new FormattedText(letter, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                new Typeface(Ui.Sans, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 13, Ui.Brush("Texto"), 1);
-            dc.DrawText(ft, new Point((24 - ft.Width) / 2, (24 - ft.Height) / 2));
+                new Typeface(Ui.Sans, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 24, Ui.Brush("Texto"), 1);
+            dc.DrawText(ft, new Point((48 - ft.Width) / 2, (48 - ft.Height) / 2));
         }
         group.Freeze();
         var img = new DrawingImage(group);

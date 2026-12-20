@@ -47,6 +47,75 @@ public static class SystemInfo
         return disks;
     }
 
+    /// <summary>Unidades para Recuperacao: inclui NTFS, exFAT, FAT32, FAT, RAW e discos fisicos USB/SD sem particao (PhysicalDriveN).</summary>
+    public static IReadOnlyList<Disk> RecoveryDisks()
+    {
+        var disks = new List<Disk>();
+        var mountedPhysical = new HashSet<int>();
+        foreach (var d in DriveInfo.GetDrives())
+        {
+            if (d.DriveType is not (DriveType.Fixed or DriveType.Removable)) continue;
+            if (Native.TryGetPhysicalDiskNumber(d.Name[0]) is { } pnum) mountedPhysical.Add(pnum);
+            try
+            {
+                if (d.IsReady)
+                {
+                    var fmt = string.IsNullOrWhiteSpace(d.DriveFormat) ? "RAW" : d.DriveFormat;
+                    disks.Add(new(d.Name, d.VolumeLabel, fmt, d.DriveType, d.TotalSize, d.AvailableFreeSpace));
+                }
+                else
+                {
+                    // Unidade RAW ou recem-corrompida: tenta consultar tamanho fisico via handle somente leitura.
+                    var (s, len) = Native.OpenVolumeReadOnlyWithLength(d.Name[0]);
+                    using (s)
+                        if (len > 0) disks.Add(new(d.Name, "RAW", "RAW", d.DriveType, len, 0));
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+
+        // Detecta discos fisicos externos/SD/USB sem letra (tabela de particao apagada / espaco nao alocado).
+        for (var i = 0; i < 16; i++)
+        {
+            if (mountedPhysical.Contains(i)) continue;
+            try
+            {
+                var desc = Native.TryDescribePhysicalDrive(i);
+                if (desc is not { IsExternalOrRemovable: true }) continue;
+                var (s, len) = Native.OpenPhysicalDriveReadOnlyWithLength(i);
+                using (s)
+                {
+                    if (len <= 0) continue;
+                    var label = string.IsNullOrWhiteSpace(desc.Value.Label) ? $"PhysicalDrive{i}" : desc.Value.Label;
+                    disks.Add(new($@"\\.\PhysicalDrive{i}", label, "RAW", DriveType.Removable, len, 0));
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+
+        return disks;
+    }
+
+    /// <summary>Detecta celulares/cameras conectados via protocolo MTP/PTP (WPD), de forma somente leitura e instantanea.</summary>
+    public static IReadOnlyList<string> ConnectedMtpDevices()
+    {
+        var found = new List<string>();
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows Portable Devices\Devices");
+            if (key is null) return found;
+            foreach (var sub in key.GetSubKeyNames())
+            {
+                using var sk = key.OpenSubKey(sub);
+                var name = sk?.GetValue("FriendlyName") as string;
+                if (!string.IsNullOrWhiteSpace(name) && !found.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    found.Add(name.Trim());
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        return found;
+    }
+
     public static MemoryInfo Memory()
     {
         var m = new Native.MemoryStatus { Length = 64 };

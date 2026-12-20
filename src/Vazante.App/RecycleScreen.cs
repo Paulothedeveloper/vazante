@@ -61,6 +61,8 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
         list = Ui.List(Loc.T("nav.recycle"), items.Select(i => new Row
         {
             Title = Path.GetFileName(i.OriginalPath),
+            Icon = i.IsDirectory ? FileIcons.Folder(wideSlot: true) : FileIcons.ForFile(i.OriginalPath),
+            IconWidth = FileIcons.BadgeWidth,
             Detail = Path.GetDirectoryName(i.OriginalPath) ?? "",
             Extra = Loc.Date(i.DeletedUtc),
             Value = Loc.Bytes(i.Size),
@@ -77,11 +79,22 @@ internal sealed class RecycleScreen(Shell shell) : Screen(shell)
             delete!.Offer(can);
             if (toggle is not null)
             {
-                var label = Loc.T(shown.SelectedItems.Count == shown.Items.Count ? "sel.none" : "sel.all");
+                var label = Loc.T(shown.Items.Count > 0 && shown.SelectedItems.Count == shown.Items.Count ? "sel.none" : "sel.all");
                 toggle.Content = label;
                 System.Windows.Automation.AutomationProperties.SetName(toggle, label);
             }
         };
+        Ui.AttachContextMenu(shown, row =>
+        {
+            if (row?.Tag is not RecycleItem rec || Shell.Busy) return null;
+            var targets = Chosen.Count > 0 && Chosen.Contains(rec) ? Chosen : [rec];
+            var menu = new ContextMenu();
+            menu.Items.Add(Ui.MenuAction(Loc.T("rb.restore"), () => { _ = Act(targets, restoring: true); }));
+            menu.Items.Add(Ui.MenuAction(Loc.T("copy.path"), () => Ui.TryCopyText(rec.OriginalPath)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.MenuAction(Loc.T("rb.delete"), () => { _ = Act(targets, restoring: false); }, danger: true));
+            return menu;
+        });
         return Ui.Fill(summary.Dock(Dock.Top), list);
     }
 

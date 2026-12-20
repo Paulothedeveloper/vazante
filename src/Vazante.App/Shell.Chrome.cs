@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -28,7 +29,11 @@ internal sealed partial class Shell
         if (Math.Abs(side.Width - target) > 0.5) side.Width = target;
     }
 
-    static StackPanel Brand(double width)
+    bool checkingUpdate;
+
+    internal static string AppVersion => SetupWindow.Version;
+
+    static StackPanel Brand(double width, bool withVersion = false)
     {
         var brand = new StackPanel { Orientation = Orientation.Horizontal };
         var mark = Ui.Logo(width);
@@ -36,6 +41,13 @@ internal sealed partial class Shell
         mark.VerticalAlignment = VerticalAlignment.Center;
         brand.Children.Add(mark);
         brand.Children.Add(new TextBlock { Text = "Vazante", FontSize = 20, FontWeight = FontWeights.Bold, Foreground = Ui.Brush("Texto"), VerticalAlignment = VerticalAlignment.Center });
+        if (withVersion)
+        {
+            var ver = Ui.MonoLine("v" + AppVersion, Ui.Small, "Texto2", FontWeights.Medium);
+            ver.Margin = new(10, 2, 0, 0);
+            ver.VerticalAlignment = VerticalAlignment.Center;
+            brand.Children.Add(ver);
+        }
         return brand;
     }
 
@@ -59,15 +71,20 @@ internal sealed partial class Shell
         bar.Children.Add(buttons.Dock(Dock.Right));
         WindowChrome.SetIsHitTestVisibleInChrome(language, true);
         WindowChrome.SetIsHitTestVisibleInChrome(theme, true);
-        if (Mode == StartMode.Normal)
+        WindowChrome.SetIsHitTestVisibleInChrome(settingsBtn, true);
+        if (Mode is StartMode.Normal or StartMode.Recovery)
         {
             bar.Children.Add(language.Dock(Dock.Right));
             bar.Children.Add(theme.Dock(Dock.Right));
         }
-        // Nas janelas sem menu (elevadas) a marca fica na barra de titulo.
+        if (Mode == StartMode.Normal)
+        {
+            bar.Children.Add(settingsBtn.Dock(Dock.Right));
+        }
+        // Nas janelas sem menu (elevadas) a marca e versao ficam na barra de titulo.
         if (Mode != StartMode.Normal)
         {
-            var brand = Brand(22);
+            var brand = Brand(22, withVersion: true);
             brand.Margin = new(24, 0, 0, 0);
             bar.Children.Add(brand);
         }
@@ -102,7 +119,7 @@ internal sealed partial class Shell
             topChrome.BorderBrush = Ui.Brush("Borda");
             if (Mode != StartMode.Normal && topChrome.Child is DockPanel tdp && tdp.Children[^1] is StackPanel)
             {
-                var brand = Brand(22);
+                var brand = Brand(22, withVersion: true);
                 brand.Margin = new(24, 0, 0, 0);
                 tdp.Children.RemoveAt(tdp.Children.Count - 1);
                 tdp.Children.Add(brand);
@@ -125,6 +142,7 @@ internal sealed partial class Shell
             banner.Children.Add(Strip(Loc.T("alerts"), "Painel", "Texto", () => { alerts = false; Rebuild(); }));
 
         rail.Children.Clear();
+        settingsBtn.Content = Ui.SettingsToggle(() => Go("settings"), Current.Id == "settings");
         theme.Content = Ui.ThemeToggle(ToggleTheme);
         language.Content = Ui.Language(SetLanguage);
         foreach (var area in Areas)
@@ -134,10 +152,216 @@ internal sealed partial class Shell
             if (area is "cleanup" or "recovery" or "performance") tab.Margin = new(8, 12, 8, 4);
             rail.Children.Add(tab);
         }
+        sideFooter.Content = Mode == StartMode.Normal ? BuildSidebarFooter() : null;
 
         Current.Render();
         host.Content = Current.View;
         if (dialogBuilder is not null) ShowOverlay(dialogBuilder());
+    }
+
+    void UpdateSettingsButtonState()
+    {
+        if (Mode != StartMode.Normal) return;
+        settingsBtn.Content = Ui.SettingsToggle(() => Go("settings"), Current.Id == "settings");
+    }
+
+    UIElement BuildSidebarFooter()
+    {
+        var stack = new StackPanel();
+        var ver = Ui.MonoLine("v" + AppVersion, Ui.Small, "Texto2", FontWeights.Medium);
+        AutomationProperties.SetAutomationId(ver, "app.version");
+        ver.Margin = new(4, 0, 4, 6);
+        stack.Children.Add(ver);
+
+        var label = Loc.T(checkingUpdate ? "upd.checking" : "upd.btn");
+        var btn = Ui.Button("app.update", label, () => { _ = CheckForUpdateAsync(); }, enabled: !checkingUpdate);
+        var content = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        var ico = Ui.Icon("Icon.update", 16, 1.8);
+        ico.Margin = new(0, 0, 6, 0);
+        content.Children.Add(ico);
+        var textBlock = Ui.Line(label, Ui.Small, null);
+        textBlock.VerticalAlignment = VerticalAlignment.Center;
+        content.Children.Add(textBlock);
+        btn.Content = content;
+        btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        btn.Margin = new(0);
+        btn.Padding = new(10, 4, 10, 4);
+        stack.Children.Add(btn);
+
+        return new Border
+        {
+            BorderBrush = Ui.Brush("Borda"),
+            BorderThickness = new(0, 1, 0, 0),
+            Padding = new(12, 8, 12, 10),
+            Child = stack,
+        };
+    }
+
+    internal async Task CheckForUpdateAsync()
+    {
+        if (checkingUpdate || dialog is not null) return;
+        if (Busy)
+        {
+            await Info(() => Loc.T("upd.title"), () => Loc.T("upd.busy"));
+            return;
+        }
+        checkingUpdate = true;
+        sideFooter.Content = BuildSidebarFooter();
+        UpdateCheckResult check;
+        try
+        {
+            check = await Data.CheckUpdate(AppVersion, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            check = new(UpdateStatus.Failed, AppVersion, Error: UpdateError.Network);
+        }
+        finally
+        {
+            checkingUpdate = false;
+            sideFooter.Content = BuildSidebarFooter();
+        }
+        await ShowUpdateResultAsync(check);
+    }
+
+    async Task ShowUpdateResultAsync(UpdateCheckResult check)
+    {
+        var releaseUrl = check.Release?.ReleaseUrl ?? AppUpdater.ReleasesPageUrl;
+        if (check.Status == UpdateStatus.UpToDate)
+        {
+            await Open(() =>
+            {
+                var stack = new StackPanel();
+                var card = new Border
+                {
+                    Background = Ui.Brush("Fundo"),
+                    BorderBrush = Ui.Brush("RecGood"),
+                    BorderThickness = new(1),
+                    CornerRadius = new(8),
+                    Padding = new(12),
+                    Child = Ui.Wrap(Loc.T("upd.uptodate", check.CurrentVersion), Ui.Body, "RecGood"),
+                };
+                stack.Children.Add(card);
+                var buttons = new List<Button>();
+                if (Data.Sandbox is null)
+                    buttons.Add(Ui.Button("upd.github", Loc.T("upd.github"), () => OpenExternalUrl(releaseUrl)));
+                buttons.Add(Ui.Button("keep", Loc.T("ok"), () => Answer(true), "Primario"));
+                return Frame(Loc.T("upd.title"), Scroll(stack), buttons.ToArray());
+            }, "keep");
+            return;
+        }
+
+        if (check.Status == UpdateStatus.Failed || check.Release is not { } release)
+        {
+            var errKey = check.Error switch
+            {
+                UpdateError.HashMismatch => "upd.err.hash",
+                UpdateError.Network or UpdateError.Http => "upd.err.network",
+                _ => "upd.err.generic",
+            };
+            var retry = await Open(() =>
+            {
+                var buttons = new List<Button>
+                {
+                    Ui.Button("keep", Loc.T("ok"), () => Answer(false)),
+                };
+                if (Data.Sandbox is null)
+                    buttons.Add(Ui.Button("upd.github", Loc.T("upd.github"), () => OpenExternalUrl(releaseUrl)));
+                buttons.Add(Ui.Button("go", Loc.T("retry"), () => Answer(true), "Primario"));
+                return Frame(Loc.T("upd.title"), Scroll(Ui.Wrap(Loc.T(errKey))), buttons.ToArray());
+            }, "keep");
+            if (retry) await CheckForUpdateAsync();
+            return;
+        }
+
+        var canAutoInstall = !string.IsNullOrWhiteSpace(release.ZipUrl) && Data.Sandbox is null;
+        var go = await Open(() =>
+        {
+            var stack = new StackPanel();
+            var headline = Ui.Wrap(Loc.T("upd.available", release.Version), Ui.Lead, "Ambar");
+            headline.FontWeight = FontWeights.SemiBold;
+            headline.Margin = new(0, 0, 0, 6);
+            stack.Children.Add(headline);
+
+            var cmp = Ui.Wrap(Loc.T("upd.compare", check.CurrentVersion, release.Version), Ui.Small, "Texto");
+            cmp.FontFamily = Ui.Mono;
+            cmp.Margin = new(0, 0, 0, 10);
+            stack.Children.Add(cmp);
+
+            if (!string.IsNullOrWhiteSpace(release.Notes))
+            {
+                var trimmed = release.Notes.Length > 520 ? release.Notes[..520].TrimEnd() + "…" : release.Notes;
+                stack.Children.Add(new Border
+                {
+                    Background = Ui.Brush("Fundo"),
+                    BorderBrush = Ui.Brush("Borda"),
+                    BorderThickness = new(1),
+                    CornerRadius = new(8),
+                    Padding = new(12),
+                    Margin = new(0, 0, 0, 10),
+                    Child = Ui.Wrap(trimmed, Ui.Small, "Texto"),
+                });
+            }
+
+            stack.Children.Add(Ui.Wrap(Loc.T("upd.sha"), Ui.Small, "Texto2"));
+
+            var buttons = new List<Button>
+            {
+                Ui.Button("keep", Loc.T("keep"), () => Answer(false)),
+            };
+            if (Data.Sandbox is null)
+                buttons.Add(Ui.Button("upd.github", Loc.T("upd.github"), () => OpenExternalUrl(releaseUrl)));
+            if (canAutoInstall)
+                buttons.Add(Ui.Button("go", Loc.T("upd.install"), () => Answer(true), "Primario"));
+            return Frame(Loc.T("upd.title"), Scroll(stack), buttons.ToArray());
+        }, "keep");
+
+        if (!go || !canAutoInstall) return;
+
+        checkingUpdate = true;
+        sideFooter.Content = BuildSidebarFooter();
+        Current.Notice = new(() => Loc.T("upd.downloading"));
+        Current.Render();
+        StagedUpdate staged;
+        try
+        {
+            staged = await Data.DownloadUpdate(release, AppVersion, CancellationToken.None);
+        }
+        finally
+        {
+            checkingUpdate = false;
+            sideFooter.Content = BuildSidebarFooter();
+        }
+
+        if (!staged.Ok || string.IsNullOrWhiteSpace(staged.StagedExePath) || string.IsNullOrWhiteSpace(staged.StagingDir))
+        {
+            Current.Notice = null;
+            Current.Render();
+            await ShowUpdateResultAsync(new(UpdateStatus.Failed, AppVersion, release, staged.Error));
+            return;
+        }
+
+        LaunchStagedInstallerAndExit(staged.StagedExePath, staged.StagingDir);
+    }
+
+    void LaunchStagedInstallerAndExit(string stagedExe, string stagingDir)
+    {
+        var installedExe = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Vazante", "Vazante.exe");
+        var cmd = $"/d /c ping -n 3 127.0.0.1 >nul & \"{stagedExe}\" --install --silent & start \"\" \"{installedExe}\" & rd /s /q \"{stagingDir}\"";
+        Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe"), cmd)
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            WorkingDirectory = Environment.SystemDirectory,
+        });
+        Close();
+    }
+
+    internal static void OpenExternalUrl(string url)
+    {
+        if (!AppUpdater.IsAllowedUrl(url)) return;
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception) { }
     }
 
     static Border Strip(string text, string back, string ink, Action? dismiss)
