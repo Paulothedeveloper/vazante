@@ -1,5 +1,9 @@
 # Changelog
 
+## Não lançado
+
+- **Testes de regressão da camada de tela (`tests/Vazante.UiTests/Program.cs`):** quarentena abre com o lote marcado e a exclusão ligada (f6fa151), confirmação de exclusão mostra o lote em parágrafo próprio e sem estourar o diálogo (dd39b75), e o aviso de programa sem desinstalador vem antes do fabricante (6561081).
+
 ## 4.9.0 (2026-12-19)
 
 - **Seletor pré-varredura de tipos/formatos (`CarveFilter`, `RecoveryScreen.cs`):**
