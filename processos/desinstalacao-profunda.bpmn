@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Definicoes_1" targetNamespace="http://fluxo-vivo/bpmn">
+  <bpmn:collaboration id="Colaboracao_1">
+    <bpmn:participant id="Participante_1" name="Vazante Desktop (Desinstalação Profunda e Backup de Registro)" processRef="Processo_1" />
+  </bpmn:collaboration>
+  <bpmn:process id="Processo_1" name="desinstalacao-profunda" isExecutable="false">
+    <bpmn:laneSet id="Raias_1">
+      <bpmn:lane id="Raia_1" name="Usuário (Tela Programas)">
+        <bpmn:flowNodeRef>Inicio_1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Tarefa_1</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Raia_2" name="Motor Programs + DeepUninstall + RegBackup (Vazante.Core)">
+        <bpmn:flowNodeRef>Decisao_1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Fim_ok</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Fim_recusado</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Inicio_1" name="Usuário aciona Desinstalar ou Limpar sobras de um programa instalado" />
+    <bpmn:userTask id="Tarefa_1" name="Executar desinstalador oficial, varrer sobras (pastas, atalhos, registro) e gravar backup .reg 5.00" />
+    <bpmn:exclusiveGateway id="Decisao_1" name="Sobras fora de pastas/chaves protegidas do Windows e permissão concedida?" />
+    <bpmn:endEvent id="Fim_ok" name="Sobras movidas para quarentena reversível vinculadas ao backup .reg e registradas em Atividade" />
+    <bpmn:endEvent id="Fim_recusado" name="Itens protegidos preservados ou elevação UAC cancelada sem alterar arquivos de sistema" />
+    <bpmn:sequenceFlow id="Seta_1" sourceRef="Inicio_1" targetRef="Tarefa_1" />
+    <bpmn:sequenceFlow id="Seta_2" sourceRef="Tarefa_1" targetRef="Decisao_1" />
+    <bpmn:sequenceFlow id="Seta_3" name="sim" sourceRef="Decisao_1" targetRef="Fim_ok" />
+    <bpmn:sequenceFlow id="Seta_4" name="não" sourceRef="Decisao_1" targetRef="Fim_recusado" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagrama_1">
+    <bpmndi:BPMNPlane id="Plano_1" bpmnElement="Colaboracao_1">
+      <bpmndi:BPMNShape id="Inicio_1_di" bpmnElement="Inicio_1">
+        <dc:Bounds x="172" y="77" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Tarefa_1_di" bpmnElement="Tarefa_1">
+        <dc:Bounds x="310" y="55" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Raia_1_di" bpmnElement="Raia_1" isHorizontal="true">
+        <dc:Bounds x="70" y="40" width="820" height="130" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Decisao_1_di" bpmnElement="Decisao_1">
+        <dc:Bounds x="525" y="200" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Fim_ok_di" bpmnElement="Fim_ok">
+        <dc:Bounds x="712" y="207" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Fim_recusado_di" bpmnElement="Fim_recusado">
+        <dc:Bounds x="712" y="317" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Raia_2_di" bpmnElement="Raia_2" isHorizontal="true">
+        <dc:Bounds x="70" y="170" width="820" height="240" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participante_1_di" bpmnElement="Participante_1" isHorizontal="true">
+        <dc:Bounds x="40" y="40" width="850" height="370" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Seta_1_di" bpmnElement="Seta_1">
+        <di:waypoint x="208" y="95" />
+        <di:waypoint x="310" y="95" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_2_di" bpmnElement="Seta_2">
+        <di:waypoint x="430" y="95" />
+        <di:waypoint x="477" y="95" />
+        <di:waypoint x="477" y="225" />
+        <di:waypoint x="525" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_3_di" bpmnElement="Seta_3">
+        <di:waypoint x="575" y="225" />
+        <di:waypoint x="712" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_4_di" bpmnElement="Seta_4">
+        <di:waypoint x="575" y="225" />
+        <di:waypoint x="643" y="225" />
+        <di:waypoint x="643" y="335" />
+        <di:waypoint x="712" y="335" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
