@@ -25,6 +25,7 @@ public sealed record Env(string DataDir, Func<string, string> VolumeRootOf)
 
     public string JournalDir => Path.Combine(DataDir, "diarios");
     public ActivityLog Activity => new(DataDir, Elevated);
+    public DiagnosticLog Diag => new(DataDir, Elevated);
 
     /// <summary>Instancia elevada so faz Recuperacao.</summary>
     internal void RefuseElevated()

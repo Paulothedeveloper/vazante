@@ -993,6 +993,46 @@ static class RecoveryV32Tests
             var rCanc = CorruptedMediaRepairer.RepairFileAsync(aacBroken, aacRef, ct: cts.Token).GetAwaiter().GetResult();
             Assert.True(!rCanc.Success && rCanc.Error == "cancelado", "A3: cancelamento devolve resultado limpo sem excecao nao tratada");
         });
+
+        test("DiagnosticLog v5.3.0: auto-exclusao por idade (7d), teto rigido de tamanho, scrubbing e coleta somente-leitura do DaVinci", s =>
+        {
+            var dataDir = s.Dir("diag-v530");
+            var log = new DiagnosticLog(dataDir, elevated: false);
+            var now = new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+
+            // 1. Cria arquivo expirado (10 dias atras) -> Prune deve auto-excluir
+            Directory.CreateDirectory(log.DirPath);
+            var expired = Path.Combine(log.DirPath, "diag-2026-12-10.jsonl");
+            File.WriteAllText(expired, "{\"utc\":\"2026-12-10T00:00:00Z\",\"level\":\"info\",\"source\":\"vazante\",\"message\":\"velho\"}\n");
+            File.SetLastWriteTimeUtc(expired, now.AddDays(-10));
+            var (delAge, freedAge) = log.Prune(nowUtc: now, maxAgeDays: 7);
+            Assert.Equal(1, delAge, "removeu arquivo com mais de 7 dias");
+            Assert.True(freedAge > 0 && !File.Exists(expired));
+
+            // 2. Rotacao e teto total rigido (simula maxFileBytes=512 B, maxTotalBytes=1200 B) -> nunca acumula!
+            for (var i = 0; i < 20; i++)
+                log.Write("warn", "reparo", $@"Erro {i} ao abrir C:\Users\teste\Videos\clipe_{i}.mp4", nowUtc: now.AddSeconds(i), maxFileBytes: 512, maxTotalBytes: 1200);
+            var (files, bytes) = log.GetFootprint();
+            Assert.True(files >= 1 && bytes <= 1200 + 512, $"teto respeitado: {files} arq, {bytes} B");
+
+            // 3. Scrubbing remove caminhos pessoais + ReadRecent inclui erros do DaVinci sem copiar arquivo para diagnostico/
+            var drPath = Path.Combine(s.Dir("davinci"), "ResolveDebug.txt");
+            File.WriteAllText(drPath,
+                "[0x0001] | Main | INFO | 2026-12-22 09:00:00 | Normal startup ok\n" +
+                "[0x0002] | GPU  | ERROR | 2026-12-22 09:01:00 | CUDA GPU memory full on C:\\Users\\teste\\render.mov\n" +
+                "[0x0003] | IO   | WARNING | 2026-12-22 09:02:00 | Media offline detected\n");
+            var recent = log.ReadRecent(max: 30, includeDaVinci: true, daVinciLogPath: drPath);
+            Assert.True(recent.Any(e => e.Source == "reparo" && e.Message.Contains("<caminho>") && !e.Message.Contains(@"C:\Users")), "scrubbing mascarou caminho local");
+            Assert.True(recent.Any(e => e.Source == "davinci" && e.Level == "error" && e.Message.Contains("CUDA") && e.Message.Contains("<caminho>")), "coletou erro CUDA do DaVinci com scrubbing");
+            Assert.True(recent.Any(e => e.Source == "davinci" && e.Level == "warn" && e.Message.Contains("Media offline")), "coletou aviso Media offline do DaVinci");
+            Assert.True(!recent.Any(e => e.Source == "davinci" && e.Message.Contains("Normal startup")), "ignorou linha INFO comum do DaVinci");
+
+            // 4. Modo elevado isolado nao grava e Clear limpa tudo
+            var elevLog = new DiagnosticLog(s.Dir("diag-elev"), elevated: true);
+            elevLog.Write("error", "vazante", "nao deve gravar");
+            Assert.Equal(0, elevLog.GetFootprint().Files);
+            Assert.True(log.Clear() >= 1 && log.GetFootprint().Files == 0, "Clear esvaziou pasta diagnostico/");
+        });
     }
 
     static byte[] BuildCustomRefMoov(string vidCodec, string? audCodec, int audFixedSize, byte[]? cttsBox, byte[]? edtsBox)

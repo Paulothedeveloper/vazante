@@ -915,6 +915,26 @@ static class Program
         await Click(shell, "set.size.Compact");
         await Idle();
 
+        // 5.3.0: Log temporario de diagnostico (Ver diagnostico + Limpar log) em Configuracoes
+        data.Env.Diag.Write("warn", "reparo", "evento de teste para modal de diagnostico");
+        await Go(shell, "overview");
+        await Click(shell, "app.settings");
+        await Settle(shell);
+        Check("5.3.0 configuracoes: exibe botoes Ver diagnostico e Limpar log ativos",
+            Find(shell, "set.diag.view") is Button { IsEnabled: true }
+            && Find(shell, "set.diag.clear") is Button { IsEnabled: true });
+        var diagTask = ((SettingsScreen)shell.Current).ShowDiagnosticLogAsync();
+        await Until(() => shell.DialogOpen, "modal diagnostico temporario");
+        Check("5.3.0 diagnostico: modal exibe botao copiar relatorio e caixa de texto",
+            Find(shell, "set.diag.copy") is Button { IsEnabled: true }
+            && Find(shell, "set.diag.text") is TextBox tbDiag && tbDiag.Text.Contains("evento de teste"));
+        Measured(shell, "v530 modal diagnostico");
+        await Click(shell, "keep");
+        await diagTask;
+        await Click(shell, "set.diag.clear");
+        await Idle();
+        Check("5.3.0 diagnostico: Limpar log esvazia arquivos temporarios", data.Env.Diag.GetFootprint().Files == 0);
+
         // 4.3.0: Atividade com icones + seletor de icones + menu de contexto
         data.Activity = () =>
         [
