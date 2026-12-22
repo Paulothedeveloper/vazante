@@ -91,7 +91,7 @@ internal sealed class SettingsScreen(Shell shell) : Screen(shell)
         roleLine.Margin = new(0, 0, 0, 10);
         stack.Children.Add(roleLine);
 
-        var sysWrap = new WrapPanel { Margin = new(0, 0, -8, 16) };
+        var sysWrap = new WrapPanel { Margin = new(0, 0, -8, 12) };
         var openData = Ui.Button("set.opendata", Loc.T("set.opendata"), () =>
         {
             Directory.CreateDirectory(Data.Env.DataDir);
@@ -106,6 +106,22 @@ internal sealed class SettingsScreen(Shell shell) : Screen(shell)
         sysWrap.Children.Add(openData);
         sysWrap.Children.Add(resetHints);
         stack.Children.Add(sysWrap);
+
+        // Log temporario de uso e problemas (auto-exclusao 7 dias / max 1 MB + coleta sob demanda de erros do DaVinci)
+        var (diagFiles, diagBytes) = Data.Env.Diag.GetFootprint();
+        var diagInfo = Ui.Wrap(Loc.T("set.diag.info", Loc.Bytes(diagBytes), Loc.Number(diagFiles)), Ui.Small, "Texto2");
+        diagInfo.Margin = new(0, 0, 0, 8);
+        stack.Children.Add(diagInfo);
+
+        var diagWrap = new WrapPanel { Margin = new(0, 0, -8, 16) };
+        diagWrap.Children.Add(Ui.Button("set.diag.view", Loc.T("set.diag.view"), () => { _ = ShowDiagnosticLogAsync(); }));
+        diagWrap.Children.Add(Ui.Button("set.diag.clear", Loc.T("set.diag.clear"), () =>
+        {
+            Data.Env.Diag.Clear();
+            Notice = new(() => Loc.T("set.diag.cleared"));
+            Render();
+        }, enabled: diagFiles > 0));
+        stack.Children.Add(diagWrap);
 
         // 5. Sobre e atualizacoes
         stack.Children.Add(SectionTitle(Loc.T("set.about")));
@@ -135,6 +151,42 @@ internal sealed class SettingsScreen(Shell shell) : Screen(shell)
         Shell.ApplyPrefsChanged();
         Notice = new(() => Loc.T("set.saved"));
         Render();
+    }
+
+    internal Task ShowDiagnosticLogAsync()
+    {
+        var report = Data.Env.Diag.BuildReportText(Shell.AppVersion, max: 80, includeDaVinci: Data.Sandbox is null);
+        return Shell.InfoWide(() => Loc.T("set.diag.title"), () =>
+        {
+            var box = new StackPanel();
+            var copy = Ui.Button("set.diag.copy", Loc.T("set.diag.copy"), () =>
+            {
+                try { Clipboard.SetText(report); Notice = new(() => Loc.T("set.diag.copied")); Render(); }
+                catch (System.Runtime.InteropServices.ExternalException) { }
+            });
+            copy.Margin = new(0, 0, 0, 10);
+            box.Children.Add(copy);
+
+            var tb = new TextBox
+            {
+                Text = report,
+                IsReadOnly = true,
+                TextWrapping = TextWrapping.Wrap,
+                FontFamily = Ui.Mono,
+                FontSize = Ui.Small,
+                Background = Ui.Brush("Controle"),
+                Foreground = Ui.Brush("Texto"),
+                BorderBrush = Ui.Brush("Borda"),
+                BorderThickness = new(1),
+                Padding = new(10),
+                MaxHeight = 320,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            };
+            AutomationProperties.SetAutomationId(tb, "set.diag.text");
+            AutomationProperties.SetName(tb, Loc.T("set.diag.title"));
+            box.Children.Add(tb);
+            return box;
+        });
     }
 
     static TextBlock SectionTitle(string text)

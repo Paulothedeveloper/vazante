@@ -442,6 +442,8 @@ internal sealed partial class RecoveryScreen
                     var subProg = new Progress<RepairProgress>(fp => detailProg.Report(new(idx, targets.Count, fp)));
                     var forceThis = forceRebuild || item.Kind == CorruptionKind.Healthy;
                     var res = await CorruptedMediaRepairer.RepairFileAsync(item.Path, refPath, outputDirectory: null, subProg, ct, forceRebuild: forceThis);
+                    if (!res.Success && !string.Equals(res.Error, "cancelado", StringComparison.OrdinalIgnoreCase))
+                        Data.Env.Diag.Write("warn", "reparo", $"{res.Format}: {res.Error ?? res.Summary}");
                     results.Add(res);
                     countProg.Report(results.Count);
                     if (ct.IsCancellationRequested) break;

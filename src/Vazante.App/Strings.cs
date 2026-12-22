@@ -795,5 +795,13 @@ internal static class Strings
         // Re-reparo profundo (audio/video falhando) e ponte 1-clique da recuperacao de SD (5.1.0)
         ["rc.rep.force"] = ["Re-reparar (áudio/vídeo falhando)", "Deep re-repair (glitched A/V)", "Re-reparar (audio/vídeo con fallos)", "Ré-réparer (audio/vidéo altéré)", "Tief reparieren (Ton/Bild gestört)"],
         ["rc.rep.openrecovered"] = ["Reparar corrompidos desta pasta", "Repair corrupted in this folder", "Reparar dañados de esta carpeta", "Réparer corrompus du dossier", "Defekte im Ordner reparieren"],
+        // Log temporario rotativo (7 dias / max 1 MB) + erros recentes do DaVinci Resolve (5.3.0)
+        ["set.diag.info"] = ["Log temporário de problemas: {0} ({1} {1|arquivo|arquivos}) · auto-exclusão em 7 dias (máx. 1 MB).", "Temporary issue log: {0} ({1} {1|file|files}) · auto-deleted after 7 days (max 1 MB).", "Registro temporal de problemas: {0} ({1} {1|archivo|archivos}) · autoeliminación en 7 días (máx. 1 MB).", "Journal temporaire d’incidents : {0} ({1} {1|fichier|fichiers}) · suppression auto 7 j (max 1 Mo).", "Temporäres Problemprotokoll: {0} ({1} {1|Datei|Dateien}) · Auto-Löschung nach 7 Tagen (max. 1 MB)."],
+        ["set.diag.view"] = ["Ver diagnóstico", "View diagnostic log", "Ver diagnóstico", "Voir le diagnostic", "Diagnose ansehen"],
+        ["set.diag.clear"] = ["Limpar log", "Clear log", "Limpiar registro", "Vider le journal", "Protokoll leeren"],
+        ["set.diag.cleared"] = ["Log temporário limpo.", "Temporary diagnostic log cleared.", "Registro temporal limpiado.", "Journal temporaire vidé.", "Temporäres Protokoll geleert."],
+        ["set.diag.title"] = ["Diagnóstico temporário (Vazante + DaVinci)", "Temporary diagnostics (Vazante + DaVinci)", "Diagnóstico temporal (Vazante + DaVinci)", "Diagnostic temporaire (Vazante + DaVinci)", "Temporäre Diagnose (Vazante + DaVinci)"],
+        ["set.diag.copy"] = ["Copiar relatório", "Copy report", "Copiar informe", "Copier le rapport", "Bericht kopieren"],
+        ["set.diag.copied"] = ["Relatório copiado para a área de transferência.", "Report copied to clipboard.", "Informe copiado al portapapeles.", "Rapport copié dans le presse-papiers.", "Bericht in die Zwischenablage kopiert."],
     };
 }

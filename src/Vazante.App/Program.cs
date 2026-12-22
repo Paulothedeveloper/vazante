@@ -78,6 +78,11 @@ internal static class Program
         Loc.Set(Settings.LoadLanguage(data.Env));
         AppTheme.Apply(Settings.LoadThemeId(data.Env), notify: false);
         CrashLog.Hook(app, data.Env);
+        if (string.IsNullOrWhiteSpace(sandbox))
+        {
+            data.Env.Diag.Prune();
+            data.Env.Diag.Write("info", "vazante", $"inicio v{SetupWindow.Version} admin={fullAdmin}");
+        }
 
         // A elevada nao disputa a trava da comum (seria barrada por ela).
         var name = (mode == StartMode.Normal ? OpLock.App : OpLock.Recovery) + data.MutexSuffix;

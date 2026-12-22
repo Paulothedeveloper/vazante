@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -8,29 +7,20 @@ using Vazante.Core;
 
 namespace Vazante.App;
 
-internal static partial class CrashLog
+internal static class CrashLog
 {
-    // Qualquer caminho (letra de unidade ou UNC) ate o fim do trecho.
-    [GeneratedRegex(@"(?i)(\\\\[?.]\\)?([a-z]:|\\\\[^\\\r\n'""]+)\\((?![a-z]:[\\/])[^\r\n'""<>|*?:])*")]
-    private static partial Regex Paths();
-
-    public static string Scrub(string text)
-    {
-        text = Paths().Replace(text, "<caminho>");
-        foreach (var personal in new[] { Environment.UserName, Environment.MachineName })
-            if (personal.Length > 2) text = text.Replace(personal, "<nome>", StringComparison.OrdinalIgnoreCase);
-        return text;
-    }
+    public static string Scrub(string text) => DiagnosticLog.Scrub(text);
 
     public static void Write(Env env, Exception e)
     {
-        // Elevada nao grava nada: a pasta e do usuario.
+        // Elevada somente-recuperacao nao grava nada: a pasta e do usuario.
         if (env.Elevated) return;
         try
         {
+            env.Diag.Write("crash", "vazante", e.GetType().Name + ": " + e.Message, e.ToString());
             Directory.CreateDirectory(env.DataDir);
             var path = Path.Combine(env.DataDir, "vazante.log");
-            if (new FileInfo(path) is { Exists: true, Length: > 1 << 20 }) File.Delete(path);
+            if (new FileInfo(path) is { Exists: true, Length: > 256 << 10 }) File.Delete(path);
             File.AppendAllText(path, $"{DateTime.UtcNow:O} {Scrub(e.ToString())}\n");
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
