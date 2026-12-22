@@ -1,8 +1,8 @@
 {
- "projeto": "ALVA",
- "repo": "codigo",
- "commit": "b46605e",
- "arquivos_lidos": 112,
+ "projeto": "Vazante",
+ "repo": "PC - VAZANTE",
+ "commit": "7474e40",
+ "arquivos_lidos": 113,
  "detectores": {
   "agendadores": 0,
   "astro": 0,
@@ -55,7 +55,7 @@
    "tipo": "tela",
    "nome": "Notify",
    "arquivo": "src/Vazante.App/Crash.cs",
-   "linha": 57,
+   "linha": 47,
    "stack": "dotnet",
    "detalhe": "Window",
    "chaves": [

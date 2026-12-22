@@ -1,14 +1,14 @@
 {
- "projeto": "ALVA",
- "commit": "b46605e2e84b",
+ "projeto": "Vazante",
+ "commit": "7474e40353c6",
  "portais": "features (sem portais no fluxo.json)",
  "unidades": 0,
  "matriz": {},
  "processos": [],
  "sem_processo": [],
  "raio": {
-  "desde": "b46605e",
-  "ate": "b46605e2e84b504c7e6595bd554df280a7153c09",
+  "desde": "7474e40",
+  "ate": "7474e40353c68a0faafdaa50b14faae2fd40bfc5",
   "arquivos_mudados": [],
   "unidades": [],
   "grava": [],

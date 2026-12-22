@@ -1,0 +1,52 @@
+{
+	"nodes": [
+		{ "id": "g3_links", "type": "group", "x": -40, "y": 1770, "width": 1980, "height": 200, "label": "Ligações" },
+		{ "id": "g3_ex", "type": "group", "x": -40, "y": 1340, "width": 1980, "height": 280, "label": "Exceções", "color": "1" },
+		{ "id": "g3_out", "type": "group", "x": -40, "y": 910, "width": 1980, "height": 280, "label": "Saída Forense e Reparo", "color": "4" },
+		{ "id": "g3_steps", "type": "group", "x": -40, "y": 250, "width": 1980, "height": 510, "label": "Varredura Forense -> Ponte 1-Clique -> Motor de Reparo 4K", "color": "5" },
+		{
+			"id": "n3_hdr", "type": "text", "x": 0, "y": 0, "width": 1900, "height": 170,
+			"text": "# 03 Feature Recuperacao Forense e Reparo de Midia Corrompida\nFeature: Recuperacao de SD Card / HD / RAW + Reparo de Videos 4K/XAVC/AAC/HEVC e Midias\nO que responde: Como o Vazante le cartoes SD/discos somente-leitura, recupera arquivos apagados ou formatados ate 64 GB com telemetria continua e conserta videos corrompidos (sem moov, audio chiando/ausente, cluster fragmentado) direto em C# nativo."
+		},
+		{
+			"id": "n3_ui", "type": "text", "x": 0, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### Tela Recuperacao (Leitura ao Vivo)\n`src/Vazante.App/RecoveryScreen.cs:16`, `src/Vazante.Core/FileCarver.cs:9`\nSeletor pre-varredura de formatos (`CarveFilter`), cards de unidades (SD/USB/RAW/PhysicalDrive), aviso MTP, telemetria continua (%, KB/MB/GB, MB/s, setor, ETA), filtros De/Ate + extensao + tamanho e previa em memoria."
+		},
+		{
+			"id": "n3_fs", "type": "text", "x": 490, "y": 320, "width": 440, "height": 170, "color": "3",
+			"text": "### Motores NTFS, exFAT, FAT32, RAW e VSS\n`src/Vazante.Core/Ntfs.cs:10`, `src/Vazante.Core/FatRecovery.cs:7`, `src/Vazante.Core/FormatRemnants.cs:11`, `src/Vazante.Core/ShadowCopies.cs:11`\nNTFS `$ATTRIBUTE_LIST` + TRIM, exFAT Backup Boot Sector 12 + diretorios orfaos 128 KB em passagem unica + deduplicacao exata (`ClusterToByteOffset`), FAT32 com cache FAT 64 KB e copias de sombra VSS."
+		},
+		{
+			"id": "n3_carv", "type": "text", "x": 980, "y": 320, "width": 440, "height": 170, "color": "3",
+			"text": "### Carving Forense 64 GB e Restauracao em Lote\n`src/Vazante.Core/FileCarver.cs:35`, `src/Vazante.Core/Recovery.cs:10`\nDouble-buffering 16 MB com cluster-skip no bitmap, videos 4K ISO BMFF ate 64 GB com data `mvhd`, fotos RAW com EXIF, leitura contigua em lote de 4 MB (`ReadClusters`) e barra determinada por bytes."
+		},
+		{
+			"id": "n3_rep", "type": "text", "x": 1470, "y": 320, "width": 430, "height": 170, "color": "6",
+			"text": "### Aba Reparar Corrompidos + Re-reparo\n`src/Vazante.App/RecoveryScreen.Repair.cs:11`, `src/Vazante.Core/CorruptedMediaRepairer.cs:8`\nPonte 1-clique pos-SD (`ReportWithRepair`), diagnostico de pasta/arquivo, selecao automatica de referencia por FPS exato + contagem PPS (`avcC`/`hvcC`), re-reparo profundo (`forceRebuild` -> `*_limpo`) e barra monotonica."
+		},
+		{
+			"id": "n3_eng", "type": "text", "x": 0, "y": 550, "width": 1900, "height": 170,
+			"text": "### Motor C# Nativo de Reparo ISO BMFF 64-bit (`co64`) + JPEG/PNG/WAV/PDF\n`src/Vazante.Core/CorruptedMediaRepairer.cs:18`, `src/Vazante.Core/CorruptedMediaRepairer.cs:27`\nFronteira PCM antes de NALU, filtro de forma de onda `LooksLikePcmAudio` (16/24/32-bit BE/LE + `lpcm` v2), salto de cluster RTMD de FPS estranho com trava GOP/IDR (0,000 s drift), preservacao de video sem audio, suporte a AAC intercalado, HEVC `SUFFIX_SEI`/BLA, `forceRebuild` em faststart (sem duplicar `moov`), `ctts` v1, `elst` empty-edit, `RepairWav` streaming RIFF e `RepairPng` IHDR."
+		},
+		{
+			"id": "n3_out", "type": "text", "x": 0, "y": 980, "width": 1900, "height": 170, "color": "4",
+			"text": "### Saida: Restauracao em Volume Diferente + Copias `*_reparado` / `*_limpo`\n`src/Vazante.Core/Recovery.cs:7`, `src/Vazante.Core/CorruptedMediaRepairer.cs:27`\nNunca escreve no cartao SD ou volume de origem; gera pasta datada `Vazante-Recuperados` em outro disco e, no reparo, grava copias novas sem alterar os arquivos originais. Falhas de reparo sao registradas no `DiagnosticLog`."
+		},
+		{
+			"id": "n3_ex", "type": "text", "x": 0, "y": 1410, "width": 1900, "height": 170, "color": "1",
+			"text": "## Exceções\n- `src/Vazante.Core/Recovery.cs:7`: recusa destino no mesmo volume, em zona proibida ou atras de junction.\n- `src/Vazante.App/Screen.Work.cs:10`: cancelamento em `OperateRich` encerra limpo sem `CrashLog` e sem banner falso de erro.\n- `src/Vazante.Core/CorruptedMediaRepairer.cs:8`: arquivo zerado/TRIM ou PNG sem IHDR retorna diagnostico honesto sem gerar arquivo invalido."
+		},
+		{
+			"id": "n3_links", "type": "text", "x": 0, "y": 1840, "width": 1900, "height": 100,
+			"text": "### Ligações\nVizinhos: [[00 Feature vazante.canvas]] · [[02 Feature Programas Desempenho e Atividade.canvas]] · [[04 Feature Configuracoes Atualizacao e Diagnostico.canvas]] · [[FUROS]] · [[Home dos Mapas]]"
+		}
+	],
+	"edges": [
+		{ "id": "e3_1", "fromNode": "n3_ui", "toNode": "n3_fs", "toEnd": "arrow", "label": "inicia leitura somente-leitura" },
+		{ "id": "e3_2", "fromNode": "n3_fs", "toNode": "n3_carv", "toEnd": "arrow", "label": "bitmap + deduplicacao" },
+		{ "id": "e3_3", "fromNode": "n3_carv", "toNode": "n3_rep", "toEnd": "arrow", "label": "ponte 1-clique pos-SD" },
+		{ "id": "e3_4", "fromNode": "n3_rep", "toNode": "n3_eng", "toEnd": "arrow", "label": "reparar ou re-reparar" },
+		{ "id": "e3_5", "fromNode": "n3_eng", "toNode": "n3_out", "toEnd": "arrow", "label": "grava copia limpa" },
+		{ "id": "e3_6", "fromNode": "n3_carv", "toNode": "n3_out", "toEnd": "arrow", "label": "restaura em outro volume" }
+	]
+}

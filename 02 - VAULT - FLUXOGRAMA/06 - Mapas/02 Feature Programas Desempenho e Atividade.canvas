@@ -1,0 +1,40 @@
+{
+	"nodes": [
+		{ "id": "g2_links", "type": "group", "x": -40, "y": 1340, "width": 1520, "height": 200, "label": "Ligações" },
+		{ "id": "g2_ex", "type": "group", "x": -40, "y": 910, "width": 1520, "height": 280, "label": "Exceções", "color": "1" },
+		{ "id": "g2_steps", "type": "group", "x": -40, "y": 250, "width": 1520, "height": 510, "label": "Programas, Desempenho e Atividade", "color": "6" },
+		{
+			"id": "n2_hdr", "type": "text", "x": 0, "y": 0, "width": 1440, "height": 170,
+			"text": "# 02 Feature Programas, Desempenho e Atividade\nFeature: Desinstalacao Profunda (estilo Geek), Gerenciador de Processos e Historico Auditavel\nO que responde: Como o usuario remove programas e suas sobras de pasta/atalho/registro com backup `.reg`, controla processos e RAM sem risco ao Windows e audita/exporta tudo que o Vazante fez."
+		},
+		{
+			"id": "n2_pg", "type": "text", "x": 0, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### Programas e Desinstalacao Profunda\n`src/Vazante.App/ProgramsScreen.cs:14`, `src/Vazante.Core/Programs.cs:6`, `src/Vazante.Core/DeepUninstall.cs:12`, `src/Vazante.Core/RegBackup.cs:10`\nLista programas com icone e filtro, executa desinstalador oficial, varre sobras em AppData/Program Files/Atalhos/Registro, grava snapshot `.reg` 5.00 reversivel e oferece limpeza elevada UAC quando ha acesso negado."
+		},
+		{
+			"id": "n2_pf", "type": "text", "x": 500, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### Desempenho e Controle de Processos\n`src/Vazante.App/PerformanceScreen.cs:12`, `src/Vazante.Core/ProcessControl.cs:15`, `src/Vazante.Core/SystemInfo.cs:5`\nLista processos estilo Windows com icones, tipo, CPU e RAM; permite Liberar RAM (`EmptyWorkingSet`), ajustar prioridade e encerrar processos de usuario em lote com multi-selecao."
+		},
+		{
+			"id": "n2_ac", "type": "text", "x": 1000, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### Atividade e Exportacao CSV\n`src/Vazante.App/ActivityScreen.cs:8`, `src/Vazante.Core/Activity.cs:7`\nHistorico cronologico com filtros por area, resumo de impacto, detalhes do lote, navegacao para a area e exportacao CSV UTF-8 com defesa contra formula injection (`=`, `+`, `-`, `@`)."
+		},
+		{
+			"id": "n2_out", "type": "text", "x": 0, "y": 550, "width": 1440, "height": 170, "color": "4",
+			"text": "### Saida: Quarentena de sobras + Backup .reg + Log de Atividade\n`src/Vazante.Core/RegBackup.cs:8`, `src/Vazante.Core/Activity.cs:5`\nSobras de programas vao para quarentena reversivel vinculadas ao `.reg` de restauracao; acoes de desempenho e limpeza ficam registradas na linha do tempo de Atividade."
+		},
+		{
+			"id": "n2_ex", "type": "text", "x": 0, "y": 980, "width": 1440, "height": 170, "color": "1",
+			"text": "## Exceções\n- `src/Vazante.Core/ProcessControl.cs:7`: `ProcessSafety.CriticalSystem` e `Self` impedem encerrar processos criticos do Windows (evita BSOD), o proprio Vazante ou prioridade RealTime.\n- `src/Vazante.Core/DeepUninstall.cs:10`: bloqueia pastas de sistema, nomes genericos, junctions e chaves criticas do registro.\n- `src/Vazante.Core/Programs.cs:8`: recusa caminhos UNC, URL ou caracteres de controle em `UninstallString`."
+		},
+		{
+			"id": "n2_links", "type": "text", "x": 0, "y": 1410, "width": 1440, "height": 100,
+			"text": "### Ligações\nVizinhos: [[00 Feature vazante.canvas]] · [[01 Feature Armazenamento e Limpeza.canvas]] · [[03 Feature Recuperacao Forense e Reparo de Midia.canvas]] · [[FUROS]] · [[Home dos Mapas]]"
+		}
+	],
+	"edges": [
+		{ "id": "e2_1", "fromNode": "n2_pg", "toNode": "n2_out", "toEnd": "arrow", "label": "sobras em quarentena + .reg" },
+		{ "id": "e2_2", "fromNode": "n2_pf", "toNode": "n2_out", "toEnd": "arrow", "label": "registra acao de processo" },
+		{ "id": "e2_3", "fromNode": "n2_out", "toNode": "n2_ac", "toEnd": "arrow", "label": "exibe na linha do tempo e CSV" }
+	]
+}

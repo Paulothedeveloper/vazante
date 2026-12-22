@@ -1,0 +1,40 @@
+{
+	"nodes": [
+		{ "id": "g4_links", "type": "group", "x": -40, "y": 1340, "width": 1520, "height": 200, "label": "Ligações" },
+		{ "id": "g4_ex", "type": "group", "x": -40, "y": 910, "width": 1520, "height": 280, "label": "Exceções", "color": "1" },
+		{ "id": "g4_steps", "type": "group", "x": -40, "y": 250, "width": 1520, "height": 510, "label": "Configurações, Atualização e Diagnóstico Rotativo", "color": "6" },
+		{
+			"id": "n4_hdr", "type": "text", "x": 0, "y": 0, "width": 1440, "height": 170,
+			"text": "# 04 Feature Configuracoes, Atualizacao e Diagnostico Rotativo\nFeature: Temas, Idiomas, Atualizacao Segura e Log Temporario (7d / 1 MB) + DaVinci Resolve\nO que responde: Como o usuario personaliza temas e idioma, atualiza o Vazante com conferencia SHA-256 pelo GitHub Releases e consulta/limpa o log temporario de problemas (incluindo erros recentes do DaVinci) sem acumular lixo no SSD."
+		},
+		{
+			"id": "n4_set", "type": "text", "x": 0, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### Configuracoes (Temas, Idioma e Preferencias)\n`src/Vazante.App/SettingsScreen.cs:11`, `src/Vazante.App/AppTheme.cs:17`, `src/Vazante.App/Strings.cs:4`, `src/Vazante.App/Loc.cs:6`\n5 temas oficiais WCAG AA, 5 idiomas (PT, EN, ES, FR, DE), tamanho padrao de icones, arquivos ocultos, confirmacao da Lixeira e acesso rapido a pasta de dados."
+		},
+		{
+			"id": "n4_upd", "type": "text", "x": 500, "y": 320, "width": 440, "height": 170, "color": "2",
+			"text": "### Atualizacao Segura via GitHub Releases\n`src/Vazante.Core/AppUpdater.cs:12`, `src/Vazante.App/SetupWindow.cs:14`, `src/Vazante.App/Installer.cs:13`\nConsulta sob demanda a release Latest em allowlist HTTPS, valida `SHA256SUMS.txt`, bloqueia Zip Slip e executa `--install --silent` preservando dados e atalho auto-Admin."
+		},
+		{
+			"id": "n4_diag", "type": "text", "x": 1000, "y": 320, "width": 440, "height": 170, "color": "2",
+			"text": "### Log Temporario Rotativo + DaVinci Resolve\n`src/Vazante.Core/DiagnosticLog.cs:17`, `src/Vazante.App/Crash.cs:10`, `src/Vazante.Core/Env.cs:9`\nGrava eventos/erros/crashes em `diagnostico/diag-AAAA-MM-DD.jsonl` com auto-exclusao em 7 dias, teto rigido de 1 MB total (256 KB/arq), scrubbing de privacidade e leitura somente-cauda (64 KB) de erros do `ResolveDebug.txt`."
+		},
+		{
+			"id": "n4_out", "type": "text", "x": 0, "y": 550, "width": 1440, "height": 170, "color": "4",
+			"text": "### Saida: Modal Ver Diagnostico + Copiar Relatorio + Limpar Log\n`src/Vazante.App/SettingsScreen.cs:11`, `src/Vazante.Core/DiagnosticLog.cs:7`\nUsuario visualiza o espaco real ocupado, abre o relatorio unificado Vazante + DaVinci pronto para copiar ou limpa tudo em 1 clique. Nenhuma copia de log externo fica retida no SSD."
+		},
+		{
+			"id": "n4_ex", "type": "text", "x": 0, "y": 980, "width": 1440, "height": 170, "color": "1",
+			"text": "## Exceções\n- `src/Vazante.Core/AppUpdater.cs:10`: rejeita URL fora da allowlist HTTPS, divergencia de SHA-256 ou entrada Zip Slip (`..`).\n- `src/Vazante.Core/DiagnosticLog.cs:17`: modo elevado isolado (`--recuperacao`) nao grava arquivos no perfil do usuario; falhas de IO nunca interrompem o app.\n- `src/Vazante.App/Crash.cs:10`: `CrashLog` limita `vazante.log` a 256 KB e mascara caminhos e usuario."
+		},
+		{
+			"id": "n4_links", "type": "text", "x": 0, "y": 1410, "width": 1440, "height": 100,
+			"text": "### Ligações\nVizinhos: [[00 Feature vazante.canvas]] · [[03 Feature Recuperacao Forense e Reparo de Midia.canvas]] · [[FUROS]] · [[Home dos Mapas]]"
+		}
+	],
+	"edges": [
+		{ "id": "e4_1", "fromNode": "n4_set", "toNode": "n4_upd", "toEnd": "arrow", "label": "clique em Atualizar" },
+		{ "id": "e4_2", "fromNode": "n4_set", "toNode": "n4_diag", "toEnd": "arrow", "label": "Ver diagnostico / Limpar log" },
+		{ "id": "e4_3", "fromNode": "n4_diag", "toNode": "n4_out", "toEnd": "arrow", "label": "relatorio higienizado + DaVinci" }
+	]
+}

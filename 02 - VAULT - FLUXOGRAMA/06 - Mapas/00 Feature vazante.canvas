@@ -1,219 +1,83 @@
 {
 	"nodes": [
+		{ "id": "g_links", "type": "group", "x": -40, "y": 2630, "width": 1980, "height": 220, "label": "Ligações" },
+		{ "id": "g_furos", "type": "group", "x": -40, "y": 2200, "width": 1980, "height": 280, "label": "Furos", "color": "1" },
+		{ "id": "g_ex", "type": "group", "x": -40, "y": 1770, "width": 1980, "height": 280, "label": "Exceções", "color": "1" },
+		{ "id": "g_out", "type": "group", "x": -40, "y": 1340, "width": 1980, "height": 280, "label": "Saída", "color": "4" },
+		{ "id": "g_steps", "type": "group", "x": -40, "y": 910, "width": 1980, "height": 280, "label": "Passos (4 Domínios de Uso Total)" },
+		{ "id": "g_in", "type": "group", "x": -40, "y": 250, "width": 1980, "height": 510, "label": "Entrada e Janela Principal", "color": "6" },
 		{
-			"id": "23a88200a84c4223",
-			"type": "group",
-			"x": -40,
-			"y": 2630,
-			"width": 1520,
-			"height": 220,
-			"label": "Ligações"
+			"id": "n_hdr", "type": "text", "x": 0, "y": 0, "width": 1900, "height": 170,
+			"text": "# 00 Feature vazante (Uso Total v5.3.0)\nFeature: vazante\nO que responde: Fluxo mestre completo do aplicativo desktop WPF (.NET 8) Vazante: entrada auto-Admin em janela unica, 10 areas operacionais, limpeza segura com quarentena reversivel, recuperacao forense de SD/HDD ate 64 GB, reparo nativo de videos 4K corrompidos e log temporario rotativo com coleta do DaVinci Resolve.\nFonte: codigo contra **7474e40** (4 itens do inventario, 117 testes unitarios e 1.500 verificacoes de UI)."
 		},
 		{
-			"id": "d76dff43547d42f2",
-			"type": "group",
-			"x": -40,
-			"y": 2200,
-			"width": 1520,
-			"height": 280,
-			"label": "Furos",
-			"color": "1"
+			"id": "n_prog", "type": "text", "x": 0, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### entrada: src/Vazante.App/Program.cs\n`src/Vazante.App/Program.cs:12`, `src/Vazante.Core/Startup.cs:9`\nPonto de entrada STAThread. Decide `--install`/`--uninstall`, auxiliares UAC (`--limpar-sobras`, `--excluir-admin`), auto-elevacao `--modo-completo` em janela unica, trava `OpLock`, `DiagnosticLog.Prune()` e `CrashLog.Hook`."
 		},
 		{
-			"id": "ca0858bd71914df6",
-			"type": "group",
-			"x": -40,
-			"y": 1770,
-			"width": 1520,
-			"height": 280,
-			"label": "Exceções",
-			"color": "1"
+			"id": "n_notify", "type": "text", "x": 500, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### tela: Notify\n`src/Vazante.App/Crash.cs:47`\nJanela modal propria usada por `CrashLog.Hook` em falhas inesperadas e por `Program.Main` quando outra instancia ja segura o mutex `OpLock`."
 		},
 		{
-			"id": "7d27c9a57b964b7b",
-			"type": "group",
-			"x": -40,
-			"y": 1340,
-			"width": 1520,
-			"height": 280,
-			"label": "Saída",
-			"color": "4"
+			"id": "n_setup", "type": "text", "x": 1000, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### tela: SetupWindow\n`src/Vazante.App/SetupWindow.cs:14`, `src/Vazante.App/Installer.cs:13`\nInstalador e desinstalador grafico proprio (e `--silent`). Instala no perfil do usuario, configura atalho com `EnableShortcutRunAsAdmin` + `--modo-completo` e registra no Uninstall."
 		},
 		{
-			"id": "7944359d6c264f18",
-			"type": "group",
-			"x": -40,
-			"y": 910,
-			"width": 1520,
-			"height": 280,
-			"label": "Passos"
+			"id": "n_shell", "type": "text", "x": 0, "y": 550, "width": 940, "height": 170, "color": "6",
+			"text": "### tela: Shell (Janela Principal Unica)\n`src/Vazante.App/Shell.cs:19`, `src/Vazante.App/Shell.Chrome.cs:20`, `src/Vazante.App/Shell.Dialogs.cs:19`, `src/Vazante.App/Screen.Work.cs:10`\nNavegacao lateral com 9 areas + Configuracoes no topo, 5 temas WCAG AA (`AppTheme`), 5 idiomas (`Strings`), dialogos proprios (zero MessageBox/OpenFileDialog), seletor Explorer (`PickFolder`/`PickFile`) e progresso continuo (`OperateRich`)."
 		},
 		{
-			"id": "69de0e4516114e96",
-			"type": "group",
-			"x": -40,
-			"y": 250,
-			"width": 1520,
-			"height": 510,
-			"label": "Entrada",
-			"color": "6"
+			"id": "n_dom1", "type": "text", "x": 0, "y": 980, "width": 440, "height": 170,
+			"text": "### 1. Armazenamento, Limpeza, Lixeira e Organizar\n`src/Vazante.App/OverviewScreen.cs:9`, `src/Vazante.App/StorageScreen.cs:10`, `src/Vazante.App/CleanupScreen.cs:10`, `src/Vazante.App/RecycleScreen.cs:8`, `src/Vazante.App/OrganizeScreen.cs:8`\nTreemap interativo, navegador Explorer + `StorageAdvisor`, `SmartCleanup`, `VersionAndStaleScanner`, Lixeira e Organizar com Desfazer. Detalhe em [[01 Feature Armazenamento e Limpeza.canvas]]."
 		},
 		{
-			"id": "91fb4d9e911840e2",
-			"type": "text",
-			"x": 0,
-			"y": 0,
-			"width": 1440,
-			"height": 170,
-			"text": "# 00 Feature vazante\nFeature: vazante\nO que responde: Aplicativo desktop WPF (.NET 8) de limpeza segura com quarentena reversivel, gestao de programas, controle de processos e recuperacao forense de dados (NTFS, exFAT, FAT32, RAW/formatado, VSS).\nFonte: código contra **767a5cc** (4 itens do inventário)."
+			"id": "n_dom2", "type": "text", "x": 490, "y": 980, "width": 440, "height": 170,
+			"text": "### 2. Programas, Desempenho e Atividade\n`src/Vazante.App/ProgramsScreen.cs:14`, `src/Vazante.App/PerformanceScreen.cs:12`, `src/Vazante.App/ActivityScreen.cs:8`\nDesinstalacao profunda com `DeepUninstall` + `RegBackup`, controle de processos anti-BSOD (`ProcessControl`) e auditoria CSV (`ActivityLog`). Detalhe em [[02 Feature Programas Desempenho e Atividade.canvas]]."
 		},
 		{
-			"id": "9d5df566863c43d0",
-			"type": "text",
-			"x": 0,
-			"y": 320,
-			"width": 440,
-			"height": 170,
-			"text": "### entrada: src/Vazante.App/Program.cs\n`src/Vazante.App/Program.cs:12`\nPonto de entrada STAThread. Decide fluxo de instalacao (`--install`/`--uninstall`), auxiliares elevados (`--limpar-sobras`, `--excluir-admin`), sandbox (`VAZANTE_SANDBOX`), trava unica `OpLock` e modo elevado (`Startup.Decide`).",
-			"color": "6"
+			"id": "n_dom3", "type": "text", "x": 980, "y": 980, "width": 440, "height": 170, "color": "5",
+			"text": "### 3. Recuperacao Forense e Reparo de Midia\n`src/Vazante.App/RecoveryScreen.cs:16`, `src/Vazante.App/RecoveryScreen.Repair.cs:11`, `src/Vazante.Core/CorruptedMediaRepairer.cs:8`\nLeitura somente-leitura NTFS/exFAT/FAT32/RAW/VSS ate 64 GB, ponte 1-clique pos-SD e reparo 4K XAVC/AAC/HEVC/faststart/JPEG/PNG/WAV/PDF. Detalhe em [[03 Feature Recuperacao Forense e Reparo de Midia.canvas]]."
 		},
 		{
-			"id": "221d97455dd24815",
-			"type": "text",
-			"x": 500,
-			"y": 320,
-			"width": 440,
-			"height": 170,
-			"text": "### tela: Notify\n`src/Vazante.App/Crash.cs:57`\nJanela modal propria sem borda usada por `CrashLog.Hook` em falhas inesperadas e por `Program.Main` quando ja ha outra instancia aberta.",
-			"color": "6"
+			"id": "n_dom4", "type": "text", "x": 1470, "y": 980, "width": 430, "height": 170, "color": "2",
+			"text": "### 4. Configuracoes, Atualizacao e Diagnostico\n`src/Vazante.App/SettingsScreen.cs:11`, `src/Vazante.Core/AppUpdater.cs:8`, `src/Vazante.Core/DiagnosticLog.cs:17`\nTemas, idioma, verificacao de release GitHub com SHA-256 e log temporario rotativo (7 dias / max 1 MB) com coleta somente-leitura do DaVinci. Detalhe em [[04 Feature Configuracoes Atualizacao e Diagnostico.canvas]]."
 		},
 		{
-			"id": "8b0ee7564dc64de4",
-			"type": "text",
-			"x": 1000,
-			"y": 320,
-			"width": 440,
-			"height": 170,
-			"text": "### tela: SetupWindow\n`src/Vazante.App/SetupWindow.cs:14`\nInstalador e desinstalador grafico proprio. Aciona `Installer.Install` e `Installer.Uninstall` com acoes injetaveis para testes fora do perfil real.",
-			"color": "6"
+			"id": "n_out1", "type": "text", "x": 0, "y": 1410, "width": 600, "height": 170, "color": "4",
+			"text": "### Quarentena reversivel, diarios e atividade\n`src/Vazante.Core/Journal.cs:7`, `src/Vazante.Core/Batches.cs:3`, `src/Vazante.Core/Activity.cs:7`\nTodo movimento destrutivo grava intencao antes de agir; lotes podem ser restaurados ou excluidos com 2a confirmacao. Historico exporta CSV com protecao contra formula injection."
 		},
 		{
-			"id": "5099ad51bdeb44d9",
-			"type": "text",
-			"x": 0,
-			"y": 550,
-			"width": 440,
-			"height": 170,
-			"text": "### tela: Shell\n`src/Vazante.App/Shell.cs:19`, `src/Vazante.App/Shell.Dialogs.cs:187`, `src/Vazante.App/SettingsScreen.cs:11`, `src/Vazante.App/AppTheme.cs:17`\nJanela principal com marca 4.0 de 3 HDs empilhados, trilho de 10 areas, 5 temas WCAG AA (Obsidiana Cobalto padrao), idioma, menus de contexto e seletor Escolher pasta estilo Windows Explorer (Acesso rapido, Unidades, breadcrumb/endereco editavel, filtro e Nova pasta).",
-			"color": "6"
+			"id": "n_out2", "type": "text", "x": 650, "y": 1410, "width": 600, "height": 170, "color": "4",
+			"text": "### Arquivos recuperados e copias reparadas nao-destrutivas\n`src/Vazante.Core/Recovery.cs:7`, `src/Vazante.Core/CorruptedMediaRepairer.cs:18`\nRecuperacao grava sempre em volume diferente da origem (preservando o SD/HD intacto). Reparo nunca altera o original: grava copia nova `*_reparado` ou `*_limpo`."
 		},
 		{
-			"id": "e2472a3211f74d3a",
-			"type": "text",
-			"x": 0,
-			"y": 980,
-			"width": 440,
-			"height": 170,
-			"text": "### Motor seguro de limpeza, armazenamento, programas, processos e atualizacao\n`src/Vazante.Core/Journal.cs:7`, `src/Vazante.Core/Batches.cs:18`, `src/Vazante.Core/FileOps.cs:27`, `src/Vazante.Core/SmartCleanup.cs:8`, `src/Vazante.Core/StorageAdvisor.cs:42`, `src/Vazante.Core/DeepUninstall.cs:20`, `src/Vazante.Core/ProcessControl.cs:15`, `src/Vazante.Core/AppUpdater.cs:31`\nRegistra diario antes de mover para quarentena, executa operacoes Explorer seguras (Mover, Renomear, Lixeira), descobre caches inteligentes de apps/sites/GPU/Dev, classifica importancia no Armazenamento, limpa sobras com elevacao UAC opcional e backup `.reg` (`src/Vazante.Core/RegBackup.cs:10`), gerencia processos com guarda anti-BSOD e verifica atualizacoes sob demanda via GitHub Releases com SHA-256."
+			"id": "n_out3", "type": "text", "x": 1300, "y": 1410, "width": 600, "height": 170, "color": "4",
+			"text": "### Diagnostico temporario com teto rigido (sem acumulo)\n`src/Vazante.Core/DiagnosticLog.cs:17`, `src/Vazante.Core/Env.cs:9`\nAuto-exclusao apos 7 dias e teto total de 1 MB em `diagnostico/`, com caminhos e usuario mascarados e coleta somente-cauda de erros do DaVinci Resolve."
 		},
 		{
-			"id": "a1b2c3d4e5f60708",
-			"type": "text",
-			"x": 500,
-			"y": 980,
-			"width": 440,
-			"height": 170,
-			"text": "### Motor forense de recuperacao e RAW\n`src/Vazante.Core/Recovery.cs:5`, `src/Vazante.Core/FileCarver.cs:7`, `src/Vazante.Core/FormatRemnants.cs:11`, `src/Vazante.Core/ShadowCopies.cs:11`\nLe volumes em modo somente leitura (`src/Vazante.Core/Native.cs:13`), executa NTFS/exFAT/FAT32, carving 512 B em blocos de 4 MB, remanescentes MFT, deteccao TRIM e copias de sombra VSS."
+			"id": "n_ex", "type": "text", "x": 0, "y": 1840, "width": 1900, "height": 170, "color": "1",
+			"text": "## Exceções e Guardas Invariantes\n- `src/Vazante.Core/OpLock.cs:3`: `BusyException` impede duas operacoes simultaneas.\n- `src/Vazante.Core/Journal.cs:14`: `JournalException` aborta o lote se o diario falhar antes de mover.\n- `src/Vazante.Core/Native.cs:11`: `LinkException` bloqueia destino ou caminho com junction/symlink.\n- `src/Vazante.Core/DiagnosticLog.cs:17`: `DiagnosticLog.Scrub` mascara caminhos pessoais e usuario em todo log e crash."
 		},
 		{
-			"id": "21e6016ea2e84d6d",
-			"type": "text",
-			"x": 0,
-			"y": 1410,
-			"width": 440,
-			"height": 170,
-			"text": "### Quarentena reversivel, diario e historico\n`src/Vazante.Core/Activity.cs:7`, `src/Vazante.Core/RecycleBin.cs:11`, `src/Vazante.Core/Organizer.cs:7`\nPersiste lotes reversiveis no `DataDir` do usuario, exporta auditoria CSV sem formula injection e grava arquivos recuperados sempre em volume diferente da origem.",
-			"color": "4"
+			"id": "n_furos", "type": "text", "x": 0, "y": 2270, "width": 1900, "height": 170, "color": "1",
+			"text": "### Furos desta feature\nNenhum furo aberto em [[FUROS]]. Validado por 117 testes unitarios (`Vazante.Tests`), 1.500 verificacoes de UI (`Vazante.UiTests`), auditoria `Fiscal Auditor Global` e prova real em 23,17 GB de videos 4K."
 		},
 		{
-			"id": "b1ca8499fd7142f6",
-			"type": "text",
-			"x": 0,
-			"y": 1840,
-			"width": 440,
-			"height": 170,
-			"text": "## Exceções\n- `src/Vazante.Core/OpLock.cs:3`: `BusyException` impede duas operacoes destrutivas simultaneas.\n- `src/Vazante.Core/Journal.cs:14`: `JournalException` aborta o lote se o diario falhar antes de mover.\n- `src/Vazante.Core/Native.cs:11`: `LinkException` bloqueia destino com symlink/reparse point.\n- `src/Vazante.App/Crash.cs:17`: `CrashLog.Scrub` mascara caminhos e usuario antes de gravar `vazante.log`.",
-			"color": "1"
-		},
-		{
-			"id": "042a8bf98b3f4240",
-			"type": "text",
-			"x": 0,
-			"y": 2270,
-			"width": 440,
-			"height": 170,
-			"text": "### Furos desta feature\nNenhum furo aberto em [[FUROS]]. Validado por 91 testes unitarios (`Vazante.Tests`) e 1.413 verificacoes de UI (`Vazante.UiTests`).",
-			"color": "1"
-		},
-		{
-			"id": "ddd7ccabbe124825",
-			"type": "text",
-			"x": 0,
-			"y": 2700,
-			"width": 1440,
-			"height": 110,
-			"text": "### Ligações\nVizinhos: [[FUROS]] · [[Home dos Mapas]]"
+			"id": "n_links", "type": "text", "x": 0, "y": 2700, "width": 1900, "height": 110,
+			"text": "### Ligações\nVizinhos: [[01 Feature Armazenamento e Limpeza.canvas]] · [[02 Feature Programas Desempenho e Atividade.canvas]] · [[03 Feature Recuperacao Forense e Reparo de Midia.canvas]] · [[04 Feature Configuracoes Atualizacao e Diagnostico.canvas]] · [[FUROS]] · [[Home dos Mapas]]"
 		}
 	],
 	"edges": [
-		{
-			"id": "9a1c4e7b2d5f8011",
-			"fromNode": "9d5df566863c43d0",
-			"toNode": "5099ad51bdeb44d9",
-			"toEnd": "arrow",
-			"label": "abre janela principal"
-		},
-		{
-			"id": "9a1c4e7b2d5f8012",
-			"fromNode": "9d5df566863c43d0",
-			"toNode": "8b0ee7564dc64de4",
-			"toEnd": "arrow",
-			"label": "install ou uninstall"
-		},
-		{
-			"id": "9a1c4e7b2d5f8013",
-			"fromNode": "9d5df566863c43d0",
-			"toNode": "221d97455dd24815",
-			"toEnd": "arrow",
-			"label": "outra instancia ou erro"
-		},
-		{
-			"id": "4bf7ddf421254e7b",
-			"fromNode": "5099ad51bdeb44d9",
-			"toNode": "e2472a3211f74d3a",
-			"toEnd": "arrow",
-			"label": "limpeza, programas e processos"
-		},
-		{
-			"id": "4bf7ddf421254e7c",
-			"fromNode": "5099ad51bdeb44d9",
-			"toNode": "a1b2c3d4e5f60708",
-			"toEnd": "arrow",
-			"label": "recuperacao elevada"
-		},
-		{
-			"id": "61e8f9c2a6b946fa",
-			"fromNode": "e2472a3211f74d3a",
-			"toNode": "21e6016ea2e84d6d",
-			"toEnd": "arrow",
-			"label": "diario e quarentena"
-		},
-		{
-			"id": "61e8f9c2a6b946fb",
-			"fromNode": "a1b2c3d4e5f60708",
-			"toNode": "21e6016ea2e84d6d",
-			"toEnd": "arrow",
-			"label": "restaura em outro volume"
-		}
+		{ "id": "e1", "fromNode": "n_prog", "toNode": "n_shell", "toEnd": "arrow", "label": "abre janela principal (--modo-completo)" },
+		{ "id": "e2", "fromNode": "n_prog", "toNode": "n_setup", "toEnd": "arrow", "label": "install ou uninstall" },
+		{ "id": "e3", "fromNode": "n_prog", "toNode": "n_notify", "toEnd": "arrow", "label": "outra instancia ou crash" },
+		{ "id": "e4", "fromNode": "n_shell", "toNode": "n_dom1", "toEnd": "arrow", "label": "visao geral, disco, limpeza, lixeira, organizar" },
+		{ "id": "e5", "fromNode": "n_shell", "toNode": "n_dom2", "toEnd": "arrow", "label": "programas, desempenho, atividade" },
+		{ "id": "e6", "fromNode": "n_shell", "toNode": "n_dom3", "toEnd": "arrow", "label": "recuperacao SD e reparo corrompidos" },
+		{ "id": "e7", "fromNode": "n_shell", "toNode": "n_dom4", "toEnd": "arrow", "label": "configuracoes, update, diagnostico" },
+		{ "id": "e8", "fromNode": "n_dom1", "toNode": "n_out1", "toEnd": "arrow", "label": "diario + quarentena" },
+		{ "id": "e9", "fromNode": "n_dom2", "toNode": "n_out1", "toEnd": "arrow", "label": "backup .reg + atividade" },
+		{ "id": "e10", "fromNode": "n_dom3", "toNode": "n_out2", "toEnd": "arrow", "label": "restaura outro volume + *_reparado" },
+		{ "id": "e11", "fromNode": "n_dom4", "toNode": "n_out3", "toEnd": "arrow", "label": "log rotativo 7d/1MB + DaVinci" }
 	]
 }

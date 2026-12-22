@@ -9,3 +9,6 @@ artifacts/
 *.key
 *.pem
 *.pfx
+.cerebro/
+processos/resultados/
+04 - VAULT - MEMORIAS-E-HISTORICO/

@@ -1,0 +1,51 @@
+{
+	"nodes": [
+		{ "id": "g1_links", "type": "group", "x": -40, "y": 1770, "width": 1980, "height": 200, "label": "Ligações" },
+		{ "id": "g1_ex", "type": "group", "x": -40, "y": 1340, "width": 1980, "height": 280, "label": "Exceções", "color": "1" },
+		{ "id": "g1_out", "type": "group", "x": -40, "y": 910, "width": 1980, "height": 280, "label": "Saída e Persistência", "color": "4" },
+		{ "id": "g1_steps", "type": "group", "x": -40, "y": 250, "width": 1980, "height": 510, "label": "Fluxo das 5 Telas de Disco e Limpeza", "color": "6" },
+		{
+			"id": "n1_hdr", "type": "text", "x": 0, "y": 0, "width": 1900, "height": 170,
+			"text": "# 01 Feature Armazenamento e Limpeza\nFeature: Armazenamento, Limpeza Inteligente, Versoes Duplicadas, Lixeira e Organizar\nO que responde: Como o usuario visualiza o uso real do disco no Treemap, navega pastas estilo Windows Explorer com veredito Posso apagar?, limpa caches de apps/sites e copias antigas de IA em quarentena reversivel, esvazia a Lixeira e organiza pastas com Desfazer."
+		},
+		{
+			"id": "n1_ov", "type": "text", "x": 0, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### Visao Geral e Treemap\n`src/Vazante.App/OverviewScreen.cs:9`, `src/Vazante.App/Treemap.cs:15`, `src/Vazante.Core/Categories.cs:9`\nFaixa de capacidade por unidade, mapa de blocos proporcional por categoria e painel Da para liberar. Clique em um bloco abre Armazenamento filtrado naquela area."
+		},
+		{
+			"id": "n1_st", "type": "text", "x": 490, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### Armazenamento estilo Explorer\n`src/Vazante.App/StorageScreen.cs:10`, `src/Vazante.Core/StorageAdvisor.cs:44`, `src/Vazante.Core/FileOps.cs:26`\nNavegacao Voltar/Avancar/Subir, barra de endereco editavel, icones de pasta e selos de extensao, colunas arrastaveis, classificacao de importancia, multi-selecao, menu de contexto e exclusao UAC."
+		},
+		{
+			"id": "n1_cl", "type": "text", "x": 980, "y": 320, "width": 440, "height": 170, "color": "6",
+			"text": "### Limpeza Inteligente e Versoes Antigas\n`src/Vazante.App/CleanupScreen.cs:10`, `src/Vazante.Core/SmartCleanup.cs:8`, `src/Vazante.Core/VersionAndStaleScanner.cs:14`\nVarre caches de navegadores/sites/Electron/GPU/DevTools com risco Safe/Review, detecta projetos duplicados de IA e instaladores antigos mantendo sempre a versao mais recente intacta."
+		},
+		{
+			"id": "n1_rc", "type": "text", "x": 1470, "y": 320, "width": 430, "height": 170, "color": "6",
+			"text": "### Lixeira e Organizar Pastas\n`src/Vazante.App/RecycleScreen.cs:8`, `src/Vazante.Core/RecycleBin.cs:11`, `src/Vazante.App/OrganizeScreen.cs:8`, `src/Vazante.Core/Organizer.cs:7`\nLixeira le `$I`/`$R` de todas as unidades com restauracao sem sobrescrever; Organizar agrupa arquivos soltos por categoria e permite Desfazer completo pelo diario."
+		},
+		{
+			"id": "n1_batch", "type": "text", "x": 0, "y": 550, "width": 940, "height": 170,
+			"text": "### Motor de Lotes Reversiveis (Diario antes de Mover)\n`src/Vazante.Core/Batches.cs:3`, `src/Vazante.Core/Journal.cs:17`, `src/Vazante.App/BatchRows.cs:8`\nRegistra `intencao` com flush no disco antes de mover cada item para `_VAZANTE-QUARENTENA`, reconcilia lotes interrompidos e exige 2a confirmacao com contagem e tamanho exatos para exclusao definitiva."
+		},
+		{
+			"id": "n1_out", "type": "text", "x": 0, "y": 980, "width": 1900, "height": 170, "color": "4",
+			"text": "### Saida: Quarentena na mesma unidade + Historico de Atividade\n`src/Vazante.Core/Env.cs:9`, `src/Vazante.Core/Activity.cs:7`\nMovimentacao atomica na mesma unidade (nunca copia+apaga entre volumes), registro em `diarios/<lote>.jsonl` e linha auditavel em `atividade.jsonl`."
+		},
+		{
+			"id": "n1_ex", "type": "text", "x": 0, "y": 1410, "width": 1900, "height": 170, "color": "1",
+			"text": "## Exceções\n- `src/Vazante.Core/KnownLocations.cs:7`: bloqueia pastas criticas do Windows/DriverStore na quarentena direta e no Organizar.\n- `src/Vazante.Core/FileOps.cs:10`: recusa nomes invalidos, mover pasta para si mesma e bloqueia exclusao de caminhos fatais.\n- `src/Vazante.Core/Journal.cs:14`: linha corrompida marca lote como suspeito (somente leitura) sem derrubar a lista."
+		},
+		{
+			"id": "n1_links", "type": "text", "x": 0, "y": 1840, "width": 1900, "height": 100,
+			"text": "### Ligações\nVizinhos: [[00 Feature vazante.canvas]] · [[02 Feature Programas Desempenho e Atividade.canvas]] · [[FUROS]] · [[Home dos Mapas]]"
+		}
+	],
+	"edges": [
+		{ "id": "e1_1", "fromNode": "n1_ov", "toNode": "n1_st", "toEnd": "arrow", "label": "clique no bloco Treemap" },
+		{ "id": "e1_2", "fromNode": "n1_st", "toNode": "n1_batch", "toEnd": "arrow", "label": "quarentena direta" },
+		{ "id": "e1_3", "fromNode": "n1_cl", "toNode": "n1_batch", "toEnd": "arrow", "label": "limpar caches / duplicados" },
+		{ "id": "e1_4", "fromNode": "n1_rc", "toNode": "n1_batch", "toEnd": "arrow", "label": "organizar / desfazer" },
+		{ "id": "e1_5", "fromNode": "n1_batch", "toNode": "n1_out", "toEnd": "arrow", "label": "diario + quarentena + atividade" }
+	]
+}
