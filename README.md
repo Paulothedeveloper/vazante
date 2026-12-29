@@ -1,6 +1,6 @@
 # Vazante
 
-[English](README.en.md) | [Privacidade](PRIVACY.md) | [Mudanças](CHANGELOG.md) | [Licença](LICENSE)
+[English](README.en.md) | [Privacidade](PRIVACY.md) | [Mudanças](CHANGELOG.md) | [Licença](LICENSE) | [Página do produto](https://paulocodex.com/vazante)
 
 Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR, inglês, espanhol, francês e alemão.
 
