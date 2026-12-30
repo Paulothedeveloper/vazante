@@ -1,0 +1,143 @@
+{
+	"nodes": [
+		{
+			"id": "cab",
+			"type": "text",
+			"x": 0,
+			"y": -260,
+			"width": 1700,
+			"height": 220,
+			"text": "MAPA MÍNIMO AUTOMÁTICO de vazante\norigem: automatico\ngerado do commit 29a6f273fcb2 por leitura de arquivos, sem executar nada\nIsto NÃO é um mapa revisado: mostra só o que os manifestos e os nomes de pasta provam. Substitua por mapas desenhados por feature (fluxo feature) e apague este.",
+			"color": "2"
+		},
+		{
+			"id": "g-e",
+			"type": "group",
+			"x": 0,
+			"y": 0,
+			"width": 560,
+			"height": 220,
+			"label": "Entrada"
+		},
+		{
+			"id": "t-e",
+			"type": "text",
+			"x": 20,
+			"y": 40,
+			"width": 520,
+			"height": 160,
+			"text": "PONTO DE ENTRADA  (seção com confiança baixa)\nponto de entrada não detectado"
+		},
+		{
+			"id": "g-p",
+			"type": "group",
+			"x": 580,
+			"y": 0,
+			"width": 560,
+			"height": 342,
+			"label": "Passos"
+		},
+		{
+			"id": "t-p",
+			"type": "text",
+			"x": 600,
+			"y": 40,
+			"width": 520,
+			"height": 282,
+			"text": "ESTRUTURA DE PASTAS  (seção com confiança alta)\nsrc/  (75 arquivos)\ntests/  (15 arquivos)\ndocs/  (4 arquivos)\nprocessos/  (4 arquivos)\ndesign/  (1 arquivos)\n10 arquivos soltos na raiz"
+		},
+		{
+			"id": "g-s",
+			"type": "group",
+			"x": 1160,
+			"y": 0,
+			"width": 560,
+			"height": 238,
+			"label": "Saída"
+		},
+		{
+			"id": "t-s",
+			"type": "text",
+			"x": 1180,
+			"y": 40,
+			"width": 520,
+			"height": 178,
+			"text": "STACK DETECTADA E COMANDOS  (seção com confiança alta)\nstack: .NET (confiança alta)\ncomando: dotnet test  [arquivo .csproj] (confiança média)"
+		},
+		{
+			"id": "g-x",
+			"type": "group",
+			"x": 0,
+			"y": 560,
+			"width": 1700,
+			"height": 260,
+			"label": "Exceções"
+		},
+		{
+			"id": "t-x",
+			"type": "text",
+			"x": 20,
+			"y": 600,
+			"width": 820,
+			"height": 200,
+			"text": "O QUE ESTE MAPA NÃO SABE\nnenhum fluxo de negócio, nenhuma tela, nenhuma regra: só a forma do repositório.\nSeção com confiança baixa é palpite por nome de arquivo ou ausência de manifesto.\nA cobertura deste projeto é medida contra o que os detectores acham no código e vai ficar baixa até alguém mapear."
+		},
+		{
+			"id": "t-c",
+			"type": "text",
+			"x": 860,
+			"y": 600,
+			"width": 820,
+			"height": 200,
+			"text": "CONFIANÇA POR SEÇÃO\nestrutura de pastas: alta\nstack: alta\nponto de entrada: baixa\ncomandos de teste e build: media",
+			"color": "5"
+		},
+		{
+			"id": "g-f",
+			"type": "group",
+			"x": 0,
+			"y": 840,
+			"width": 820,
+			"height": 200,
+			"label": "Furos"
+		},
+		{
+			"id": "t-f",
+			"type": "text",
+			"x": 20,
+			"y": 880,
+			"width": 780,
+			"height": 120,
+			"text": "Furos do projeto ficam em [[FUROS]]. Nenhum furo foi inventado por este mapa."
+		},
+		{
+			"id": "g-l",
+			"type": "group",
+			"x": 840,
+			"y": 840,
+			"width": 860,
+			"height": 200,
+			"label": "Ligações"
+		},
+		{
+			"id": "t-l",
+			"type": "text",
+			"x": 860,
+			"y": 880,
+			"width": 820,
+			"height": 120,
+			"text": "Veja [[FUROS]] e [[Home dos Mapas]]."
+		}
+	],
+	"edges": [],
+	"metadata": {
+		"origem": "automatico",
+		"gerado_em_commit": "29a6f273fcb248b44db73ed113de69083a10f3d4",
+		"confianca": {
+			"estrutura": "alta",
+			"stack": "alta",
+			"entrada": "baixa",
+			"comandos": "media"
+		}
+	}
+}
