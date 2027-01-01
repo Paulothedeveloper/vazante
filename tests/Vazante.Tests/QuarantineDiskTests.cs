@@ -116,6 +116,28 @@ static class QuarantineDiskTests
             Assert.True(Batches.CopyContent(file.FullName, copy) is not null);
             Assert.Equal("12345", File.ReadAllText(copy));
             Assert.True(!Public(copy), "copia legivel por todos antes de ser restrita");
+
+            // Trocar o arquivo durante a copia tem de ser recusado: quem tenta sem parar nunca consegue.
+            var big = new FileInfo(s.File(@"cache\grande", new string('x', 32 << 20)));
+            // Objeto novo: o mesmo FileSecurity, ja gravado uma vez, nao grava de novo.
+            var bigAcl = new FileSecurity();
+            bigAcl.SetSecurityDescriptorSddlForm(acl.GetSecurityDescriptorSddlForm(AccessControlSections.Access), AccessControlSections.Access);
+            big.SetAccessControl(bigAcl);
+            var target = Path.Combine(open.FullName, "grande.vzparcial");
+            var (done, swapped, tries) = (false, false, 0);
+            var thief = Task.Run(() =>
+            {
+                while (!Volatile.Read(ref done))
+                    try { if (File.Exists(target)) { tries++; File.Move(target, target + "-roubado"); swapped = true; return; } }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            });
+            try { Assert.True(Batches.CopyContent(big.FullName, target) is not null, "arquivo grande precisa estar restrito"); }
+            finally { Volatile.Write(ref done, true); thief.Wait(); }
+            // Depois da copia o arquivo fica livre; so importa que, se saiu, saiu completo e fechado.
+            var final = swapped ? target + "-roubado" : target;
+            Assert.True(tries > 0, "ninguem tentou trocar durante a copia");
+            Assert.Equal(big.Length, new FileInfo(final).Length);
+            Assert.True(!Public(final));
         });
 
         test("outro disco: a pasta do lote nao pode ser trocada durante a operacao", s =>

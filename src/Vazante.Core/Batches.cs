@@ -141,7 +141,8 @@ public sealed class Batches(Env env)
         var closed = new FileSecurity();
         closed.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         closed.AddAccessRule(new(me.User!, FileSystemRights.FullControl, AccessControlType.Allow));
-        new FileInfo(to).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 1, FileOptions.None, closed).Dispose();
+        // Aberto ate o fim da copia e sem FileShare.Delete: ninguem apaga nem troca o arquivo antes do conteudo entrar.
+        using var pinned = new FileInfo(to).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.ReadWrite, 1, FileOptions.None, closed);
         // Sobrescrever mantem as permissoes do arquivo que ja existe.
         File.Copy(from, to, overwrite: true);
         var own = new FileSecurity();
