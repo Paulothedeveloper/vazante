@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Vazante.Core;
 
 /// <summary>Quarentena em outro disco e limpeza de cache que pula repositorio git e pasta em uso.</summary>
@@ -59,7 +61,10 @@ static class QuarantineDiskTests
             Assert.Equal(2, Meter.Files(kept).Count());
             Assert.True(new DirectoryInfo(kept).GetAccessControlProtected(), "lote no outro disco visivel so para o usuario");
             Assert.Equal(BatchState.InQuarantine, batches.Load(result.BatchId).State);
-            Assert.Equal(8L, Batches.QuarantineBytes(batches.List([s.Vol, Other(s)])));
+            var all = batches.List([s.Vol, Other(s)]);
+            Assert.Equal(8L, Batches.QuarantineBytes(all));
+            Assert.Equal(8L, Batches.QuarantineBytes(all, Other(s)));
+            Assert.Equal(0L, Batches.QuarantineBytes(all, s.Vol + "\\"));
 
             Assert.Equal(2, batches.UndoAsync(result.BatchId).Result.Done);
             Assert.Equal("12345", File.ReadAllText(a));
@@ -67,6 +72,36 @@ static class QuarantineDiskTests
             Assert.True((File.GetAttributes(ro) & FileAttributes.ReadOnly) != 0);
             Assert.Equal(BatchState.Restored, batches.Load(result.BatchId).State);
             Assert.True(!Directory.Exists(kept));
+        });
+
+        test("outro disco: permissao propria do arquivo sobrevive a ida e a volta", s =>
+        {
+            var file = new FileInfo(s.File(@"cache\segredo", "12345"));
+            var me = WindowsIdentity.GetCurrent().User!;
+            var acl = new FileSecurity();
+            acl.SetAccessRuleProtection(true, false);
+            acl.AddAccessRule(new(me, FileSystemRights.FullControl, AccessControlType.Allow));
+            file.SetAccessControl(acl);
+            string Sddl(string p) => new FileInfo(p).GetAccessControl(AccessControlSections.Access).GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+            var before = Sddl(file.FullName);
+            var batches = new Batches(TwoDisks(s));
+            var lote = batches.QuarantineAsync(Files(s, file.FullName)).Result.BatchId;
+            Assert.Equal(before, Sddl(Meter.Files(Other(s)).Single().Path));
+            Assert.Equal(1, batches.UndoAsync(lote).Result.Done);
+            Assert.Equal(before, Sddl(file.FullName));
+        });
+
+        test("outro disco: a pasta do lote nao pode ser trocada durante a operacao", s =>
+        {
+            var refused = false;
+            var parent = Path.Combine(Other(s), Env.QuarantineName);
+            var result = new Batches(TwoDisks(s)).QuarantineAsync(Files(s, s.File(@"cache\a", "12345")), new Now(_ =>
+            {
+                try { Directory.Move(parent, parent + "-trocada"); }
+                catch (IOException) { refused = true; }
+            })).Result;
+            Assert.True(refused && result.Done == 1);
+            Directory.Move(parent, parent + "-livre");
         });
 
         test("outro disco: excluir de vez apaga a copia confirmada", s =>
@@ -107,6 +142,33 @@ static class QuarantineDiskTests
             Assert.Equal("em uso", result.Skipped.Single().Reason);
             Assert.Equal("12345", File.ReadAllText(file));
             Assert.Equal(0, Meter.Files(Other(s)).Count());
+        });
+
+        test("outro disco: arquivo trocado antes da copia e so pulado, sem pendencia eterna", s =>
+        {
+            var file = s.File(@"cache\a", "12345");
+            // Troca logo depois da intencao gravada.
+            var env = TwoDisks(s) with { OpenAppend = p => new CleanupTests.Hook(new FileStream(p, FileMode.Append), () => { File.Delete(file); File.WriteAllText(file, "novo"); }) };
+            var result = new Batches(env).QuarantineAsync(Files(s, file)).Result;
+            Assert.Equal("alterado", result.Skipped.Single().Reason);
+            Assert.Equal(ItemState.Skipped, new Batches(env).Load(result.BatchId).Items.Single().State);
+            Assert.Equal("novo", File.ReadAllText(file));
+        });
+
+        test("outro disco: nome provisorio de outra origem nunca e apagado", s =>
+        {
+            var file = s.File(@"cache\a", "12345");
+            var env = TwoDisks(s);
+            var ok = new Batches(env);
+            var lote = ok.QuarantineAsync(Files(s, file)).Result.BatchId;
+            var foreign = s.File(@"cache\a.vzparcial", "alheio");
+            Assert.Equal("conflito", ok.UndoAsync(lote).Result.Skipped.Single().Reason);
+            var broken = new Batches(env with { OpenAppend = p => new FailingStream(new FileStream(p, FileMode.Append), 1) });
+            Assert.True(broken.UndoAsync(lote).Result.Aborted);
+            ok.ReconcileAsync().Wait();
+            Assert.Equal("alheio", File.ReadAllText(foreign));
+            File.Delete(foreign);
+            Assert.Equal(1, ok.UndoAsync(lote).Result.Done);
         });
 
         // Diario falha em cada ponto do movimento (ida e volta): nunca some o unico exemplar.
@@ -161,6 +223,9 @@ static class QuarantineDiskTests
             var gone = new Batches(env with { Identify = p => PathUtil.IsInside(p, Other(s)) ? null : env.Identify(p) });
             Assert.Equal("unidade ausente", gone.UndoAsync(lote).Result.Skipped.Single().Reason);
             Assert.Equal("unidade ausente", gone.DeleteAsync(lote, 1, 5).Result.Skipped.Single().Reason);
+            // A letra da origem agora e outro disco: nao restaura nele.
+            var swapped = new Batches(env with { Identify = p => env.Identify(p) is { } id ? PathUtil.IsInside(p, Other(s)) ? id : id with { Volume = 7 } : null });
+            Assert.Equal("unidade ausente", swapped.UndoAsync(lote).Result.Skipped.Single().Reason);
             Assert.Equal(1, new Batches(env).UndoAsync(lote).Result.Done);
         });
 

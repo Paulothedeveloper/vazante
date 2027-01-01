@@ -198,14 +198,15 @@ internal abstract partial class Screen
     /// </summary>
     protected async Task<Func<string>> DiskNote(IReadOnlyList<FileEntry> files)
     {
-        var (plan, held) = await Task.Run(() =>
+        var plan = await Task.Run(() =>
         {
             var to = new Batches(Data.Env).Destinations(files);
-            return (to, to.Any(d => d.From == d.To) ? Core.Batches.QuarantineBytes(Data.Batches()) : 0);
+            var all = to.Any(d => d.From == d.To) ? Data.Batches() : [];
+            return to.Select(d => (d.From, d.To, Held: Core.Batches.QuarantineBytes(all, d.To))).ToList();
         });
         static string Drive(string root) => root.TrimEnd('\\');
         return () => string.Concat(plan.Select(d => "\n\n" + (d.From == d.To
-            ? Loc.T("q.same", Drive(d.To), Loc.Bytes(held))
+            ? Loc.T("q.same", Drive(d.To), Loc.Bytes(d.Held))
             : Loc.T("q.other", Drive(d.To), Drive(d.From)))));
     }
 

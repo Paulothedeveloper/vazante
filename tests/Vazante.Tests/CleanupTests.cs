@@ -359,7 +359,7 @@ static class CleanupTests
         });
     }
 
-    sealed class Hook(Stream inner, Action afterWrite) : Stream
+    internal sealed class Hook(Stream inner, Action afterWrite) : Stream
     {
         int writes;
         public override void Write(byte[] buffer, int offset, int count)

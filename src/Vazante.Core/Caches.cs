@@ -111,12 +111,12 @@ public static class Caches
         var blocked = new Dictionary<Folder, (int Files, long Bytes)>();
         foreach (var (file, folder) in found)
         {
+            if (def.MinAge != default && file.ModifiedUtc > limit) continue;
             if (folder.Blocked is { } by)
             {
                 var (n, bytes) = blocked.GetValueOrDefault(by);
                 blocked[by] = (n + 1, bytes + file.Size);
             }
-            else if (def.MinAge != default && file.ModifiedUtc > limit) continue;
             else if (loose.ContainsKey(file.Path)) skips.Add(new(file.Path, InUse, 1, file.Size));
             else files.Add(file);
         }

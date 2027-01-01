@@ -81,15 +81,21 @@ public sealed class Batches(Env env)
             .Select(root => (root, env.OtherDisk(root, bytes) ?? root)).ToList();
     }
 
-    /// <summary>Espaco ocupado pela quarentena, inclusive pastas sem diario.</summary>
-    public static long QuarantineBytes(IEnumerable<Batch> batches) =>
-        batches.Where(b => b.Kind == BatchKind.Quarantine).Sum(b => b.OrphanDir is { } dir ? Meter.Total(Meter.Files(dir)) : b.Bytes);
+    /// <summary>Espaco ocupado pela quarentena (so em <paramref name="root"/>, se informado), inclusive pastas sem diario.</summary>
+    public static long QuarantineBytes(IEnumerable<Batch> batches, string root = "")
+    {
+        bool Here(string path) => path.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        return batches.Where(b => b.Kind == BatchKind.Quarantine).Sum(b => b.OrphanDir is { } dir
+            ? Here(dir) ? Meter.Total(Meter.Files(dir)) : 0
+            : b.Items.Where(i => i.State == ItemState.Moved && Here(i.Move.Destino)).Sum(i => i.Move.Tamanho));
+    }
 
     /// <summary>
     /// Cria a pasta do lote no outro disco, visivel so para o usuario e o sistema (a raiz de um disco de dados costuma
-    /// ser legivel por todas as contas). False: nao deu, a quarentena fica no disco de origem.
+    /// ser legivel por todas as contas). As duas pastas ficam presas enquanto os handles viverem: outra conta com escrita na
+    /// raiz nao consegue renomear nem trocar por um link. False: nao deu, a quarentena fica no disco de origem.
     /// </summary>
-    static bool PrepareOtherDisk(string root, string lote)
+    static bool PrepareOtherDisk(string root, string lote, List<IDisposable> pins)
     {
         try
         {
@@ -100,10 +106,35 @@ public sealed class Batches(Env env)
             acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
             foreach (var who in new[] { me.User!, new(WellKnownSidType.LocalSystemSid, null), new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
                 acl.AddAccessRule(new(who, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            new DirectoryInfo(Path.Combine(parent.FullName, lote)).Create(acl);
-            return true;
+            pins.Add(Native.PinDirectory(parent.FullName));
+            var dir = new DirectoryInfo(Path.Combine(parent.FullName, lote));
+            dir.Create(acl);
+            pins.Add(Native.PinDirectory(dir.FullName));
+            // Create aceita pasta que ja existia: so serve se for nossa e fechada.
+            var real = dir.GetAccessControl();
+            var owner = real.GetOwner(typeof(SecurityIdentifier));
+            return real.AreAccessRulesProtected && (me.User!.Equals(owner) || me.Owner!.Equals(owner));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    sealed class Release(List<IDisposable> items) : IDisposable
+    {
+        public void Dispose() => items.ForEach(i => i.Dispose());
+    }
+
+    /// <summary>
+    /// A copia herda as permissoes da pasta nova; as proprias do arquivo (e a protecao contra heranca) vao junto, na ida e na
+    /// volta. Se nao der, a excecao deixa o original no lugar.
+    /// </summary>
+    static void CopyAccess(string from, string to)
+    {
+        const AccessControlSections access = AccessControlSections.Access;
+        var source = new FileInfo(from).GetAccessControl(access);
+        if (!source.AreAccessRulesProtected && source.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count == 0) return;
+        var copy = new FileSecurity();
+        copy.SetSecurityDescriptorSddlForm(source.GetSecurityDescriptorSddlForm(access), access);
+        new FileInfo(to).SetAccessControl(copy);
     }
 
     public Task<OpResult> QuarantineAsync(IReadOnlyList<FileEntry> files, IProgress<int>? progress = null, CancellationToken ct = default) => Task.Run(() =>
@@ -113,8 +144,10 @@ public sealed class Batches(Env env)
         return Run(lote, "quarentena", (journal, tally) =>
         {
             var target = Destinations(files).ToDictionary(d => d.From, d => d.To, StringComparer.OrdinalIgnoreCase);
+            var pins = new List<IDisposable>();
+            using var release = new Release(pins);
             foreach (var root in target.Where(t => t.Key != t.Value).Select(t => t.Value).Distinct().ToList())
-                if (!PrepareOtherDisk(root, lote))
+                if (!PrepareOtherDisk(root, lote, pins))
                     foreach (var from in target.Where(t => t.Value == root).Select(t => t.Key).ToList()) target[from] = from;
             var plan = files.Select(f =>
             {
@@ -241,14 +274,16 @@ public sealed class Batches(Env env)
         var back = intent.Op == "voltar";
         var source = back ? intent.DestId : intent.Id;
         var partial = to + Partial;
-        journal.Write(intent);
+        // Antes da intencao: depois dela, a reconciliacao trata o nome provisorio como nosso e o apaga.
         if (PathUtil.Exists(partial))
         {
             journal.Write(intent with { Tipo = "pulado", Motivo = "conflito" });
             tally.Skipped.Add(new(from, "conflito"));
             return;
         }
+        journal.Write(intent);
         string? reason = null;
+        var copying = false;
         FileAttributes? attributes = null;
         try
         {
@@ -256,8 +291,10 @@ public sealed class Batches(Env env)
             if (env.Identify(from) != source) reason = "alterado";
             else
             {
+                copying = true;
                 File.Copy(from, partial, overwrite: false);
                 Native.FlushToDisk(partial);
+                CopyAccess(from, partial);
                 var (original, copy) = (new FileInfo(from), new FileInfo(partial));
                 if (original.Length != copy.Length || env.Identify(partial) is not { } id) reason = "alterado";
                 else
@@ -285,8 +322,8 @@ public sealed class Batches(Env env)
             return;
         }
         // Sem o disco da copia ou sem conseguir descarta-la fica pendente, para a reconciliacao resolver.
-        var tipo = "pendente";
-        if (still && !VolumeAbsent(to, back ? intent.VolumeSerial : intent.DestId.Volume))
+        var tipo = copying || VolumeAbsent(from, source.Volume) ? "pendente" : "pulado";
+        if (copying && still && !VolumeAbsent(to, back ? intent.VolumeSerial : intent.DestId.Volume))
         {
             try { if (attributes is { } a && (a & FileAttributes.ReadOnly) != 0) File.SetAttributes(from, a); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -343,9 +380,8 @@ public sealed class Batches(Env env)
                 n++;
                 progress?.Report(n);
                 var m = item.Move;
-                // Volume atual da origem; so difere do registrado se a quarentena esta em outro disco.
-                var home = m.DestId.Volume == m.VolumeSerial ? m.VolumeSerial : env.Identify(env.VolumeRootOf(m.Origem))?.Volume;
-                if (VolumeAbsent(m.Destino, m.DestId.Volume) || home is null)
+                // A letra da origem pode ter virado outro disco: so volta para o volume de onde saiu.
+                if (VolumeAbsent(m.Destino, m.DestId.Volume) || VolumeAbsent(m.Origem, m.VolumeSerial))
                 {
                     tally.Skipped.Add(new(m.Origem, "unidade ausente"));
                     continue;
@@ -368,8 +404,8 @@ public sealed class Batches(Env env)
                     journal.Write(back with { Tipo = "pulado", Motivo = reason });
                     tally.Skipped.Add(new(m.Origem, reason));
                 }
-                else if (home == m.DestId.Volume) Step(journal, tally, back, m.Destino, m.Origem);
-                else StepAcross(journal, tally, back with { VolumeSerial = home.Value, FileId = 0 }, m.Destino, m.Origem);
+                else if (m.DestId.Volume == m.VolumeSerial) Step(journal, tally, back, m.Destino, m.Origem);
+                else StepAcross(journal, tally, back with { FileId = 0 }, m.Destino, m.Origem);
             }
         });
         if (!result.Aborted) Tidy(batch);
