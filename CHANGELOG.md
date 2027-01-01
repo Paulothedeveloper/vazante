@@ -2,6 +2,10 @@
 
 ## Não lançado
 
+- **Quarentena em outro disco:** a limpeza manda os arquivos para outro disco interno NTFS com espaço (folga de 10%, mínimo 5 GB) e libera a unidade de origem. O original só sai depois de a cópia estar gravada e identificada no diário. Sem outro disco, a confirmação e o resumo dizem que o espaço só volta ao esvaziar a quarentena e mostram o tamanho dela. Nada é apagado sozinho.
+- **Limpeza de cache não leva repositório nem pasta em uso:** pasta com `.git` (pasta ou arquivo de worktree), arquivo aberto ou processo dentro fica no lugar e aparece em **Pulados**. A conferência é refeita ao confirmar.
+- **Detecção de disco:** NVMe interno era lido como removível (byte errado do descritor).
+- **Diários grandes:** leitura linha a linha; antes o arquivo inteiro ia para a memória.
 - **Testes de regressão da camada de tela (`tests/Vazante.UiTests/Program.cs`):** quarentena abre com o lote marcado e a exclusão ligada (f6fa151), confirmação de exclusão mostra o lote em parágrafo próprio e sem estourar o diálogo (dd39b75), e o aviso de programa sem desinstalador vem antes do fabricante (6561081).
 
 ## 4.9.0 (2026-12-19)

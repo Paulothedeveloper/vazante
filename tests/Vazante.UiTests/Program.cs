@@ -2001,6 +2001,8 @@ static class Program
             return path;
         }
         var cached = new[] { Put(@"caches\temp\a.tmp", "12345"), Put(@"caches\temp\b\c.tmp", "123") };
+        var repoFile = Put(@"caches\temp\projeto\main.cs", "1234567");
+        Put(@"caches\temp\projeto\.git", "gitdir: x");
         var loose = new[] { Put(@"bagunca\foto.jpg"), Put(@"bagunca\nota.pdf"), Put(@"bagunca\sem.xyz") };
         var shell = await Open(data);
 
@@ -2014,13 +2016,21 @@ static class Program
 
         // Limpeza: previa -> quarentena -> restaurar -> quarentena -> excluir.
         await Go(shell, "cleanup");
+        await Click(shell, "cl.skipped");
+        await Until(() => shell.DialogOpen, "pulados");
+        Check("limpeza: mostra a pasta git pulada", Texts((DependencyObject)shell.Content).Any(t => t.EndsWith(@"caches\temp\projeto")) && Texts((DependencyObject)shell.Content).Contains(Loc.T("r.repositorio git")));
+        Measured(shell, "pastas puladas");
+        await Click(shell, "keep");
         await Click(shell, "cl.move");
         await Until(() => shell.DialogOpen, "dialogo");
+        Check("limpeza: avisa que o mesmo disco nao libera espaco e o tamanho da quarentena", Texts((DependencyObject)shell.Content).Any(t => t.Contains(Loc.T("q.same", sandbox, Loc.Bytes(0)))));
+        Measured(shell, "confirmacao com aviso de mesmo disco");
         await Click(shell, "keep");
         Check("limpeza: Manter nao move nada", cached.All(File.Exists));
         await Click(shell, "cl.move");
         await Confirm();
         Check("limpeza: caches foram para a quarentena", !cached.Any(File.Exists) && Directory.Exists(Path.Combine(sandbox, Env.QuarantineName)));
+        Check("limpeza: repositorio fica e o resumo diz que o espaco nao voltou", File.Exists(repoFile) && shell.Current.Notice!.Text().EndsWith(Loc.T("q.stayed", Loc.Bytes(8))), shell.Current.Notice!.Text());
         Check("limpeza: reanalise zera o medidor", MainListOrNull(shell) is null && shell.Current.Notice is { Failed: false });
         await Click(shell, "cl.quarantine");
         // Regressao f6fa151: a quarentena abre com o primeiro lote marcado e as acoes ja ligadas.

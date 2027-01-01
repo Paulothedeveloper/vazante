@@ -17,7 +17,7 @@ O Vazante roda só no seu computador. Não tem conta, telemetria nem anúncio. A
 | `idioma.txt`, `tema.txt`, `dicas.txt` | idioma, tema (escuro ou claro) e dicas já vistas |
 | `vazante.log` | erros, com caminhos, nome de usuário e do computador removidos |
 
-A quarentena fica na pasta `_VAZANTE-QUARENTENA` da própria unidade.
+A quarentena fica na pasta `_VAZANTE-QUARENTENA` de outro disco interno com espaço (legível só pela sua conta, administradores e sistema) ou, sem outro disco, da própria unidade.
 
 **Apagar:** ao desinstalar, a opção "Remover também preferências, histórico e registro de erros" (desmarcada por padrão) apaga os quatro últimos e os diários que não desfazem mais nada. A quarentena e os diários do que ainda dá para desfazer nunca são apagados.
 
@@ -27,6 +27,6 @@ Vazante runs only on your computer. No account, telemetry or ads. The only optio
 
 **It reads**, when you use the matching screen: file and folder names, sizes and dates; known cache folders; your Recycle Bin items; installed programs; processes and memory; in Recovery (as administrator), the file table of an NTFS drive.
 
-**It writes** to `%LOCALAPPDATA%\Vazante`: undo journals (`diarios`), activity history (`atividade.jsonl`), language, theme and seen tips (`idioma.txt`, `tema.txt`, `dicas.txt`) and an error log with paths, user and computer names removed (`vazante.log`). Quarantined files stay in `_VAZANTE-QUARENTENA` on their own drive.
+**It writes** to `%LOCALAPPDATA%\Vazante`: undo journals (`diarios`), activity history (`atividade.jsonl`), language, theme and seen tips (`idioma.txt`, `tema.txt`, `dicas.txt`) and an error log with paths, user and computer names removed (`vazante.log`). Quarantined files go to `_VAZANTE-QUARENTENA` on another internal drive with room (readable only by your account, administrators and the system) or, without one, on their own drive.
 
 **Deleting:** the uninstaller option to also remove preferences, history and error log is unchecked by default. Quarantine and journals of anything you can still undo are never deleted.

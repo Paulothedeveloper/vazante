@@ -18,7 +18,7 @@ Limpador alarmista com um botão que apaga tudo; cara de Windows genérico; cara
 ## Design Principles
 - O disco é um mapa de blocos: o tamanho do bloco é o peso.
 - Texto legível a um braço de distância: corpo 17, nunca menos que 15.
-- Quarentena não libera espaço; o texto diz isso onde importa.
+- Quarentena no mesmo disco não libera espaço; o texto diz isso onde importa.
 - Toda ação destrutiva confirma; o foco começa em Manter.
 
 ## Accessibility & Inclusion

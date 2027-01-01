@@ -39,8 +39,8 @@ static class Fakes
             (huge ? new[] { 1, 1, 1, 900_000, 1, 1, 1, 1, 1 } : [38, 64, 212, 242, 31, 9, 6, 22, 57]).Select(gb => gb * (huge ? MB : GB)).ToList(), huge ? 1234 : 0, Types(huge)));
 
         data.Caches = _ => Task.FromResult<IReadOnlyList<CachePreview>>(Many<CachePreview>(
-            [Cache("temp", 1840, 642 * MB), Cache("d3d", 214, 388 * MB), Cache("npm", 9120, 2 * GB), Cache("pip", 412, 731 * MB), Cache("crashdumps", 6, 118 * MB)],
-            i => new CachePreview(new("x" + i, Long + i, @"C:\Exemplo\" + Long + i), [new(@"C:\Exemplo\a", 1000 * GB, When)], 1000 * GB)).ToList());
+            [Cache("temp", 1840, 642 * MB) with { Skipped = [new(@"C:\Exemplo\AppData\Local\temp\projeto", Vazante.Core.Caches.GitRepo, 812, 96 * MB), new(@"C:\Exemplo\AppData\Local\temp\editor", Vazante.Core.Caches.InUse, 14, 3 * MB)] }, Cache("d3d", 214, 388 * MB), Cache("npm", 9120, 2 * GB), Cache("pip", 412, 731 * MB), Cache("crashdumps", 6, 118 * MB)],
+            i => new CachePreview(new("x" + i, Long + i, @"C:\Exemplo\" + Long + i), [new(@"C:\Exemplo\a", 1000 * GB, When)], 1000 * GB) { Skipped = [new(@"C:\Exemplo\" + Spaced + Long, Vazante.Core.Caches.GitRepo, 1_000_000, 1000 * GB)] }).ToList());
 
         data.Batches = () => none ? [] :
         [

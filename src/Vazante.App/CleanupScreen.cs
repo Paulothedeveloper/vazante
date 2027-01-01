@@ -37,7 +37,9 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
     static readonly int[] AgeDayOptions = [7, 30, 60, 90, 180];
 
     IReadOnlyList<CachePreview> caches = [];
+    IReadOnlyList<CacheSkip> skipped = [];
     IReadOnlyList<Batch> batches = [];
+    long quarantineBytes;
     IReadOnlyList<RegBackupRecord> regBackups = [];
     IReadOnlyList<StaleFinding>? staleFindings;
     string? staleRoot;
@@ -62,9 +64,12 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         var found = await Data.Caches(ct);
         var all = await Task.Run(Data.Batches, ct);
         var regs = await Task.Run(Data.RegBackups, ct);
-        return (found, all, regs);
+        var held = await Task.Run(() => Core.Batches.QuarantineBytes(all), ct);
+        return (found, all, regs, held);
     }, r =>
     {
+        skipped = r.found.SelectMany(p => p.Skipped).OrderByDescending(s => s.Bytes).ToList();
+        quarantineBytes = r.held;
         caches = r.found.Where(p => p.Files.Count > 0).OrderByDescending(p => p.Bytes).ToList();
         batches = r.all.Where(b => b.Kind == BatchKind.Quarantine && b.State is not (BatchState.Restored or BatchState.Deleted or BatchState.Empty)).ToList();
         regBackups = r.regs;
@@ -226,6 +231,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             yield return move = Ui.Button("cl.move", Loc.T("cl.move", Loc.Bytes(0)), () => { _ = Quarantine(Chosen); }, "Primario");
             yield return inspectBtn = Ui.Button("cl.inspect", Loc.T("cl.inspect"), () => { _ = InspectFocusedAsync(); });
             inspectBtn.Offer(false);
+            if (SkippedButton() is { } skippedBtn) yield return skippedBtn;
             yield return toggle = Ui.Button("cl.toggle", Loc.T("sel.none"), ToggleAll);
             yield return Analyze();
             var box = Ui.Search(Loc.T("filter.list"), filter, text =>
@@ -278,6 +284,35 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         var qbox = Ui.Search(Loc.T("filter.list"), filter, text => { filter = text; if (list is not null) list.Items.Filter = Matches; });
         qbox.Width = 200;
         yield return qbox;
+    }
+
+    Button? SkippedButton() => skipped.Count == 0 ? null
+        : Ui.Button("cl.skipped", Loc.T("cl.skipped", Loc.Number(skipped.Count)), () => { _ = Shell.InfoWide(() => Loc.T("cl.skipped.title"), BuildSkipped); });
+
+    UIElement BuildSkipped()
+    {
+        var stack = new StackPanel();
+        var intro = Ui.Wrap(Loc.T("cl.skipped.body", Loc.Bytes(skipped.Sum(s => s.Bytes))), Ui.Small, "Texto2");
+        intro.Margin = new(0, 0, 0, 8);
+        stack.Children.Add(intro);
+        var rows = skipped.Take(MaxInspectRows).Select(s => new Row
+        {
+            Title = s.Path,
+            Extra = Loc.Reason(s.Reason),
+            Value = Loc.Bytes(s.Bytes),
+            SortValue = s.Bytes,
+            Tag = s,
+        }).ToList();
+        var skips = Ui.List(Loc.T("cl.skipped.title"), rows, new Cols("col.folder", extra: ("col.reason", 148), value: ("col.size", 104)));
+        skips.Height = 260;
+        stack.Children.Add(skips);
+        if (skipped.Count > MaxInspectRows)
+        {
+            var note = Ui.Wrap(Loc.T("cl.inspect.more", Loc.Number(MaxInspectRows), Loc.Number(skipped.Count)), Ui.Small, "Texto2");
+            note.Margin = new(0, 8, 0, 0);
+            stack.Children.Add(note);
+        }
+        return stack;
     }
 
     void ToggleAll()
@@ -672,7 +707,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
             }
             else
             {
-                body = Ui.Empty(Loc.T("cl.empty"), Analyze("Primario"));
+                body = Ui.Empty(Loc.T("cl.empty"), SkippedButton() is { } seeSkipped ? [Analyze("Primario"), seeSkipped] : [Analyze("Primario")]);
             }
         }
         else if (activeTab == CleanupTab.Versions)
@@ -782,7 +817,7 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
                     menu.Items.Add(Ui.MenuAction(Loc.T("cl.delete"), () => { _ = Delete(); }, enabled: can, danger: true));
                     return menu;
                 });
-                var sum = Ui.MonoLine(Loc.T("cl.qsummary", Loc.Bytes(batches.Sum(b => b.Bytes)), Loc.Number(qRows.Count)), Ui.Small, "Texto2", FontWeights.Medium);
+                var sum = Ui.MonoLine(Loc.T("cl.qsummary", Loc.Bytes(quarantineBytes), Loc.Number(qRows.Count)), Ui.Small, "Texto2", FontWeights.Medium);
                 sum.Margin = new(0, 0, 0, 8);
                 body = Ui.Fill(sum.Dock(Dock.Top), list);
             }
@@ -804,9 +839,10 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
     {
         if (selected.Count == 0) return;
         var totalBytes = selected.Sum(f => f.Bytes);
+        var disk = await DiskNote(selected.Select(f => new FileEntry(f.Path, f.Bytes, f.ModifiedUtc)).ToList());
         if (!await Shell.Confirm(
             () => Loc.T("cl.ver.q.title", Loc.Number(selected.Count)),
-            () => Ui.Wrap(Loc.T("cl.ver.q.body", Loc.Number(selected.Count), Loc.Bytes(totalBytes))),
+            () => Ui.Wrap(Loc.T("cl.ver.q.body", Loc.Number(selected.Count), Loc.Bytes(totalBytes)) + disk()),
             "cl.confirm.go")) return;
 
         var files = await Task.Run(() =>
@@ -877,8 +913,9 @@ internal sealed class CleanupScreen(Shell shell) : Screen(shell)
         var files = selected.SelectMany(p => p.Files).ToList();
         if (files.Count == 0) return;
         var bytes = Meter.Total(files);
-        if (!await Shell.Confirm(() => Loc.T("cl.confirm.title"), () => Ui.Wrap(Loc.T("cl.confirm.body", Loc.Number(files.Count), Loc.Bytes(bytes))), "cl.confirm.go")) return;
-        await Operate(files.Count, (p, ct) => new Batches(Data.Env).QuarantineAsync(files, p, ct), Summary);
+        var disk = await DiskNote(files);
+        if (!await Shell.Confirm(() => Loc.T("cl.confirm.title"), () => Ui.Wrap(Loc.T("cl.confirm.body", Loc.Number(files.Count), Loc.Bytes(bytes)) + disk()), "cl.confirm.go")) return;
+        await Operate(files.Count, (p, ct) => Core.Caches.QuarantineAsync(Data.Env, selected, p, ct), Summary);
         await Refresh();
     }
 

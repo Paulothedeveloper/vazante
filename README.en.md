@@ -27,7 +27,8 @@ Windows utility (WPF, .NET 8) to see and free disk space, in Brazilian Portugues
 
 ## Limits
 
-- The quarantine is on the same drive: space is only freed when you delete the batch.
+- Quarantine goes to another internal NTFS drive when one has room (10% headroom, 5 GB minimum), so space returns right away. Without one it stays on the same drive: space is only freed when you delete the batch.
+- Cache cleanup leaves folders with a git repository (`.git`) or in use; they are listed under **Skipped**.
 - Recovery needs administrator rights, reads NTFS, exFAT, FAT32, formatted/RAW drives and Volume Shadow Copies (VSS) read-only, and writes only to another drive. Quick-formatted SD cards, USB drives and non-TRIM external drives achieve high recovery; full-formatted or TRIM-zeroed SSD blocks cannot be recovered by any software (Vazante alerts immediately when >= 98% of sectors are zeroed).
 - The elevated window only does Recovery.
 - Each operation can be cancelled between items; what was done stays done.

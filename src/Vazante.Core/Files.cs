@@ -15,9 +15,9 @@ public static class Meter
 
     /// <summary>
     /// Percorre sem seguir nem devolver links. <paramref name="enter"/> da o estado de cada subpasta;
-    /// <paramref name="denied"/> recebe cada pasta que nao pode ser lida.
+    /// <paramref name="denied"/> recebe cada pasta que nao pode ser lida e <paramref name="link"/> cada link ignorado.
     /// </summary>
-    public static IEnumerable<(FileSystemInfo Item, T Parent)> Walk<T>(string root, T rootState, Func<DirectoryInfo, T, T> enter, CancellationToken ct, Action<DirectoryInfo>? denied = null)
+    public static IEnumerable<(FileSystemInfo Item, T Parent)> Walk<T>(string root, T rootState, Func<DirectoryInfo, T, T> enter, CancellationToken ct, Action<DirectoryInfo>? denied = null, Action<FileSystemInfo, T>? link = null)
     {
         var start = new DirectoryInfo(root);
         // A raiz de um volume pode vir marcada como reparse point (volume montado); as demais nao entram.
@@ -38,7 +38,7 @@ public static class Meter
                     try { if (!e.MoveNext()) break; }
                     catch (Exception x) when (x is IOException or UnauthorizedAccessException) { denied?.Invoke(dir); break; }
                     var item = e.Current;
-                    if (IsLink(item)) continue;
+                    if (IsLink(item)) { link?.Invoke(item, state); continue; }
                     yield return (item, state);
                     if (item is DirectoryInfo d) stack.Push((d, enter(d, state)));
                 }

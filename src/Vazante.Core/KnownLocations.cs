@@ -10,7 +10,10 @@ public static class KnownLocations
     static string Local => GetFolderPath(SpecialFolder.LocalApplicationData);
     static string Roaming => GetFolderPath(SpecialFolder.ApplicationData);
 
-    public static Env Env() => new(Path.Combine(Local, "Vazante"), p => Path.GetPathRoot(Path.GetFullPath(p))!);
+    public static Env Env() => new(Path.Combine(Local, "Vazante"), p => Path.GetPathRoot(Path.GetFullPath(p))!)
+    {
+        OtherDisk = (source, bytes) => SystemInfo.ChooseQuarantineDisk(SystemInfo.Disks(), source, bytes, SystemInfo.IsInternalDisk),
+    };
 
     public static IReadOnlyList<CacheDef> Caches() =>
         SmartCleanup.Discover(Local, Roaming, Path.GetTempPath(), GetFolderPath(SpecialFolder.UserProfile));

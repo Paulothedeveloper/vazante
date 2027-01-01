@@ -1,3 +1,6 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
+
 namespace Vazante.Core;
 
 public enum BatchKind { Quarantine, Organize }
@@ -12,8 +15,9 @@ public enum BatchState
 public enum ItemState { Pending, Moved, Skipped, Returned, Deleted }
 
 /// <param name="Move">Origem, destino e identidade registrados na ida.</param>
+/// <param name="Pending">Ultimo registro da operacao sem desfecho.</param>
 /// <param name="PendingOp">Operacao sem desfecho, quando <see cref="ItemState.Pending"/>.</param>
-public sealed record BatchItem(Entry Move, ItemState State, string? PendingOp = null, string? Reason = null);
+public sealed record BatchItem(Entry Move, ItemState State, string? PendingOp = null, string? Reason = null, Entry? Pending = null);
 
 public sealed record Batch(string Id, BatchKind? Kind, BatchState State, IReadOnlyList<BatchItem> Items, IReadOnlyList<string> CreatedDirs, string? OrphanDir = null)
 {
@@ -25,7 +29,8 @@ public sealed record Batch(string Id, BatchKind? Kind, BatchState State, IReadOn
 public sealed record Skip(string Path, string Reason);
 
 /// <param name="Aborted">O diario falhou: nada mais foi movido depois disso.</param>
-public sealed record OpResult(string BatchId, int Done, long Bytes, IReadOnlyList<Skip> Skipped, bool Aborted = false, string? Error = null, bool Cancelled = false);
+/// <param name="SameDiskBytes">Parte de <paramref name="Bytes"/> que ficou em quarentena no proprio disco: nao liberou espaco.</param>
+public sealed record OpResult(string BatchId, int Done, long Bytes, IReadOnlyList<Skip> Skipped, bool Aborted = false, string? Error = null, bool Cancelled = false, long SameDiskBytes = 0);
 
 public sealed record Alert(string BatchId, string Path, string Reason);
 
@@ -36,10 +41,14 @@ public sealed class Batches(Env env)
     {
         public int Done;
         public long Bytes;
+        public long SameDiskBytes;
         /// <summary>Parou antes do fim a pedido do usuario.</summary>
         public bool Cancelled;
         public readonly List<Skip> Skipped = [];
     }
+
+    /// <summary>Copia entre discos ainda incompleta: nunca usa o nome final antes de estar inteira no disco.</summary>
+    const string Partial = ".vzparcial";
 
     string QuarantineDir(string path, string lote) => Path.Combine(env.VolumeRootOf(path), Env.QuarantineName, lote);
 
@@ -59,10 +68,92 @@ public sealed class Batches(Env env)
         }
         catch (JournalException e) { error = e.Message; }
         env.Activity.Add(new(DateTime.UtcNow, "lote", action, tally.Done, tally.Skipped.Count, tally.Bytes, lote));
-        return new(lote, tally.Done, tally.Bytes, tally.Skipped, error is not null, error, tally.Cancelled);
+        return new(lote, tally.Done, tally.Bytes, tally.Skipped, error is not null, error, tally.Cancelled, tally.SameDiskBytes);
     }
 
     // ---- ida ----
+
+    /// <summary>Para onde cada disco de origem manda a quarentena; origem igual ao destino = o espaco nao volta agora.</summary>
+    public IReadOnlyList<(string From, string To)> Destinations(IReadOnlyList<FileEntry> files)
+    {
+        var bytes = Meter.Total(files);
+        return files.Select(f => env.VolumeRootOf(Path.GetFullPath(f.Path))).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(root => (root, env.OtherDisk(root, bytes) ?? root)).ToList();
+    }
+
+    /// <summary>Espaco ocupado pela quarentena (so em <paramref name="root"/>, se informado), inclusive pastas sem diario.</summary>
+    public static long QuarantineBytes(IEnumerable<Batch> batches, string root = "")
+    {
+        bool Here(string path) => path.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        return batches.Where(b => b.Kind == BatchKind.Quarantine).Sum(b => b.OrphanDir is { } dir
+            ? Here(dir) ? Meter.Total(Meter.Files(dir)) : 0
+            : b.Items.Where(i => i.State == ItemState.Moved && Here(i.Move.Destino)).Sum(i => i.Move.Tamanho));
+    }
+
+    /// <summary>
+    /// Cria a pasta do lote no outro disco, visivel so para o usuario e o sistema (a raiz de um disco de dados costuma
+    /// ser legivel por todas as contas). As duas pastas ficam presas enquanto os handles viverem: outra conta com escrita na
+    /// raiz nao consegue renomear nem trocar por um link. False: nao deu, a quarentena fica no disco de origem.
+    /// </summary>
+    static bool PrepareOtherDisk(string root, string lote, List<IDisposable> pins)
+    {
+        try
+        {
+            var parent = Directory.CreateDirectory(Path.Combine(root, Env.QuarantineName));
+            if (Meter.IsLink(parent)) return false;
+            using var me = WindowsIdentity.GetCurrent();
+            var acl = new DirectorySecurity();
+            acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            foreach (var who in new[] { me.User!, new(WellKnownSidType.LocalSystemSid, null), new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
+                acl.AddAccessRule(new(who, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            pins.Add(Native.PinDirectory(parent.FullName));
+            var dir = new DirectoryInfo(Path.Combine(parent.FullName, lote));
+            dir.Create(acl);
+            pins.Add(Native.PinDirectory(dir.FullName));
+            // Create aceita pasta que ja existia: so serve se for nossa e fechada.
+            var real = dir.GetAccessControl();
+            var owner = real.GetOwner(typeof(SecurityIdentifier));
+            return real.AreAccessRulesProtected && (me.User!.Equals(owner) || me.Owner!.Equals(owner));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    sealed class Release(List<IDisposable> items) : IDisposable
+    {
+        public void Dispose() => items.ForEach(i => i.Dispose());
+    }
+
+    /// <summary>
+    /// Copia o conteudo. Arquivo com permissoes proprias nasce fechado, so para o usuario, antes do primeiro byte: a pasta de
+    /// destino pode ser legivel por outras contas. Devolve as permissoes a aplicar no fim (<see cref="ApplyAccess"/>), ou
+    /// null se o arquivo so herda as da pasta. Se nao der, a excecao deixa o original no lugar.
+    /// </summary>
+    internal static FileSecurity? CopyContent(string from, string to)
+    {
+        const AccessControlSections access = AccessControlSections.Access;
+        var source = new FileInfo(from).GetAccessControl(access);
+        if (!source.AreAccessRulesProtected && source.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count == 0)
+        {
+            File.Copy(from, to, overwrite: false);
+            return null;
+        }
+        using var me = WindowsIdentity.GetCurrent();
+        var closed = new FileSecurity();
+        closed.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        closed.AddAccessRule(new(me.User!, FileSystemRights.FullControl, AccessControlType.Allow));
+        // Aberto ate o fim da copia e sem FileShare.Delete: ninguem apaga nem troca o arquivo antes do conteudo entrar.
+        using var pinned = new FileInfo(to).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.ReadWrite, 1, FileOptions.None, closed);
+        // Sobrescrever mantem as permissoes do arquivo que ja existe.
+        File.Copy(from, to, overwrite: true);
+        var own = new FileSecurity();
+        own.SetSecurityDescriptorSddlForm(source.GetSecurityDescriptorSddlForm(access), access);
+        return own;
+    }
+
+    static void ApplyAccess(FileSecurity? own, string to)
+    {
+        if (own is not null) new FileInfo(to).SetAccessControl(own);
+    }
 
     public Task<OpResult> QuarantineAsync(IReadOnlyList<FileEntry> files, IProgress<int>? progress = null, CancellationToken ct = default) => Task.Run(() =>
     {
@@ -70,10 +161,17 @@ public sealed class Batches(Env env)
         var lote = NewId();
         return Run(lote, "quarentena", (journal, tally) =>
         {
+            var target = Destinations(files).ToDictionary(d => d.From, d => d.To, StringComparer.OrdinalIgnoreCase);
+            var pins = new List<IDisposable>();
+            using var release = new Release(pins);
+            foreach (var root in target.Where(t => t.Key != t.Value).Select(t => t.Value).Distinct().ToList())
+                if (!PrepareOtherDisk(root, lote, pins))
+                    foreach (var from in target.Where(t => t.Value == root).Select(t => t.Key).ToList()) target[from] = from;
             var plan = files.Select(f =>
             {
                 var from = Path.GetFullPath(f.Path);
-                return (from, Path.Combine(QuarantineDir(from, lote), Path.GetRelativePath(env.VolumeRootOf(from), from)));
+                var root = env.VolumeRootOf(from);
+                return (from, Path.Combine(target[root], Env.QuarantineName, lote, Path.GetRelativePath(root, from)));
             });
             MoveAll(journal, tally, lote, "quarentena", plan, progress, ct);
         });
@@ -119,6 +217,9 @@ public sealed class Batches(Env env)
             var info = new FileInfo(from);
             var root = env.VolumeRootOf(from);
             var id = env.Identify(from);
+            // Na quarentena o destino pode ser outro disco (escolhido acima); organizar nunca sai da unidade.
+            var toRoot = op == "quarentena" ? env.VolumeRootOf(wanted) : root;
+            var toVolume = toRoot == root ? id?.Volume : env.Identify(toRoot)?.Volume;
             string? reason =
                 ct.IsCancellationRequested ? "cancelado"
                 : !info.Exists || id is null ? "nao encontrado"
@@ -133,14 +234,14 @@ public sealed class Batches(Env env)
                 try
                 {
                     var dir = Path.GetDirectoryName(wanted)!;
-                    if (PathUtil.HasLink(dir, root)) reason = "link";
+                    if (PathUtil.HasLink(dir, toRoot)) reason = "link";
                     else if (!Directory.Exists(dir))
                     {
                         // Registrada antes de criar, para o desfazer remover so as que o lote criou.
                         if (op == "organizar") journal.Write(new(lote, seq, "pasta", op, "", dir, 0, 0, 0, 0));
                         Directory.CreateDirectory(dir);
                     }
-                    if (reason is null && env.Identify(dir)?.Volume != id!.Value.Volume) reason = "outro volume";
+                    if (reason is null && (toVolume is null || env.Identify(dir)?.Volume != toVolume)) reason = "outro volume";
                     // Nome final decidido antes de gravar a intencao.
                     if (reason is null) to = PathUtil.Unique(wanted, reserved);
                 }
@@ -155,7 +256,8 @@ public sealed class Batches(Env env)
                 tally.Skipped.Add(new(from, reason));
                 continue;
             }
-            Step(journal, tally, entry, from, to);
+            if (toVolume == id!.Value.Volume) Step(journal, tally, entry, from, to);
+            else StepAcross(journal, tally, entry with { DestinoVolume = toVolume, DestinoId = 0 }, from, to);
         }
     }
 
@@ -181,10 +283,104 @@ public sealed class Batches(Env env)
         journal.Write(intent with { Tipo = "feito" });
     }
 
+    /// <summary>
+    /// Entre discos: intencao -> copia com nome provisorio -> identidade da copia no diario -> nome final -> remove o
+    /// original -> desfecho. Em qualquer falha o original prevalece e a copia e descartada.
+    /// </summary>
+    void StepAcross(Journal.Writer journal, Tally tally, Entry intent, string from, string to)
+    {
+        var back = intent.Op == "voltar";
+        var source = back ? intent.DestId : intent.Id;
+        var partial = to + Partial;
+        // Antes da intencao: depois dela, a reconciliacao trata o nome provisorio como nosso e o apaga.
+        if (PathUtil.Exists(partial))
+        {
+            journal.Write(intent with { Tipo = "pulado", Motivo = "conflito" });
+            tally.Skipped.Add(new(from, "conflito"));
+            return;
+        }
+        journal.Write(intent);
+        string? reason = null;
+        var copying = false;
+        FileAttributes? attributes = null;
+        try
+        {
+            using var hold = Native.HoldForMove(from);
+            if (env.Identify(from) != source) reason = "alterado";
+            else
+            {
+                copying = true;
+                var own = CopyContent(from, partial);
+                Native.FlushToDisk(partial);
+                ApplyAccess(own, partial);
+                var (original, copy) = (new FileInfo(from), new FileInfo(partial));
+                if (original.Length != copy.Length || env.Identify(partial) is not { } id) reason = "alterado";
+                else
+                {
+                    intent = back
+                        ? intent with { VolumeSerial = id.Volume, FileId = id.Index }
+                        : intent with { DestinoVolume = id.Volume, DestinoId = id.Index, Tamanho = copy.Length, Mtime = copy.LastWriteTimeUtc.Ticks };
+                    journal.Write(intent);
+                    Native.Move(partial, to);
+                    attributes = original.Attributes;
+                    PathUtil.ClearReadOnly(original);
+                    Native.DeleteOnClose(hold);
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { reason = Native.Reason(e); }
+
+        var still = env.Identify(from) == source;
+        // O Windows recusou a remocao (ex.: programa rodando a partir do arquivo).
+        if (reason is null && still) reason = "em uso";
+        if (reason is null)
+        {
+            Count(tally, intent);
+            journal.Write(intent with { Tipo = "feito" });
+            return;
+        }
+        // Sem o disco da copia ou sem conseguir descarta-la fica pendente, para a reconciliacao resolver.
+        var tipo = copying || VolumeAbsent(from, source.Volume) ? "pendente" : "pulado";
+        if (copying && still && !VolumeAbsent(to, back ? intent.VolumeSerial : intent.DestId.Volume))
+        {
+            try { if (attributes is { } a && (a & FileAttributes.ReadOnly) != 0) File.SetAttributes(from, a); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            if (DropCopy(intent, to)) tipo = "pulado";
+        }
+        journal.Write(intent with { Tipo = tipo, Motivo = reason });
+        tally.Skipped.Add(new(from, reason));
+    }
+
+    /// <summary>
+    /// Descarta a copia de um movimento entre discos que nao terminou, com o original no lugar. So apaga o nome
+    /// provisorio ou a copia que o diario identifica e que ninguem alterou. False: nao conseguiu apagar.
+    /// </summary>
+    bool DropCopy(Entry m, string to)
+    {
+        var id = m.Op == "voltar" ? m.Id : m.DestId;
+        foreach (var path in new[] { to + Partial, to })
+        {
+            var file = new FileInfo(path);
+            if (!file.Exists) continue;
+            var ours = path != to
+                ? id.Index == 0 || env.Identify(path) == id
+                : id.Index != 0 && env.Identify(path) == id && file.Length == m.Tamanho && file.LastWriteTimeUtc.Ticks == m.Mtime;
+            if (!ours) continue;
+            try
+            {
+                PathUtil.ClearReadOnly(file);
+                file.Delete();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+        return true;
+    }
+
     static void Count(Tally t, Entry e)
     {
         t.Done++;
         t.Bytes += e.Tamanho;
+        if (e.Op == "quarentena" && e.DestId.Volume == e.VolumeSerial) t.SameDiskBytes += e.Tamanho;
     }
 
     // ---- volta (restaurar / desfazer) ----
@@ -202,7 +398,8 @@ public sealed class Batches(Env env)
                 n++;
                 progress?.Report(n);
                 var m = item.Move;
-                if (VolumeAbsent(m.Destino, m.VolumeSerial))
+                // A letra da origem pode ter virado outro disco: so volta para o volume de onde saiu.
+                if (VolumeAbsent(m.Destino, m.DestId.Volume) || VolumeAbsent(m.Origem, m.VolumeSerial))
                 {
                     tally.Skipped.Add(new(m.Origem, "unidade ausente"));
                     continue;
@@ -210,7 +407,7 @@ public sealed class Batches(Env env)
                 var now = env.Identify(m.Destino);
                 var reason =
                     now is null ? "nao encontrado"
-                    : now != m.Id ? "alterado"
+                    : now != m.DestId ? "alterado"
                     : PathUtil.HasLink(m.Destino, env.VolumeRootOf(m.Destino)) || PathUtil.HasLink(Path.GetDirectoryName(m.Origem)!, env.VolumeRootOf(m.Origem)) ? "link"
                     : PathUtil.Exists(m.Origem) ? "conflito"
                     : null;
@@ -225,7 +422,8 @@ public sealed class Batches(Env env)
                     journal.Write(back with { Tipo = "pulado", Motivo = reason });
                     tally.Skipped.Add(new(m.Origem, reason));
                 }
-                else Step(journal, tally, back, m.Destino, m.Origem);
+                else if (m.DestId.Volume == m.VolumeSerial) Step(journal, tally, back, m.Destino, m.Origem);
+                else StepAcross(journal, tally, back with { FileId = 0 }, m.Destino, m.Origem);
             }
         });
         if (!result.Aborted) Tidy(batch);
@@ -250,7 +448,7 @@ public sealed class Batches(Env env)
                 n++;
                 progress?.Report(n);
                 var m = item.Move;
-                if (VolumeAbsent(m.Destino, m.VolumeSerial))
+                if (VolumeAbsent(m.Destino, m.DestId.Volume))
                 {
                     tally.Skipped.Add(new(m.Destino, "unidade ausente"));
                     continue;
@@ -260,7 +458,7 @@ public sealed class Batches(Env env)
                     !PathUtil.IsInside(m.Destino, QuarantineDir(m.Destino, lote)) ? "fora da quarentena"
                     : PathUtil.HasLink(m.Destino, env.VolumeRootOf(m.Destino)) ? "link"
                     : !file.Exists ? "nao encontrado"
-                    : env.Identify(m.Destino) != m.Id || file.Length != m.Tamanho || file.LastWriteTimeUtc.Ticks != m.Mtime ? "alterado"
+                    : env.Identify(m.Destino) != m.DestId || file.Length != m.Tamanho || file.LastWriteTimeUtc.Ticks != m.Mtime ? "alterado"
                     : null;
                 var intent = m with { Tipo = "intencao", Op = "excluir", Motivo = null };
                 if (reason is null)
@@ -315,12 +513,12 @@ public sealed class Batches(Env env)
     public Batch Load(string lote)
     {
         if (lote.Length == 0 || !lote.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')) throw new ArgumentException("lote invalido", nameof(lote));
-        var (entries, suspect) = Journal.Read(Journal.PathOf(env, lote));
+        var suspect = false;
         var items = new SortedDictionary<int, BatchItem>();
         var dirs = new List<string>();
         BatchKind? kind = null;
         var returnTried = false;
-        foreach (var e in entries)
+        foreach (var e in Journal.Stream(Journal.PathOf(env, lote), () => suspect = true))
         {
             kind ??= e.Op == "organizar" ? BatchKind.Organize : e.Op == "quarentena" ? BatchKind.Quarantine : null;
             if (e.Tipo == "pasta")
@@ -342,7 +540,8 @@ public sealed class Batches(Env env)
                 "feito" => outward ? ItemState.Moved : e.Op == "voltar" ? ItemState.Returned : ItemState.Deleted,
                 _ => outward ? ItemState.Skipped : ItemState.Moved,
             };
-            items[e.Seq] = new(old?.Move ?? e, state, state == ItemState.Pending ? e.Op : null, e.Motivo);
+            // A ida entre discos so conhece a identidade da copia nos registros seguintes: vale o mais novo.
+            items[e.Seq] = new(outward ? e : old!.Move, state, state == ItemState.Pending ? e.Op : null, e.Motivo, state == ItemState.Pending ? e : null);
         }
 
         var list = items.Values.ToList();
@@ -399,13 +598,20 @@ public sealed class Batches(Env env)
                 using var journal = new Journal.Writer(env, batch.Id);
                 foreach (var item in batch.Items.Where(i => i.State == ItemState.Pending))
                 {
-                    var m = item.Move;
+                    var m = item.Pending!;
                     var op = item.PendingOp!;
-                    var (from, to) = op == "voltar" ? (m.Destino, m.Origem) : op == "excluir" ? (m.Destino, "") : (m.Origem, m.Destino);
-                    if (VolumeAbsent(from, m.VolumeSerial)) continue;
+                    var (from, fromId, to, toId) = op == "voltar" ? (m.Destino, m.DestId, m.Origem, m.Id)
+                        : op == "excluir" ? (m.Destino, m.DestId, "", m.DestId)
+                        : (m.Origem, m.Id, m.Destino, m.DestId);
+                    if (VolumeAbsent(from, fromId.Volume) || (to != "" && VolumeAbsent(to, toId.Volume))) continue;
                     var entry = m with { Op = op, Motivo = null };
-                    if (to != "" && env.Identify(to) == m.Id) journal.Write(entry with { Tipo = "feito" });
-                    else if (env.Identify(from) == m.Id) journal.Write(entry with { Tipo = "pulado", Motivo = "interrompido" });
+                    if (fromId.Volume != toId.Volume && env.Identify(from) == fromId)
+                    {
+                        // Parou no meio da copia: o original esta inteiro e prevalece.
+                        if (DropCopy(entry, to)) journal.Write(entry with { Tipo = "pulado", Motivo = "interrompido" });
+                    }
+                    else if (to != "" && env.Identify(to) == toId) journal.Write(entry with { Tipo = "feito" });
+                    else if (env.Identify(from) == fromId) journal.Write(entry with { Tipo = "pulado", Motivo = "interrompido" });
                     else if (op == "excluir" && !PathUtil.Exists(from)) journal.Write(entry with { Tipo = "feito" });
                     else
                     {

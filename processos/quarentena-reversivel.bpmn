@@ -7,69 +7,218 @@
     <bpmn:laneSet id="Raias_1">
       <bpmn:lane id="Raia_1" name="Usuário (Armazenamento, Limpeza Inteligente ou Organizar)">
         <bpmn:flowNodeRef>Inicio_1</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>Tarefa_1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Tarefa_conf</bpmn:flowNodeRef>
       </bpmn:lane>
-      <bpmn:lane id="Raia_2" name="Motor Batches + Journal + KnownLocations (Vazante.Core)">
+      <bpmn:lane id="Raia_2" name="Motor Caches + Batches + Journal (Vazante.Core)">
+        <bpmn:flowNodeRef>Tarefa_varre</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Dec_disco</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Tarefa_outro</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Tarefa_mesmo</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Dec_ok</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Tarefa_revarre</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Tarefa_1</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Decisao_1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Dec_cross</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Tarefa_copia</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Tarefa_move</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Dec_mov</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Fim_ok</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Fim_recusado</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Fim_cancel</bpmn:flowNodeRef>
       </bpmn:lane>
     </bpmn:laneSet>
-    <bpmn:startEvent id="Inicio_1" name="Usuário seleciona caches, versões duplicadas ou arquivos e confirma envio para quarentena" />
-    <bpmn:userTask id="Tarefa_1" name="Adquirir OpLock, validar KnownLocations/junction e gravar intenção no diário JSONL com flush" />
-    <bpmn:exclusiveGateway id="Decisao_1" name="Diário gravado, mesmo volume e fora de pastas protegidas do sistema?" />
-    <bpmn:endEvent id="Fim_ok" name="Arquivos movidos atomicamente para _VAZANTE-QUARENTENA, auditados em Atividade e restauráveis" />
-    <bpmn:endEvent id="Fim_recusado" name="Operação abortada sem mover o item (motivo registrado no aviso e no diário)" />
-    <bpmn:sequenceFlow id="Seta_1" sourceRef="Inicio_1" targetRef="Tarefa_1" />
-    <bpmn:sequenceFlow id="Seta_2" sourceRef="Tarefa_1" targetRef="Decisao_1" />
-    <bpmn:sequenceFlow id="Seta_3" name="sim" sourceRef="Decisao_1" targetRef="Fim_ok" />
-    <bpmn:sequenceFlow id="Seta_4" name="não" sourceRef="Decisao_1" targetRef="Fim_recusado" />
+    <bpmn:startEvent id="Inicio_1" name="Usuário escolhe caches, versões ou arquivos" />
+    <bpmn:userTask id="Tarefa_conf" name="Ler na confirmação o disco de destino e, se for o mesmo disco, o aviso e o tamanho da quarentena" />
+    <bpmn:serviceTask id="Tarefa_varre" name="Caches: separar pastas com .git ou em uso e listar como puladas" />
+    <bpmn:exclusiveGateway id="Dec_disco" name="Outro disco interno NTFS com espaço e folga?" />
+    <bpmn:serviceTask id="Tarefa_outro" name="Destino: quarentena no outro disco" />
+    <bpmn:serviceTask id="Tarefa_mesmo" name="Destino: mesmo disco (espaço só volta ao esvaziar)" />
+    <bpmn:exclusiveGateway id="Dec_ok" name="Usuário confirmou?" />
+    <bpmn:serviceTask id="Tarefa_revarre" name="Caches: conferir de novo .git e em uso antes de mover" />
+    <bpmn:serviceTask id="Tarefa_1" name="OpLock, validações e intenção no diário com flush" />
+    <bpmn:exclusiveGateway id="Decisao_1" name="Diário gravado e item permitido?" />
+    <bpmn:exclusiveGateway id="Dec_cross" name="Destino em outro disco?" />
+    <bpmn:serviceTask id="Tarefa_copia" name="Copiar, gravar em disco, registrar identidade da cópia e só então remover o original" />
+    <bpmn:serviceTask id="Tarefa_move" name="Renomear de forma atômica" />
+    <bpmn:exclusiveGateway id="Dec_mov" name="Movimento concluído?" />
+    <bpmn:endEvent id="Fim_ok" name="Em quarentena, restaurável; nada é apagado sozinho" />
+    <bpmn:endEvent id="Fim_recusado" name="Item fica no lugar; motivo no aviso e no diário" />
+    <bpmn:endEvent id="Fim_cancel" name="Nada foi movido" />
+    <bpmn:sequenceFlow id="Seta_1" sourceRef="Inicio_1" targetRef="Tarefa_varre" />
+    <bpmn:sequenceFlow id="Seta_2" sourceRef="Tarefa_varre" targetRef="Dec_disco" />
+    <bpmn:sequenceFlow id="Seta_3" name="sim" sourceRef="Dec_disco" targetRef="Tarefa_outro" />
+    <bpmn:sequenceFlow id="Seta_4" name="não" sourceRef="Dec_disco" targetRef="Tarefa_mesmo" />
+    <bpmn:sequenceFlow id="Seta_5" sourceRef="Tarefa_outro" targetRef="Tarefa_conf" />
+    <bpmn:sequenceFlow id="Seta_6" sourceRef="Tarefa_mesmo" targetRef="Tarefa_conf" />
+    <bpmn:sequenceFlow id="Seta_7" sourceRef="Tarefa_conf" targetRef="Dec_ok" />
+    <bpmn:sequenceFlow id="Seta_8" name="sim" sourceRef="Dec_ok" targetRef="Tarefa_revarre" />
+    <bpmn:sequenceFlow id="Seta_9" name="não" sourceRef="Dec_ok" targetRef="Fim_cancel" />
+    <bpmn:sequenceFlow id="Seta_10" sourceRef="Tarefa_revarre" targetRef="Tarefa_1" />
+    <bpmn:sequenceFlow id="Seta_11" sourceRef="Tarefa_1" targetRef="Decisao_1" />
+    <bpmn:sequenceFlow id="Seta_12" name="sim" sourceRef="Decisao_1" targetRef="Dec_cross" />
+    <bpmn:sequenceFlow id="Seta_13" name="não" sourceRef="Decisao_1" targetRef="Fim_recusado" />
+    <bpmn:sequenceFlow id="Seta_14" name="sim" sourceRef="Dec_cross" targetRef="Tarefa_copia" />
+    <bpmn:sequenceFlow id="Seta_15" name="não" sourceRef="Dec_cross" targetRef="Tarefa_move" />
+    <bpmn:sequenceFlow id="Seta_16" sourceRef="Tarefa_copia" targetRef="Dec_mov" />
+    <bpmn:sequenceFlow id="Seta_17" sourceRef="Tarefa_move" targetRef="Dec_mov" />
+    <bpmn:sequenceFlow id="Seta_18" name="sim" sourceRef="Dec_mov" targetRef="Fim_ok" />
+    <bpmn:sequenceFlow id="Seta_19" name="não" sourceRef="Dec_mov" targetRef="Fim_recusado" />
   </bpmn:process>
   <bpmndi:BPMNDiagram id="Diagrama_1">
     <bpmndi:BPMNPlane id="Plano_1" bpmnElement="Colaboracao_1">
       <bpmndi:BPMNShape id="Inicio_1_di" bpmnElement="Inicio_1">
         <dc:Bounds x="172" y="77" width="36" height="36" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Tarefa_1_di" bpmnElement="Tarefa_1">
-        <dc:Bounds x="310" y="55" width="120" height="80" />
+      <bpmndi:BPMNShape id="Tarefa_conf_di" bpmnElement="Tarefa_conf">
+        <dc:Bounds x="850" y="55" width="120" height="80" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Raia_1_di" bpmnElement="Raia_1" isHorizontal="true">
-        <dc:Bounds x="70" y="40" width="820" height="130" />
+        <dc:Bounds x="70" y="40" width="2440" height="130" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Decisao_1_di" bpmnElement="Decisao_1">
+      <bpmndi:BPMNShape id="Tarefa_varre_di" bpmnElement="Tarefa_varre">
+        <dc:Bounds x="310" y="185" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dec_disco_di" bpmnElement="Dec_disco">
         <dc:Bounds x="525" y="200" width="50" height="50" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Fim_ok_di" bpmnElement="Fim_ok">
-        <dc:Bounds x="712" y="207" width="36" height="36" />
+      <bpmndi:BPMNShape id="Tarefa_outro_di" bpmnElement="Tarefa_outro">
+        <dc:Bounds x="670" y="185" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Tarefa_mesmo_di" bpmnElement="Tarefa_mesmo">
+        <dc:Bounds x="670" y="295" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dec_ok_di" bpmnElement="Dec_ok">
+        <dc:Bounds x="1065" y="200" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Tarefa_revarre_di" bpmnElement="Tarefa_revarre">
+        <dc:Bounds x="1210" y="185" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Fim_cancel_di" bpmnElement="Fim_cancel">
+        <dc:Bounds x="1252" y="317" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Tarefa_1_di" bpmnElement="Tarefa_1">
+        <dc:Bounds x="1390" y="185" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Decisao_1_di" bpmnElement="Decisao_1">
+        <dc:Bounds x="1605" y="200" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dec_cross_di" bpmnElement="Dec_cross">
+        <dc:Bounds x="1785" y="200" width="50" height="50" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Fim_recusado_di" bpmnElement="Fim_recusado">
-        <dc:Bounds x="712" y="317" width="36" height="36" />
+        <dc:Bounds x="1792" y="317" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Tarefa_copia_di" bpmnElement="Tarefa_copia">
+        <dc:Bounds x="1930" y="185" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Tarefa_move_di" bpmnElement="Tarefa_move">
+        <dc:Bounds x="1930" y="295" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dec_mov_di" bpmnElement="Dec_mov">
+        <dc:Bounds x="2145" y="200" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Fim_ok_di" bpmnElement="Fim_ok">
+        <dc:Bounds x="2332" y="207" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Raia_2_di" bpmnElement="Raia_2" isHorizontal="true">
-        <dc:Bounds x="70" y="170" width="820" height="240" />
+        <dc:Bounds x="70" y="170" width="2440" height="240" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Participante_1_di" bpmnElement="Participante_1" isHorizontal="true">
-        <dc:Bounds x="40" y="40" width="850" height="370" />
+        <dc:Bounds x="40" y="40" width="2470" height="370" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="Seta_1_di" bpmnElement="Seta_1">
         <di:waypoint x="208" y="95" />
-        <di:waypoint x="310" y="95" />
+        <di:waypoint x="259" y="95" />
+        <di:waypoint x="259" y="225" />
+        <di:waypoint x="310" y="225" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Seta_2_di" bpmnElement="Seta_2">
-        <di:waypoint x="430" y="95" />
-        <di:waypoint x="477" y="95" />
-        <di:waypoint x="477" y="225" />
+        <di:waypoint x="430" y="225" />
         <di:waypoint x="525" y="225" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Seta_3_di" bpmnElement="Seta_3">
         <di:waypoint x="575" y="225" />
-        <di:waypoint x="712" y="225" />
+        <di:waypoint x="670" y="225" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Seta_4_di" bpmnElement="Seta_4">
         <di:waypoint x="575" y="225" />
-        <di:waypoint x="643" y="225" />
-        <di:waypoint x="643" y="335" />
-        <di:waypoint x="712" y="335" />
+        <di:waypoint x="622" y="225" />
+        <di:waypoint x="622" y="335" />
+        <di:waypoint x="670" y="335" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_5_di" bpmnElement="Seta_5">
+        <di:waypoint x="790" y="225" />
+        <di:waypoint x="820" y="225" />
+        <di:waypoint x="820" y="95" />
+        <di:waypoint x="850" y="95" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_6_di" bpmnElement="Seta_6">
+        <di:waypoint x="790" y="335" />
+        <di:waypoint x="820" y="335" />
+        <di:waypoint x="820" y="95" />
+        <di:waypoint x="850" y="95" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_7_di" bpmnElement="Seta_7">
+        <di:waypoint x="970" y="95" />
+        <di:waypoint x="1017" y="95" />
+        <di:waypoint x="1017" y="225" />
+        <di:waypoint x="1065" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_8_di" bpmnElement="Seta_8">
+        <di:waypoint x="1115" y="225" />
+        <di:waypoint x="1210" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_9_di" bpmnElement="Seta_9">
+        <di:waypoint x="1115" y="225" />
+        <di:waypoint x="1183" y="225" />
+        <di:waypoint x="1183" y="335" />
+        <di:waypoint x="1252" y="335" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_10_di" bpmnElement="Seta_10">
+        <di:waypoint x="1330" y="225" />
+        <di:waypoint x="1390" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_11_di" bpmnElement="Seta_11">
+        <di:waypoint x="1510" y="225" />
+        <di:waypoint x="1605" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_12_di" bpmnElement="Seta_12">
+        <di:waypoint x="1655" y="225" />
+        <di:waypoint x="1785" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_13_di" bpmnElement="Seta_13">
+        <di:waypoint x="1655" y="225" />
+        <di:waypoint x="1723" y="225" />
+        <di:waypoint x="1723" y="335" />
+        <di:waypoint x="1792" y="335" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_14_di" bpmnElement="Seta_14">
+        <di:waypoint x="1835" y="225" />
+        <di:waypoint x="1930" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_15_di" bpmnElement="Seta_15">
+        <di:waypoint x="1835" y="225" />
+        <di:waypoint x="1882" y="225" />
+        <di:waypoint x="1882" y="335" />
+        <di:waypoint x="1930" y="335" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_16_di" bpmnElement="Seta_16">
+        <di:waypoint x="2050" y="225" />
+        <di:waypoint x="2145" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_17_di" bpmnElement="Seta_17">
+        <di:waypoint x="2050" y="335" />
+        <di:waypoint x="2097" y="335" />
+        <di:waypoint x="2097" y="225" />
+        <di:waypoint x="2145" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_18_di" bpmnElement="Seta_18">
+        <di:waypoint x="2195" y="225" />
+        <di:waypoint x="2332" y="225" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Seta_19_di" bpmnElement="Seta_19">
+        <di:waypoint x="2170" y="250" />
+        <di:waypoint x="1810" y="353" />
       </bpmndi:BPMNEdge>
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>

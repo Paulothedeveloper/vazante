@@ -695,7 +695,8 @@ internal sealed class StorageScreen(Shell shell) : Screen(shell)
             body = Loc.T("st.qmulti.body", Loc.Number(eligible.Count), Loc.Number(files.Count), Loc.Bytes(totalBytes));
         }
 
-        if (!await Shell.Confirm(() => title, () => Ui.Wrap(body), "cl.confirm.go")) return;
+        var disk = await DiskNote(files);
+        if (!await Shell.Confirm(() => title, () => Ui.Wrap(body + disk()), "cl.confirm.go")) return;
         await Operate(files.Count, (p, ct) => new Batches(Data.Env).QuarantineAsync(files, p, ct), Summary);
         await ScanInternal(node?.Path ?? result.Root.Path, recordBack: false);
     }
