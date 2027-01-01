@@ -91,6 +91,33 @@ static class QuarantineDiskTests
             Assert.Equal(before, Sddl(file.FullName));
         });
 
+        test("outro disco: copia de arquivo restrito nasce fechada mesmo em pasta aberta a todos", s =>
+        {
+            var file = new FileInfo(s.File(@"cache\segredo", "12345"));
+            var me = WindowsIdentity.GetCurrent().User!;
+            var acl = new FileSecurity();
+            acl.SetAccessRuleProtection(true, false);
+            acl.AddAccessRule(new(me, FileSystemRights.FullControl, AccessControlType.Allow));
+            file.SetAccessControl(acl);
+            var open = Directory.CreateDirectory(Path.Combine(Other(s), "aberta"));
+            var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+            var shared = open.GetAccessControl();
+            shared.AddAccessRule(new(everyone, FileSystemRights.Read, InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            open.SetAccessControl(shared);
+            bool Public(string p) => new FileInfo(p).GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>().Any(r => everyone.Equals(r.IdentityReference));
+
+            var plain = Path.Combine(open.FullName, "comum");
+            File.WriteAllText(plain, "x");
+            Assert.True(Public(plain), "a pasta do teste precisa mesmo ser aberta");
+
+            // Antes de receber as permissoes finais, com o conteudo ja gravado.
+            var copy = Path.Combine(open.FullName, "segredo.vzparcial");
+            Assert.True(Batches.CopyContent(file.FullName, copy) is not null);
+            Assert.Equal("12345", File.ReadAllText(copy));
+            Assert.True(!Public(copy), "copia legivel por todos antes de ser restrita");
+        });
+
         test("outro disco: a pasta do lote nao pode ser trocada durante a operacao", s =>
         {
             var refused = false;

@@ -124,17 +124,34 @@ public sealed class Batches(Env env)
     }
 
     /// <summary>
-    /// A copia herda as permissoes da pasta nova; as proprias do arquivo (e a protecao contra heranca) vao junto, na ida e na
-    /// volta. Se nao der, a excecao deixa o original no lugar.
+    /// Copia o conteudo. Arquivo com permissoes proprias nasce fechado, so para o usuario, antes do primeiro byte: a pasta de
+    /// destino pode ser legivel por outras contas. Devolve as permissoes a aplicar no fim (<see cref="ApplyAccess"/>), ou
+    /// null se o arquivo so herda as da pasta. Se nao der, a excecao deixa o original no lugar.
     /// </summary>
-    static void CopyAccess(string from, string to)
+    internal static FileSecurity? CopyContent(string from, string to)
     {
         const AccessControlSections access = AccessControlSections.Access;
         var source = new FileInfo(from).GetAccessControl(access);
-        if (!source.AreAccessRulesProtected && source.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count == 0) return;
-        var copy = new FileSecurity();
-        copy.SetSecurityDescriptorSddlForm(source.GetSecurityDescriptorSddlForm(access), access);
-        new FileInfo(to).SetAccessControl(copy);
+        if (!source.AreAccessRulesProtected && source.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count == 0)
+        {
+            File.Copy(from, to, overwrite: false);
+            return null;
+        }
+        using var me = WindowsIdentity.GetCurrent();
+        var closed = new FileSecurity();
+        closed.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        closed.AddAccessRule(new(me.User!, FileSystemRights.FullControl, AccessControlType.Allow));
+        new FileInfo(to).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 1, FileOptions.None, closed).Dispose();
+        // Sobrescrever mantem as permissoes do arquivo que ja existe.
+        File.Copy(from, to, overwrite: true);
+        var own = new FileSecurity();
+        own.SetSecurityDescriptorSddlForm(source.GetSecurityDescriptorSddlForm(access), access);
+        return own;
+    }
+
+    static void ApplyAccess(FileSecurity? own, string to)
+    {
+        if (own is not null) new FileInfo(to).SetAccessControl(own);
     }
 
     public Task<OpResult> QuarantineAsync(IReadOnlyList<FileEntry> files, IProgress<int>? progress = null, CancellationToken ct = default) => Task.Run(() =>
@@ -292,9 +309,9 @@ public sealed class Batches(Env env)
             else
             {
                 copying = true;
-                File.Copy(from, partial, overwrite: false);
+                var own = CopyContent(from, partial);
                 Native.FlushToDisk(partial);
-                CopyAccess(from, partial);
+                ApplyAccess(own, partial);
                 var (original, copy) = (new FileInfo(from), new FileInfo(partial));
                 if (original.Length != copy.Length || env.Identify(partial) is not { } id) reason = "alterado";
                 else
