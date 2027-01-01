@@ -1,0 +1,175 @@
+{
+ "nodes": [
+  {
+   "id": "3af6997b1e994232",
+   "type": "group",
+   "x": -40,
+   "y": 2630,
+   "width": 1520,
+   "height": 220,
+   "label": "Ligações"
+  },
+  {
+   "id": "e9b76a4980044233",
+   "type": "group",
+   "x": -40,
+   "y": 2200,
+   "width": 1520,
+   "height": 280,
+   "label": "Furos",
+   "color": "1"
+  },
+  {
+   "id": "6ac2b88a30514330",
+   "type": "group",
+   "x": -40,
+   "y": 1770,
+   "width": 1520,
+   "height": 280,
+   "label": "Exceções",
+   "color": "1"
+  },
+  {
+   "id": "6b6b18f38ef54c5d",
+   "type": "group",
+   "x": -40,
+   "y": 1340,
+   "width": 1520,
+   "height": 280,
+   "label": "Saída",
+   "color": "4"
+  },
+  {
+   "id": "e911835ead5544da",
+   "type": "group",
+   "x": -40,
+   "y": 910,
+   "width": 1520,
+   "height": 280,
+   "label": "Passos"
+  },
+  {
+   "id": "9a57749be10640e9",
+   "type": "group",
+   "x": -40,
+   "y": 250,
+   "width": 1520,
+   "height": 510,
+   "label": "Entrada",
+   "color": "6"
+  },
+  {
+   "id": "9150906ae8134668",
+   "type": "text",
+   "x": 0,
+   "y": 0,
+   "width": 1440,
+   "height": 170,
+   "text": "# 01 Feature vazante\nFeature: vazante\nO que responde: como o Vazante abre e como a limpeza manda caches para a quarentena sem perder repositório nem espaço.\nFonte: código contra **6ed0c86** (4 itens do inventário)."
+  },
+  {
+   "id": "79acb447136149a9",
+   "type": "text",
+   "x": 0,
+   "y": 320,
+   "width": 440,
+   "height": 170,
+   "text": "### entrada: src/Vazante.App/Program.cs\n`src/Vazante.App/Program.cs:12`\nPonto de entrada. O Windows chama; decide entre instalar, remover, ação elevada e abrir a janela.",
+   "color": "6"
+  },
+  {
+   "id": "9bb3da05b2cb429a",
+   "type": "text",
+   "x": 500,
+   "y": 320,
+   "width": 440,
+   "height": 170,
+   "text": "### tela: Notify\n`src/Vazante.App/Crash.cs:47`\nAviso próprio fora da janela principal: erro inesperado ou outra instância aberta.",
+   "color": "6"
+  },
+  {
+   "id": "9621ee2789aa4bd3",
+   "type": "text",
+   "x": 1000,
+   "y": 320,
+   "width": 440,
+   "height": 170,
+   "text": "### tela: SetupWindow\n`src/Vazante.App/SetupWindow.cs:14`\nJanela de instalar e remover, chamada pela entrada.",
+   "color": "6"
+  },
+  {
+   "id": "02b23e85b00840ce",
+   "type": "text",
+   "x": 0,
+   "y": 550,
+   "width": 440,
+   "height": 170,
+   "text": "### tela: Shell\n`src/Vazante.App/Shell.cs:19`\nJanela principal: abre as telas, entre elas Limpeza e Armazenamento.",
+   "color": "6"
+  },
+  {
+   "id": "59af7081d6f54d67",
+   "type": "text",
+   "x": 0,
+   "y": 980,
+   "width": 440,
+   "height": 170,
+   "text": "### Limpeza de cache\n1. Analisar e separar pasta com .git ou em uso: `src/Vazante.Core/Caches.cs:81`\n2. Mostrar os pulados: `src/Vazante.App/CleanupScreen.cs:292`\n3. Dizer o disco de destino e o tamanho da quarentena: `src/Vazante.App/Screen.Work.cs:199`\n4. Conferir de novo ao confirmar: `src/Vazante.Core/Caches.cs:51`\n5. Escolher o disco: `src/Vazante.Core/SystemInfo.cs:54`"
+  },
+  {
+   "id": "781be81ac92943fd",
+   "type": "text",
+   "x": 0,
+   "y": 1410,
+   "width": 440,
+   "height": 170,
+   "text": "### Quarentena\nOutro disco, copia e remove o original: `src/Vazante.Core/Batches.cs:239`\nMesmo disco, renomeia: `src/Vazante.Core/Batches.cs:214`\nRestaurar: `src/Vazante.Core/Batches.cs:333`\nExcluir de vez só com confirmação: `src/Vazante.Core/Batches.cs:382`",
+   "color": "4"
+  },
+  {
+   "id": "d095ad86b8b244f5",
+   "type": "text",
+   "x": 0,
+   "y": 1840,
+   "width": 440,
+   "height": 170,
+   "text": "## Exceções\n- Arquivo em uso ou disco cheio: fica no lugar e o motivo aparece no aviso `src/Vazante.App/Screen.Work.cs:212`\n- Queda no meio da cópia: o original prevalece `src/Vazante.Core/Batches.cs:536`\n- Sem outro disco com espaço: mesmo disco, com aviso `src/Vazante.Core/Batches.cs:77`",
+   "color": "1"
+  },
+  {
+   "id": "5e005354425844d7",
+   "type": "text",
+   "x": 0,
+   "y": 2270,
+   "width": 440,
+   "height": 170,
+   "text": "### Furos desta feature\nNenhum furo aberto.",
+   "color": "1"
+  },
+  {
+   "id": "e0cabeb2d4f9468b",
+   "type": "text",
+   "x": 0,
+   "y": 2700,
+   "width": 1440,
+   "height": 110,
+   "text": "### Ligações\nVizinhos: [[00 Mapa minimo automatico.canvas|mapa mínimo]] · [[FUROS]] · [[Home dos Mapas]]\nProcesso: `processos/quarentena-reversivel.bpmn`"
+  }
+ ],
+ "edges": [
+  {
+   "id": "abd27d147ef54cee",
+   "fromNode": "02b23e85b00840ce",
+   "toNode": "59af7081d6f54d67",
+   "toEnd": "arrow",
+   "label": "abre a limpeza"
+  },
+  {
+   "id": "05e3fe4211614084",
+   "fromNode": "59af7081d6f54d67",
+   "toNode": "781be81ac92943fd",
+   "toEnd": "arrow",
+   "label": "confirma"
+  }
+ ]
+}

@@ -11,6 +11,7 @@ OtherTests.Register(Test);
 RecoveryTests.Register(Test);
 RecoveryV32Tests.Register(Test);
 SecurityAndStressTests.Register(Test);
+QuarantineDiskTests.Register(Test);
 
 var failed = 0;
 foreach (var (name, body) in tests)

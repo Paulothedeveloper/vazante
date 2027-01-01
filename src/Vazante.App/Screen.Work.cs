@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -191,13 +192,32 @@ internal abstract partial class Screen
         Redraw();
     }
 
+    /// <summary>
+    /// Para a confirmacao: em que disco a quarentena fica e, se for o mesmo, que o espaco so volta ao esvazia-la
+    /// (com o tamanho de hoje).
+    /// </summary>
+    protected async Task<Func<string>> DiskNote(IReadOnlyList<FileEntry> files)
+    {
+        var (plan, held) = await Task.Run(() =>
+        {
+            var to = new Batches(Data.Env).Destinations(files);
+            return (to, to.Any(d => d.From == d.To) ? Core.Batches.QuarantineBytes(Data.Batches()) : 0);
+        });
+        static string Drive(string root) => root.TrimEnd('\\');
+        return () => string.Concat(plan.Select(d => "\n\n" + (d.From == d.To
+            ? Loc.T("q.same", Drive(d.To), Loc.Bytes(held))
+            : Loc.T("q.other", Drive(d.To), Drive(d.From)))));
+    }
+
     internal static Notice Summary(OpResult r)
     {
+        // Ficou no mesmo disco: dizer, senao "concluido" parece espaco livre.
+        string Stayed() => r.SameDiskBytes > 0 ? " " + Loc.T("q.stayed", Loc.Bytes(r.SameDiskBytes)) : "";
         IReadOnlyList<Row> Skipped() => r.Skipped.Select(s => new Row { Title = s.Path, Value = "", Extra = Loc.Reason(s.Reason) }).ToList();
-        return r.Aborted ? new(() => Loc.T("aborted", Loc.Number(r.Done)), Skipped, true)
-            : r.Cancelled ? new(() => Loc.T("stopped", Loc.Number(r.Done), Loc.Bytes(r.Bytes)), Skipped)
-            : r.Skipped.Count > 0 ? new(() => Loc.T("partial", Loc.Number(r.Done), Loc.Bytes(r.Bytes), Loc.Number(r.Skipped.Count)), Skipped)
-            : new(() => Loc.T("done", Loc.Number(r.Done), Loc.Bytes(r.Bytes)));
+        return r.Aborted ? new(() => Loc.T("aborted", Loc.Number(r.Done)) + Stayed(), Skipped, true)
+            : r.Cancelled ? new(() => Loc.T("stopped", Loc.Number(r.Done), Loc.Bytes(r.Bytes)) + Stayed(), Skipped)
+            : r.Skipped.Count > 0 ? new(() => Loc.T("partial", Loc.Number(r.Done), Loc.Bytes(r.Bytes), Loc.Number(r.Skipped.Count)) + Stayed(), Skipped)
+            : new(() => Loc.T("done", Loc.Number(r.Done), Loc.Bytes(r.Bytes)) + Stayed());
     }
 }
 

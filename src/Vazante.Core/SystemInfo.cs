@@ -47,6 +47,22 @@ public static class SystemInfo
         return disks;
     }
 
+    /// <summary>
+    /// Outro disco fixo em NTFS com espaco para <paramref name="bytes"/> e folga de 10% (minimo 5 GB); o de mais espaco
+    /// livre ganha. Null se nenhum serve.
+    /// </summary>
+    public static string? ChooseQuarantineDisk(IEnumerable<Disk> disks, string sourceRoot, long bytes, Func<Disk, bool> isInternal) =>
+        disks.Where(d => d.Type == DriveType.Fixed
+                && d.Format.Equals("NTFS", StringComparison.OrdinalIgnoreCase)
+                && !PathUtil.Normalize(d.Root).Equals(PathUtil.Normalize(sourceRoot), StringComparison.OrdinalIgnoreCase)
+                && d.Free - bytes >= Math.Max(5L << 30, d.Total / 10))
+            .OrderByDescending(d => d.Free)
+            .FirstOrDefault(isInternal)?.Root;
+
+    /// <summary>HD USB tambem se diz "Fixed", e sumiria com a quarentena. (A unidade virtual do Google Drive cai pelo formato: e FAT32.)</summary>
+    public static bool IsInternalDisk(Disk d) =>
+        Native.TryGetPhysicalDiskNumber(d.Root[0]) is { } n && Native.TryDescribePhysicalDrive(n) is { IsExternalOrRemovable: false };
+
     /// <summary>Unidades para Recuperacao: inclui NTFS, exFAT, FAT32, FAT, RAW e discos fisicos USB/SD sem particao (PhysicalDriveN).</summary>
     public static IReadOnlyList<Disk> RecoveryDisks()
     {

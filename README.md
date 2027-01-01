@@ -27,7 +27,8 @@ Utilitário Windows (WPF, .NET 8) para ver e liberar espaço em disco, em pt-BR,
 
 ## Limites
 
-- A quarentena fica na mesma unidade: o espaço só é liberado ao excluir o lote.
+- A quarentena vai para outro disco interno NTFS quando há um com espaço (folga de 10%, mínimo 5 GB), e o espaço volta na hora. Sem outro disco ela fica na mesma unidade: o espaço só é liberado ao excluir o lote.
+- A limpeza de cache não leva pastas com repositório git (`.git`) nem em uso; elas aparecem em **Pulados**.
 - Recuperação exige administrador, lê NTFS, exFAT, FAT32, volumes RAW/formatados e Cópias de Sombra (VSS) somente em modo leitura e grava somente em outra unidade. Em formatação rápida (cartões SD, pen drives, HDs/SSDs sem TRIM) a recuperação é alta; em formatação completa ou SSD onde o TRIM zerou os blocos fisicamente, nenhum software recupera (o Vazante avisa quando >= 98% dos setores estão zerados).
 - A janela elevada só faz Recuperação.
 - Cada operação pode ser cancelada entre itens; o que já foi feito permanece feito.

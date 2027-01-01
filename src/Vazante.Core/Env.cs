@@ -10,6 +10,12 @@ public sealed record Env(string DataDir, Func<string, string> VolumeRootOf)
 {
     public const string QuarantineName = "_VAZANTE-QUARENTENA";
 
+    /// <summary>
+    /// Raiz de outro disco que recebe a quarentena (raiz de origem, bytes). Null: fica no disco de origem,
+    /// e o espaco so volta ao esvaziar a quarentena.
+    /// </summary>
+    public Func<string, long, string?> OtherDisk { get; init; } = (_, _) => null;
+
     public string LockName { get; init; } = OpLock.Operation;
     public Func<string, FileId?> Identify { get; init; } = Native.Identify;
     public Func<string, Stream> OpenAppend { get; init; } = p => new FileStream(p, FileMode.Append, FileAccess.Write, FileShare.Read, 1);

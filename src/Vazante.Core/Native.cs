@@ -120,6 +120,45 @@ public static class Native
     static bool LandedOn(SafeFileHandle h, string path) =>
         FinalPathOf(h) is { } real && PathUtil.Normalize(real).Equals(PathUtil.Normalize(path), StringComparison.OrdinalIgnoreCase);
 
+    const uint DeleteAccess = 0x00010000;
+
+    /// <summary>
+    /// Algum programa tem o arquivo ou a pasta aberta (inclusive executavel rodando ou pasta atual de um processo)?
+    /// So abre e fecha o item; nao altera nada.
+    /// </summary>
+    public static bool InUse(string path, bool isDirectory)
+    {
+        const uint writeData = 2;
+        const int accessDenied = 5;
+        var error = Probe(DeleteAccess | (isDirectory ? 0 : writeData));
+        // Somente leitura recusa escrita: tenta de novo so com o direito de mover.
+        if (error == accessDenied && !isDirectory) error = Probe(DeleteAccess);
+        return error is 32 or 33;
+
+        int Probe(uint access)
+        {
+            using var h = CreateFileW(Long(path), access, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, BackupSemantics | OpenReparse, IntPtr.Zero);
+            return h.IsInvalid ? Marshal.GetLastWin32Error() : 0;
+        }
+    }
+
+    /// <summary>Segura o arquivo durante a copia: ninguem escreve nele, e quem ja o usa faz a abertura falhar (em uso).</summary>
+    internal static SafeFileHandle HoldForMove(string path)
+    {
+        var h = CreateFileW(Long(path), GenericRead | DeleteAccess, FileShare.Read | FileShare.Delete, IntPtr.Zero, FileMode.Open, OpenReparse, IntPtr.Zero);
+        return h.IsInvalid ? throw LastError("CreateFile") : h;
+    }
+
+    /// <summary>Grava no disco o conteudo de um arquivo recem-copiado, mesmo somente leitura.</summary>
+    internal static void FlushToDisk(string path)
+    {
+        var info = new FileInfo(path);
+        var attributes = info.Attributes;
+        PathUtil.ClearReadOnly(info);
+        using (var f = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read, 1)) f.Flush(true);
+        if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, attributes);
+    }
+
     /// <summary>Apaga o arquivo aberto sem voltar a resolver o caminho.</summary>
     public static void DeleteOnClose(SafeFileHandle h)
     {
@@ -204,7 +243,7 @@ public static class Native
         var outBuf = new byte[512];
         if (!DeviceIoControl(h, ioctlStorageQueryProperty, query, (uint)query.Length, outBuf, (uint)outBuf.Length, out var ret, IntPtr.Zero) || ret < 36)
             return null;
-        var removable = outBuf[11] != 0;
+        var removable = outBuf[10] != 0; // RemovableMedia; o byte 11 e CommandQueueing, ligado em todo NVMe
         var prodOff = BitConverter.ToInt32(outBuf, 16);
         var busType = outBuf[28]; // 7=USB, 12=SD, 13=MMC
         var isExt = removable || busType is 7 or 12 or 13;
